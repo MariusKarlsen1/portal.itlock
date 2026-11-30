@@ -18,6 +18,10 @@ public class Kunde
     // sendt til Tripletex. Synken sender den og nullstiller.
     public bool TripletexMaSendes { get; set; }
 
+    // Kunden i PowerOffice Go: intern id (brukes på salgsordre) og kundenummeret.
+    public long? PowerOfficeKundeId { get; set; }
+    public long? PowerOfficeKundenummer { get; set; }
+
     // Selve bildet ligger i samme tabell, men er skilt ut i KundeBilde slik at
     // det IKKE lastes hver gang en kunde hentes - Include(a => a.Kunde) på f.eks.
     // arbeidsordrelisten hentet ellers kundebildet én gang per rad. Der bildet

@@ -31,6 +31,14 @@ public class PlattformInnstillinger
     public string? TripletexFirma { get; set; }
     public DateTime? TripletexTestet { get; set; }
 
+    // PowerOffice Go for Full Kontroll: applikasjonsnøkkelen og abonnementsnøkkelen
+    // (Ocp-Apim-Subscription-Key), ett sett for testmiljøet (Demo) og ett for
+    // produksjon. Hver organisasjon har sin egen klientnøkkel (TenantInnstillinger).
+    public string? PowerOfficeAppKeyKryptert { get; set; }
+    public string? PowerOfficeAbonnementKryptert { get; set; }
+    public string? PowerOfficeTestAppKeyKryptert { get; set; }
+    public string? PowerOfficeTestAbonnementKryptert { get; set; }
+
     // E-post via Resend.
     public string? ResendApiKeyKryptert { get; set; }
     public string? StandardAvsender { get; set; }

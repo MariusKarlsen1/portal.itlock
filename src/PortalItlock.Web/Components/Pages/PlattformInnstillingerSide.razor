@@ -11,6 +11,7 @@
 @inject PlattformOppsettService Oppsett
 @inject HemmelighetService Hemmelig
 @inject TripletexNokkelOppslag TripletexOppslag
+@inject PowerOfficeNokkelOppslag PoOppslag
 @inject EmailService Epost
 @inject OrganisasjonBackupService BackupSvc
 @inject IConfiguration Config
@@ -215,6 +216,57 @@
                     </section>
                 }
 
+                @if (_del == "poweroffice")
+                {
+                    <section class="pa-kort pin-kort">
+                        <div class="pin-kort-topp">
+                            <h2 class="pa-h2">PowerOffice Go</h2>
+                            <p class="pa-hint">Full Kontroll sine nøkler fra PowerOffice: applikasjonsnøkkelen (kom på e-post fra PowerOffice) og abonnementsnøkkelen (utviklerportalen → Profile). Testmiljøet (Demo) og produksjon har hvert sitt sett. Hver organisasjon kobler til med sin egen klientnøkkel.</p>
+                        </div>
+                        <div class="pin-tx-miljoer">
+                            @foreach (var erTest in new[] { false, true })
+                            {
+                                var test = erTest;
+                                var har = HarPo(test);
+                                <div class="pin-tx-miljo">
+                                    <div class="pin-kobling">
+                                        <span class="pin-logo" style="background:@(test ? "#C98A1E" : "#e4572e")">@(test ? "T" : "PO")</span>
+                                        <span class="pin-kobling-tekst"><b>@(test ? "Testmiljø (Demo)" : "Produksjon")</b><small>@(har ? "Nøklene er lagt inn" : "Mangler nøkler")</small></span>
+                                        <span class="pa-chip @(har ? "pa-chip-ok" : "pa-chip-gul")">@(har ? "Klar" : "Mangler")</span>
+                                    </div>
+                                    @Nokkelfelt(test ? "po-app-test" : "po-app-prod", "Applikasjonsnøkkel", test ? _inn.PowerOfficeTestAppKeyKryptert : _inn.PowerOfficeAppKeyKryptert, test ? "Fra e-posten fra PowerOffice for testmiljøet." : "Får du fra PowerOffice når integrasjonen er godkjent for produksjon.")
+                                    @Nokkelfelt(test ? "po-abo-test" : "po-abo-prod", "Abonnementsnøkkel", test ? _inn.PowerOfficeTestAbonnementKryptert : _inn.PowerOfficeAbonnementKryptert, "Utviklerportalen hos PowerOffice → Profile. Primary key.")
+                                    <div class="pa-knapper">
+                                        @if (_byttNokkel is { } b && b.StartsWith("po-") && b.EndsWith(test ? "-test" : "-prod"))
+                                        {
+                                            <button type="button" class="pa-knapp pa-knapp-p" disabled="@_tester" @onclick="LagrePowerOffice">@(_tester ? "Tester …" : "Lagre og test")</button>
+                                            <button type="button" class="pa-knapp" @onclick="AvbrytBytt">Avbryt</button>
+                                        }
+                                        else if (har)
+                                        {
+                                            <button type="button" class="pa-knapp" disabled="@_tester" @onclick="@(() => TestPowerOffice(test))">@(_tester ? "Tester …" : "Test")</button>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                        @Melding("poweroffice")
+                    </section>
+                    <section class="pa-kort pin-kort">
+                        <div class="pin-kort-topp"><h2 class="pa-h2">Tilbake-adresse</h2><p class="pa-hint">PowerOffice må godkjenne denne adressen før kundene kan koble til. Den må være https, og godkjennes separat for testmiljøet og produksjon. Send den til go-api@poweroffice.no, eller fyll den inn i skjemaet hos dem.</p></div>
+                        <div class="pin-nokkel"><span class="pin-skjult">@TilbakeAdresse</span></div>
+                    </section>
+                    <section class="pa-kort pin-kort">
+                        <div class="pin-kort-topp"><h2 class="pa-h2">Slik virker det</h2></div>
+                        <ol class="pin-steg">
+                            <li>Velg PowerOffice Go som økonomisystem på organisasjonen (Organisasjon → Oppsett → Økonomisystem).</li>
+                            <li>Administratoren deres trykker «Koble til PowerOffice Go» under Oppsett → PowerOffice Go, logger inn hos PowerOffice og godkjenner.</li>
+                            <li>Ferdigmeldte arbeidsordre og akontoer sendes som salgsordre (utkast). De faktureres i PowerOffice.</li>
+                            <li>Fakturert-status hentes hver halvtime, og nye eller endrede kunder hver sjette time.</li>
+                        </ol>
+                    </section>
+                }
+
                 @if (_del == "epost")
                 {
                     <section class="pa-kort pin-kort">
@@ -383,6 +435,7 @@
     [
         new("firma", "Firma", "building"),
         new("tripletex", "Tripletex", "link-ikon"),
+        new("poweroffice", "PowerOffice", "link-ikon"),
         new("epost", "E-post", "mail"),
         new("rabatt", "Rabatt", "tag"),
         new("dok", "Dokumenter", "file-text"),
@@ -431,6 +484,7 @@
     {
         "firma" => !string.IsNullOrWhiteSpace(_inn.Firmanavn) && !string.IsNullOrWhiteSpace(_inn.OrgNr) && !string.IsNullOrWhiteSpace(_inn.Kontonummer),
         "tripletex" => _tripletexOk && !_tripletexFraOppsett,
+        "poweroffice" => HarPo(false) || HarPo(true),
         "epost" => _resendOk && !_resendFraOppsett,
         "dok" => !string.IsNullOrWhiteSpace(_inn.VilkarTekst) && !string.IsNullOrWhiteSpace(_inn.DatabehandlerTekst),
         "sikkerhet" => Hemmelig.NokkelFraOppsett && BackupSvc.NokkelFraOppsett && BackupSvc.Lagring.Type == BackupLagringType.Azure,
@@ -442,6 +496,7 @@
         "firma" => Klar(del) ? "Firma" : "Org.nr. og kontonummer",
         "tripletex" => _tripletexFraOppsett ? "Tripletex-nøkler fra serveren" : "Tripletex",
         "epost" => _resendFraOppsett ? "Resend-nøkkel fra serveren" : Klar(del) ? "E-post" : "Resend-nøkkel",
+        "poweroffice" => Klar(del) ? "PowerOffice" : "PowerOffice-nøkler",
         "rabatt" => "Rabatt",
         "dok" => "Vilkår",
         "sikkerhet" => Klar(del) ? "Sikkerhet" : "Nøkler og backup",
@@ -773,6 +828,77 @@
         _lagret = Bilde();
         Vis("tripletex", $"Fakturaene til kundene lages nå i {(test ? "testmiljøet" : "produksjon")}.");
         await OppdaterStatusAsync();
+    }
+
+    private bool HarPo(bool test) => _inn is not null
+        && !string.IsNullOrWhiteSpace(test ? _inn.PowerOfficeTestAppKeyKryptert : _inn.PowerOfficeAppKeyKryptert)
+        && !string.IsNullOrWhiteSpace(test ? _inn.PowerOfficeTestAbonnementKryptert : _inn.PowerOfficeAbonnementKryptert);
+
+    private string TilbakeAdresse => $"{(_inn?.PortalAdresse ?? "https://full-kontroll.no").TrimEnd('/')}/poweroffice/tilkoblet";
+
+    private async Task LagrePowerOffice()
+    {
+        if (_inn is null)
+        {
+            return;
+        }
+
+        var test = _byttNokkel?.EndsWith("-test") == true;
+        if (!string.IsNullOrWhiteSpace(_nyNokkel))
+        {
+            var kryptert = Hemmelig.Krypter(_nyNokkel.Trim());
+            switch (_byttNokkel)
+            {
+                case "po-app-prod": _inn.PowerOfficeAppKeyKryptert = kryptert; break;
+                case "po-abo-prod": _inn.PowerOfficeAbonnementKryptert = kryptert; break;
+                case "po-app-test": _inn.PowerOfficeTestAppKeyKryptert = kryptert; break;
+                case "po-abo-test": _inn.PowerOfficeTestAbonnementKryptert = kryptert; break;
+            }
+        }
+
+        AvbrytBytt();
+        await LagreAsync();
+        _lagret = Bilde();
+        if (HarPo(test))
+        {
+            await TestPowerOffice(test);
+        }
+        else
+        {
+            Vis("poweroffice", "Lagret. Legg inn begge nøklene for miljøet, så testes de.");
+        }
+    }
+
+    // Starter en tilkobling uten å sende noen dit. Det sjekker både nøklene og
+    // at tilbake-adressen er godkjent hos PowerOffice. Endrer ingenting.
+    private async Task TestPowerOffice(bool test)
+    {
+        var miljo = test ? "testmiljøet" : "produksjon";
+        var nokler = PoOppslag.Plattform(test);
+        if (nokler is null)
+        {
+            Vis("poweroffice", $"Legg inn både applikasjonsnøkkel og abonnementsnøkkel for {miljo}.", true);
+            return;
+        }
+
+        _tester = true;
+        StateHasChanged();
+        try
+        {
+            var svar = await PoOppslag.Lag(nokler).StartTilkoblingAsync(TilbakeAdresse, null);
+            if (svar.Feil is null)
+            {
+                Vis("poweroffice", $"{(test ? "Testmiljøet" : "Produksjon")} virker. Nøklene er godtatt, og tilbake-adressen er godkjent.");
+            }
+            else
+            {
+                Vis("poweroffice", $"PowerOffice ({miljo}): {svar.Feil} Er tilbake-adressen under ikke godkjent ennå, svarer PowerOffice med feil selv om nøklene er riktige.", true);
+            }
+        }
+        finally
+        {
+            _tester = false;
+        }
     }
 
     private async Task LagreResend()

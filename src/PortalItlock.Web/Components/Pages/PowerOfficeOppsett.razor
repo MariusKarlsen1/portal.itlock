@@ -1,0 +1,153 @@
+@page "/poweroffice"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject PlatformDbContext PlatformDb
+@inject ITenantContext TenantCtx
+@inject PowerOfficeNokkelOppslag PoOppslag
+@inject NavigationManager Nav
+
+<PageTitle>PowerOffice Go - Full Kontroll</PageTitle>
+
+@* Organisasjonens egen tilkobling til PowerOffice Go. Selve tilkoblingen går
+   via /poweroffice/koble-til og /poweroffice/tilkoblet (Program.cs). *@
+<a class="back-link" href="/oppsettmodul">&larr; Til oppsett</a>
+
+<div class="po">
+    <div class="po-hode">
+        <span class="po-logo">PO</span>
+        <div>
+            <h1>PowerOffice Go</h1>
+            <p>Ferdigmeldte arbeidsordre og akontoer sendes til PowerOffice Go som salgsordre, klare til å faktureres der. Kunder hentes fra PowerOffice.</p>
+        </div>
+    </div>
+
+    @if (_innstillinger is null || _innstillinger.Okonomisystem != OkonomisystemType.PowerOffice)
+    {
+        <div class="po-kort">
+            <p class="po-tekst">PowerOffice Go er ikke valgt som økonomisystem for dere. Ta kontakt med Full Kontroll, så slår vi det på.</p>
+        </div>
+    }
+    else
+    {
+        <div class="po-kort">
+            <div class="po-status">
+                <span class="po-prikk @(_koblet ? "ok" : "")"></span>
+                <div>
+                    <b>@(_koblet ? $"Koblet til {(_innstillinger.PowerOfficeFirma ?? "PowerOffice Go")}" : "Ikke koblet til")</b>
+                    <small>@(_innstillinger.PowerOfficeBrukTest ? "Testmiljø (Demo)" : "Produksjon")@(_innstillinger.PowerOfficeTestet is { } t ? $" · sist sjekket {t:dd.MM.yyyy HH:mm}" : "")</small>
+                </div>
+            </div>
+
+            @if (Melding is { } m)
+            {
+                <p class="@(m.Feil ? "po-feil" : "po-ok")">@m.Tekst</p>
+            }
+            @if (!string.IsNullOrEmpty(_testMelding))
+            {
+                <p class="@(_testFeil ? "po-feil" : "po-ok")">@_testMelding</p>
+            }
+
+            <div class="po-knapper">
+                <a class="po-knapp po-p" href="/poweroffice/koble-til" data-enhanced-nav="false">@(_koblet ? "Koble til på nytt" : "Koble til PowerOffice Go")</a>
+                @if (_koblet)
+                {
+                    <button type="button" class="po-knapp" disabled="@_tester" @onclick="Test">@(_tester ? "Sjekker …" : "Sjekk tilkoblingen")</button>
+                }
+            </div>
+        </div>
+
+        <div class="po-kort">
+            <h2>Slik kobler du til</h2>
+            <ol class="po-steg">
+                <li>Trykk «Koble til PowerOffice Go». Du sendes til PowerOffice.</li>
+                <li>Logg inn og godkjenn Full Kontroll for firmaet. Du må være administrator i PowerOffice Go, eller ha tilgang til Innstillinger → Organisasjon.</li>
+                <li>Du kommer tilbake hit, og tilkoblingen er klar.</li>
+            </ol>
+            <h2>Dette skjer etterpå</h2>
+            <ul class="po-steg">
+                <li>Når en arbeidsordre ferdigmeldes, lages en salgsordre (utkast) i PowerOffice med kunden, varene og timene. Fakturer den i PowerOffice.</li>
+                <li>Kunder og varer som mangler i PowerOffice, opprettes der. Inntektskonto og mva styres av varen i PowerOffice.</li>
+                <li>Linjer uten varenummer går på varen FK-DIV («Diverse fra Full Kontroll»). Gi den riktig inntektskonto i PowerOffice første gang.</li>
+                <li>Når fakturaen er laget i PowerOffice, settes ordren til Fakturert her (sjekkes hver halvtime). Nye og endrede kunder hentes hver sjette time.</li>
+            </ul>
+        </div>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "status")]
+    public string? Status { get; set; }
+
+    [SupplyParameterFromQuery(Name = "flere")]
+    public string? Flere { get; set; }
+
+    private TenantInnstillinger? _innstillinger;
+    private bool _koblet;
+    private bool _tester;
+    private string? _testMelding;
+    private bool _testFeil;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (TenantCtx.Current is { } tenant)
+        {
+            _innstillinger = await PlatformDb.TenantInnstillinger.AsNoTracking().FirstOrDefaultAsync(i => i.TenantId == tenant.Id);
+            _koblet = PoOppslag.For(tenant) is { KlientNokkel.Length: > 0 };
+        }
+    }
+
+    private (string Tekst, bool Feil)? Melding => Status switch
+    {
+        "ok" => (Flere == "1"
+            ? $"PowerOffice Go er koblet til {_innstillinger?.PowerOfficeFirma}. Du valgte flere firmaer hos PowerOffice, og dette ble brukt."
+            : "PowerOffice Go er koblet til.", false),
+        "avbrutt" => ("Tilkoblingen ble avbrutt hos PowerOffice. Prøv igjen når du er klar.", true),
+        "fant-ikke-firma" => ("PowerOffice fant ikke firmaet med organisasjonsnummeret deres. Sjekk at du logger inn på riktig firma.", true),
+        "ingen-tilgang" => ("Brukeren har ikke tilgang til å koble til integrasjoner i PowerOffice Go. Det må gjøres av en administrator der.", true),
+        "blokkert" => ("Integrasjoner er sperret for firmaet i PowerOffice Go. Ta kontakt med PowerOffice.", true),
+        "utlopt" => ("Tilkoblingen tok for lang tid, eller ble startet fra en annen nettleser. Trykk «Koble til PowerOffice Go» igjen.", true),
+        "mangler-nokler" or "feil-start" => ("PowerOffice er ikke ferdig satt opp hos Full Kontroll ennå. Ta kontakt med oss.", true),
+        "ikke-valgt" => ("PowerOffice Go er ikke valgt som økonomisystem for dere.", true),
+        "feil" => ("Tilkoblingen feilet. Prøv igjen, eller ta kontakt med Full Kontroll.", true),
+        _ => null
+    };
+
+    private async Task Test()
+    {
+        if (TenantCtx.Current is not { } tenant)
+        {
+            return;
+        }
+
+        _tester = true;
+        try
+        {
+            var svar = await PoOppslag.Lag(tenant).TestAsync();
+            _testFeil = !svar.Ok || svar.Mangler.Count > 0;
+            _testMelding = !svar.Ok
+                ? svar.Feil
+                : svar.Mangler.Count > 0
+                    ? $"Koblet til {svar.Firma}, men abonnementet i PowerOffice Go mangler: {string.Join(", ", svar.Mangler)}."
+                    : $"Alt virker. Koblet til {svar.Firma}.";
+            if (svar.Ok)
+            {
+                var inn = await PlatformDb.TenantInnstillinger.FirstOrDefaultAsync(i => i.TenantId == tenant.Id);
+                if (inn is not null)
+                {
+                    inn.PowerOfficeFirma = svar.Firma;
+                    inn.PowerOfficeTestet = DateTime.Now;
+                    await PlatformDb.SaveChangesAsync();
+                    _innstillinger = inn;
+                }
+            }
+        }
+        finally
+        {
+            _tester = false;
+        }
+    }
+}

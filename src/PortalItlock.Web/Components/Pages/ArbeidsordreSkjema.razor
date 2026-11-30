@@ -18,6 +18,7 @@
 @inject ArbeidsordrePdfService ArbeidsordrePdfService
 @inject LagretPdfService LagretPdfService
 @inject TripletexSyncService TripletexSync
+@inject OkonomiOverforing Overforing
 @inject OrdrebekreftelsePdfService OrdrebekreftelsePdf
 @inject TripletexService Tripletex
 @inject PortalItlock.Web.Services.OkonomisystemService Okonomi
@@ -1359,22 +1360,22 @@ else if (_ordre is not null)
             }
         </div>
 
-        @if (_ordre.Status is ArbeidsordreStatus.Ferdig or ArbeidsordreStatus.Fakturert || _ordre.TripletexOrdreId is not null)
+        @if (_ordre.Status is ArbeidsordreStatus.Ferdig or ArbeidsordreStatus.Fakturert || ErSendt)
         {
             <p class="sr-status">
                 @string.Join(" · ", new[]
                 {
                     _ordre.FullfortDato is { } fd ? $"Ferdigmeldt {fd:dd.MM.yyyy}{(_ordre.FullfortAvBruker is null ? "" : $" av {_ordre.FullfortAvBruker.Navn}")}" : null,
-                    _ordre.TripletexOrdreId is not null ? $"Tripletex #{_ordre.TripletexOrdreNummer}" : null,
+                    _ordre.TripletexOrdreId is not null ? $"Tripletex #{_ordre.TripletexOrdreNummer}" : _ordre.PowerOfficeOrdreId is not null ? $"PowerOffice ordre {_ordre.TripletexOrdreNummer}" : null,
                     _ordre.DokumentasjonEpostSendtDato.HasValue ? "rapport sendt til kunden" : null,
                     _ordre.Status == ArbeidsordreStatus.Fakturert ? $"fakturert {_ordre.FakturertDato:dd.MM.yyyy}" : null
                 }.Where(s => s is not null))
             </p>
         }
-        @if (_ordre.TripletexOrdreId is null && !string.IsNullOrWhiteSpace(_ordre.TripletexOrdreFeil))
+        @if (!ErSendt && !string.IsNullOrWhiteSpace(_ordre.TripletexOrdreFeil))
         {
             <p class="form-error">
-                Ikke sendt til Tripletex: @_ordre.TripletexOrdreFeil
+                Ikke sendt til @Okonomi.Navn: @_ordre.TripletexOrdreFeil
                 <button type="button" class="cancel-button" @onclick="VisTripletexRetry">Prøv på nytt</button>
             </p>
         }
@@ -1387,8 +1388,8 @@ else if (_ordre is not null)
         {
             <div class="ferdigmeld-modal-overlay" @onclick="@(() => _visFerdigmeldModal = false)">
                 <div class="ferdigmeld-modal" @onclick:stopPropagation="true">
-                    <h3>Overføring til Tripletex</h3>
-                    <p class="section-hint">Velg hvordan arbeidsordren skal overføres til Tripletex som ordre klar for fakturering.</p>
+                    <h3>Overføring til @Okonomi.Navn</h3>
+                    <p class="section-hint">Velg hvordan arbeidsordren skal overføres til @Okonomi.Navn som ordre klar for fakturering.</p>
 
                     <label class="ferdigmeld-valg">
                         <input type="radio" name="overforingstype" checked="@(_valgtOverforingsType == TripletexOverforingsType.AlleLinjer)"
@@ -2885,11 +2886,14 @@ else if (_ordre is not null)
         _rapportPdfSavedMessage = "PDF-en er lagret nedenfor.";
     }
 
+    // Sendt til økonomisystemet (Tripletex eller PowerOffice).
+    private bool ErSendt => _ordre is { } o && (o.TripletexOrdreId is not null || o.PowerOfficeOrdreId is not null);
+
     private async Task VisFerdigmeldValg()
     {
         _erRetryModus = false;
-        // Uten Tripletex er det ingenting å velge: ferdigmeld med en gang.
-        if (!Tripletex.ErTilgjengeligForOrganisasjonen)
+        // Uten økonomisystem er det ingenting å velge: ferdigmeld med en gang.
+        if (!Overforing.KanSende)
         {
             await BekreftFerdigmeld();
             return;
@@ -2943,14 +2947,14 @@ else if (_ordre is not null)
             try
             {
                 await Db.SaveChangesAsync();
-                var (retryOk, retryFeil) = await TripletexSync.PushArbeidsordreTilTripletexAsync(
+                var (retryOk, retryFeil) = await Overforing.SendArbeidsordreAsync(
                     _ordre!.Id, _valgtOverforingsType, _akontoBelop, _akontoKommentar);
                 // Feilen vises allerede i linjen over (TripletexOrdreFeil) med «Prøv på nytt».
-                _ferdigmeldtMelding = retryOk ? "Sendt til Tripletex." : null;
+                _ferdigmeldtMelding = retryOk ? $"Sendt til {Okonomi.Navn}." : null;
             }
             catch (Exception ex)
             {
-                _ferdigmeldtMelding = $"Kunne ikke sende til Tripletex: {ex.Message}";
+                _ferdigmeldtMelding = $"Kunne ikke sende til {Okonomi.Navn}: {ex.Message}";
             }
 
             return;
@@ -2968,20 +2972,20 @@ else if (_ordre is not null)
         // overføringsmåten brukeren valgte i dialogen over.
         // Fanger uventede feil her uten å la dem forstyrre selve
         // ferdigmeldingen over, som er den viktigste handlingen.
-        if (Tripletex.ErTilgjengeligForOrganisasjonen)
+        if (Overforing.KanSende)
         {
             try
             {
-                var (ok, feil) = await TripletexSync.PushArbeidsordreTilTripletexAsync(
+                var (ok, feil) = await Overforing.SendArbeidsordreAsync(
                     _ordre.Id, _valgtOverforingsType, _akontoBelop, _akontoKommentar);
                 // Ved feil står årsaken i linjen over (TripletexOrdreFeil) med «Prøv på nytt».
                 _ferdigmeldtMelding = ok
-                    ? _ferdigmeldtMelding + " Sendt til Tripletex."
-                    : "Ordren er ferdigmeldt, men ikke sendt til Tripletex ennå.";
+                    ? _ferdigmeldtMelding + $" Sendt til {Okonomi.Navn}."
+                    : $"Ordren er ferdigmeldt, men ikke sendt til {Okonomi.Navn} ennå.";
             }
             catch (Exception ex)
             {
-                _ferdigmeldtMelding += $" (Kunne ikke sende til Tripletex: {ex.Message})";
+                _ferdigmeldtMelding += $" (Kunne ikke sende til {Okonomi.Navn}: {ex.Message})";
             }
         }
 

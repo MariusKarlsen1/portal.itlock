@@ -100,6 +100,11 @@ public class Arbeidsordre
     public DateTime? TripletexOrdreSendtDato { get; set; }
     public string? TripletexOrdreFeil { get; set; }
 
+    // Satt når ordren er sendt til PowerOffice Go som salgsordre. Ordrenummer,
+    // dato og feil ligger i Tripletex-feltene over, som gjelder økonomisystemet
+    // organisasjonen bruker (se PowerOfficeSyncService).
+    public Guid? PowerOfficeOrdreId { get; set; }
+
     // Kun i bruk når arbeidsordren ikke er koblet til et tilbud - da har man ingen
     // Tilbud-linjer å hente montasjepris/DG fra, så det settes manuelt her.
     public decimal? Timepris { get; set; }

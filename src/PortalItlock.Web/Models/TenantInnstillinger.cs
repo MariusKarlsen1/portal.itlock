@@ -39,6 +39,17 @@ public class TenantInnstillinger
     public string? TripletexFirma { get; set; }
     public DateTime? TripletexTestet { get; set; }
 
+    // Organisasjonens PowerOffice Go: klientnøkkelen fra tilkoblingen (eller limt
+    // inn), kryptert, én for testmiljøet og én for produksjon. PowerOfficeBrukTest
+    // velger hvilken som brukes.
+    public string? PowerOfficeKlientnokkelKryptert { get; set; }
+    public string? PowerOfficeTestKlientnokkelKryptert { get; set; }
+    public bool PowerOfficeBrukTest { get; set; } = true;
+    public string? PowerOfficeFirma { get; set; }
+    public DateTime? PowerOfficeTestet { get; set; }
+    // Når kunder sist ble hentet fra PowerOffice (endringer etter dette hentes neste gang).
+    public DateTime? PowerOfficeKunderHentetUtc { get; set; }
+
     // Når den ukentlige påminnelsen om prosjektøkonomi sist ble sendt.
     public DateTime? SistOkonomiVarsel { get; set; }
 

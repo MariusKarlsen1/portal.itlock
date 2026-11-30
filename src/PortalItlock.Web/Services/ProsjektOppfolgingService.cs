@@ -117,7 +117,7 @@ public class ProsjektOppfolgingService(ApplicationDbContext db, ProsjektOkonomiS
         var koder = await db.PrisKoder.AsNoTracking().ToListAsync();
         var fakturerteAo = await db.Arbeidsordre.AsNoTracking().Include(a => a.Tilbud!).ThenInclude(t => t.Linjer).Include(a => a.Varer)
             .Include(a => a.Tilbud!).ThenInclude(t => t.KodeLinjer).Include(a => a.KodeLinjer).Include(a => a.Timeregistreringer)
-            .Where(a => a.ProsjektId != null && ider.Contains(a.ProsjektId.Value) && (a.FakturertDato != null || a.TripletexOrdreId != null))
+            .Where(a => a.ProsjektId != null && ider.Contains(a.ProsjektId.Value) && (a.FakturertDato != null || a.TripletexOrdreId != null || a.PowerOfficeOrdreId != null))
             .ToListAsync();
 
         var resultat = new Dictionary<int, Oppfolging>();

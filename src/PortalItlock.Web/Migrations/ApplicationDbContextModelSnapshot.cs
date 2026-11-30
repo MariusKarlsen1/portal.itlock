@@ -224,6 +224,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Postnr")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("PowerOfficeOrdreId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Prioritet")
                         .HasColumnType("INTEGER");
 
@@ -4155,6 +4158,12 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Postnr")
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("PowerOfficeKundeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PowerOfficeKundenummer")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
 
@@ -6268,6 +6277,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("PlanlagtDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("PowerOfficeOrdreId")
                         .HasColumnType("TEXT");
 
                     b.Property<decimal?>("Prosent")

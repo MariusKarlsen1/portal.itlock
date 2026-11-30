@@ -41,6 +41,8 @@ public class ProsjektAkonto
     public int? TripletexOrdreId { get; set; }
     public string? TripletexOrdreNummer { get; set; }
     public string? TripletexFeil { get; set; }
+    // Salgsordren i PowerOffice Go. Nummer og feil står i feltene over.
+    public Guid? PowerOfficeOrdreId { get; set; }
     public DateTime? BetaltDato { get; set; }
 }
 

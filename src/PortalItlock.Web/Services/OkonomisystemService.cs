@@ -7,10 +7,10 @@ namespace PortalItlock.Web.Services;
 // Hvilket økonomisystem organisasjonen fakturerer i, og hva det betyr for
 // sidene. Sidene spør denne i stedet for å nevne Tripletex direkte:
 //  - Navn: «Tripletex», eller navnet på eget system («Fiken») / «økonomisystemet»
-//  - KanSende: ordre og akontoer sendes automatisk (i dag bare Tripletex)
+//  - KanSende: ordre og akontoer sendes automatisk (Tripletex eller PowerOffice Go)
 //  - ErManuell: fakturaen lages for hånd, og portalen spør om det er fakturert
-// PowerOffice og Visma legges til her når koblingene er klare.
-public sealed class OkonomisystemService(PlatformDbContext platformDb, ITenantContext tenant, TripletexService tripletex)
+// Visma legges til her når koblingen er klar.
+public sealed class OkonomisystemService(PlatformDbContext platformDb, ITenantContext tenant, TripletexService tripletex, PowerOfficeService powerOffice)
 {
     private bool _lest;
     private OkonomisystemType? _valgt;
@@ -47,12 +47,18 @@ public sealed class OkonomisystemService(PlatformDbContext platformDb, ITenantCo
     }
 
     // Ordre og akontoer kan sendes rett til systemet.
-    public bool KanSende => Type == OkonomisystemType.Tripletex && tripletex.ErKonfigurert;
+    public bool KanSende => Type switch
+    {
+        OkonomisystemType.Tripletex => tripletex.ErKonfigurert,
+        OkonomisystemType.PowerOffice => powerOffice.ErKonfigurert,
+        _ => false
+    };
 
     public bool ErManuell => !KanSende;
 
     // Kunder og varer kan hentes/synkes fra systemet.
-    public bool KanSynke => KanSende;
+    // (PowerOffice: kundene hentes i bakgrunnen, se PowerOfficeSynkBackgroundService.)
+    public bool KanSynke => Type == OkonomisystemType.Tripletex && KanSende;
 
     public string Navn
     {

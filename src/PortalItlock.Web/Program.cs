@@ -266,6 +266,14 @@ builder.Services.AddScoped<TripletexService>(sp =>
     sp.GetRequiredService<TripletexNokkelOppslag>().Lag(sp.GetRequiredService<ITenantContext>().Current));
 builder.Services.AddScoped<TripletexSyncService>();
 builder.Services.AddScoped<OkonomisystemService>();
+// PowerOffice Go: samme mønster som Tripletex. Nøklene slås opp per organisasjon.
+builder.Services.AddHttpClient(nameof(PowerOfficeService), client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddSingleton<PowerOfficeNokkelOppslag>();
+builder.Services.AddScoped<PowerOfficeService>(sp =>
+    sp.GetRequiredService<PowerOfficeNokkelOppslag>().Lag(sp.GetRequiredService<ITenantContext>().Current));
+builder.Services.AddScoped<PowerOfficeSyncService>();
+builder.Services.AddScoped<OkonomiOverforing>();
+builder.Services.AddHostedService<PowerOfficeSynkBackgroundService>();
 // Kundene holdes like i portalen og Tripletex begge veier, også når ingen har
 // kundelisten åpen. Arbeidsordre sendes fortsatt bare ved ferdigmelding.
 builder.Services.AddHostedService<TripletexKundeSynkBackgroundService>();
@@ -2746,6 +2754,144 @@ static void TillatInnbygging(HttpContext http)
 // Webhooks fra Tripletex (se TripletexKundeSynkBackgroundService). Hemmeligheten
 // i headeren er unik per organisasjon og satt da abonnementet ble opprettet.
 // Svarer raskt med 200; selve synken tas av bakgrunnsjobben.
+// ---------- PowerOffice Go: tilkobling (onboarding) ----------
+// 1. Administratoren trykker «Koble til PowerOffice Go» (/poweroffice). Vi ber
+//    PowerOffice om en midlertidig adresse og sender brukeren dit.
+// 2. Brukeren logger inn hos PowerOffice og godkjenner. PowerOffice sender
+//    brukeren tilbake til /poweroffice/tilkoblet med et engangstoken.
+// 3. Tokenet byttes i klientnøkkelen, som lagres kryptert på organisasjonen.
+// En tilfeldig verdi i en informasjonskapsel binder svaret til den som startet,
+// så ingen kan koble en organisasjon til et annet firma med en lenke.
+const string PoTilkoblingCookie = "fk_po_tilkobling";
+
+app.MapGet("/poweroffice/koble-til", async (HttpContext http, ITenantContext tenantCtx, PlatformDbContext platformDb,
+    PowerOfficeNokkelOppslag poOppslag, PlattformOppsettService oppsett, Microsoft.Extensions.Caching.Memory.IMemoryCache cache) =>
+{
+    if (tenantCtx.Current is not { } tenant || !int.TryParse(http.User.FindFirst("BrukerId")?.Value, out var brukerId))
+    {
+        return Results.Redirect("/login");
+    }
+    var inn = await platformDb.TenantInnstillinger.AsNoTracking().FirstOrDefaultAsync(i => i.TenantId == tenant.Id);
+    if (inn?.Okonomisystem != OkonomisystemType.PowerOffice)
+    {
+        return Results.Redirect("/poweroffice?status=ikke-valgt");
+    }
+    var nokler = poOppslag.Plattform(inn.PowerOfficeBrukTest);
+    if (nokler is null)
+    {
+        return Results.Redirect("/poweroffice?status=mangler-nokler");
+    }
+
+    var verdi = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+    Microsoft.Extensions.Caching.Memory.CacheExtensions.Set(cache, $"po-tilkobling:{verdi}", (tenant.Id, brukerId, inn.PowerOfficeBrukTest), TimeSpan.FromMinutes(30));
+    http.Response.Cookies.Append(PoTilkoblingCookie, verdi, new CookieOptions
+    {
+        HttpOnly = true,
+        Secure = http.Request.IsHttps,
+        SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Lax,
+        MaxAge = TimeSpan.FromMinutes(30),
+        Path = "/poweroffice"
+    });
+
+    var tilbake = $"{(await oppsett.HentAsync()).PortalAdresse.TrimEnd('/')}/poweroffice/tilkoblet";
+    var start = await poOppslag.Lag(nokler).StartTilkoblingAsync(tilbake, tenant.OrgNr);
+    if (start.Adresse is null)
+    {
+        app.Logger.LogWarning("PowerOffice-tilkobling kunne ikke startes for {Organisasjon}: {Feil}", tenant.Navn, start.Feil);
+        return Results.Redirect("/poweroffice?status=feil-start");
+    }
+    return Results.Redirect(start.Adresse);
+}).RequireAuthorization(p => p.RequireRole("Admin"));
+
+app.MapGet("/poweroffice/tilkoblet", async (HttpContext http, ITenantContext tenantCtx, PlatformDbContext platformDb,
+    PowerOfficeNokkelOppslag poOppslag, HemmelighetService hemmelig, Microsoft.Extensions.Caching.Memory.IMemoryCache cache) =>
+{
+    var verdi = http.Request.Cookies[PoTilkoblingCookie];
+    http.Response.Cookies.Delete(PoTilkoblingCookie, new CookieOptions { Path = "/poweroffice" });
+    if (string.IsNullOrEmpty(verdi) || !Microsoft.Extensions.Caching.Memory.CacheExtensions.TryGetValue(cache, $"po-tilkobling:{verdi}", out (int TenantId, int BrukerId, bool Test) start))
+    {
+        return Results.Redirect("/poweroffice?status=utlopt");
+    }
+    cache.Remove($"po-tilkobling:{verdi}");
+    if (tenantCtx.Current is not { } tenant || tenant.Id != start.TenantId
+        || !int.TryParse(http.User.FindFirst("BrukerId")?.Value, out var brukerId) || brukerId != start.BrukerId)
+    {
+        return Results.Redirect("/poweroffice?status=utlopt");
+    }
+
+    // PowerOffice sender status når brukeren ikke fullførte.
+    string? Hent(params string[] navn)
+    {
+        foreach (var n in navn)
+        {
+            if (http.Request.Query[n].FirstOrDefault() is { Length: > 0 } q) return q;
+            if (http.Request.Headers[n].FirstOrDefault() is { Length: > 0 } h) return h;
+        }
+        return null;
+    }
+    var status = Hent("status", "Status");
+    if (status is { Length: > 0 } && !status.Equals("Success", StringComparison.OrdinalIgnoreCase) && !status.Equals("Ok", StringComparison.OrdinalIgnoreCase))
+    {
+        var kode = status.ToLowerInvariant() switch
+        {
+            "canceled" or "cancelled" => "avbrutt",
+            "clientnotfound" => "fant-ikke-firma",
+            "noclientaccess" => "ingen-tilgang",
+            "integrationblocked" => "blokkert",
+            _ => "feil"
+        };
+        return Results.Redirect($"/poweroffice?status={kode}");
+    }
+    var token = Hent("token", "onboardingToken", "onboarding_token", "OnboardingToken", "temporaryToken");
+    if (string.IsNullOrWhiteSpace(token))
+    {
+        app.Logger.LogWarning("PowerOffice-tilkobling for {Organisasjon}: tilbake uten token. Parametere: {Navn}",
+            tenant.Navn, string.Join(", ", http.Request.Query.Keys));
+        return Results.Redirect("/poweroffice?status=feil");
+    }
+
+    var nokler = poOppslag.Plattform(start.Test);
+    if (nokler is null)
+    {
+        return Results.Redirect("/poweroffice?status=mangler-nokler");
+    }
+    var (klienter, _, feil) = await poOppslag.Lag(nokler).FullforTilkoblingAsync(token);
+    if (feil is not null || klienter.Count == 0)
+    {
+        app.Logger.LogWarning("PowerOffice-tilkobling for {Organisasjon} feilet: {Feil}", tenant.Navn, feil);
+        return Results.Redirect("/poweroffice?status=feil");
+    }
+
+    // Valgte brukeren flere firmaer, brukes det med samme org.nr. som organisasjonen.
+    var org = new string((tenant.OrgNr ?? "").Where(char.IsDigit).ToArray());
+    var klient = klienter.FirstOrDefault(k => org.Length == 9 && new string((k.OrgNr ?? "").Where(char.IsDigit).ToArray()) == org) ?? klienter[0];
+
+    var inn = await platformDb.TenantInnstillinger.FirstOrDefaultAsync(i => i.TenantId == tenant.Id);
+    if (inn is null)
+    {
+        inn = new TenantInnstillinger { TenantId = tenant.Id };
+        platformDb.TenantInnstillinger.Add(inn);
+    }
+    var kryptert = hemmelig.Krypter(klient.KlientNokkel);
+    if (start.Test)
+    {
+        inn.PowerOfficeTestKlientnokkelKryptert = kryptert;
+    }
+    else
+    {
+        inn.PowerOfficeKlientnokkelKryptert = kryptert;
+    }
+    inn.Okonomisystem = OkonomisystemType.PowerOffice;
+    inn.PowerOfficeBrukTest = start.Test;
+    inn.PowerOfficeFirma = klient.Navn;
+    inn.PowerOfficeTestet = DateTime.Now;
+    inn.PowerOfficeKunderHentetUtc = null;
+    inn.SistEndret = DateTime.Now;
+    await platformDb.SaveChangesAsync();
+    app.Logger.LogInformation("PowerOffice koblet til for {Organisasjon} ({Miljo}).", tenant.Navn, start.Test ? "test" : "produksjon");
+    return Results.Redirect($"/poweroffice?status=ok{(klienter.Count > 1 ? "&flere=1" : "")}");
+}).RequireAuthorization(p => p.RequireRole("Admin"));
+
 app.MapPost("/tripletex/webhook/{organisasjonId:int}", async (int organisasjonId, HttpContext http, PlatformDbContext platformDb) =>
 {
     var tenant = await platformDb.Tenants.AsNoTracking()

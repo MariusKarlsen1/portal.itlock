@@ -238,6 +238,18 @@ namespace PortalItlock.Web.Migrations.Platform
                     b.Property<string>("Postnr")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PowerOfficeAbonnementKryptert")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PowerOfficeAppKeyKryptert")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PowerOfficeTestAbonnementKryptert")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PowerOfficeTestAppKeyKryptert")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Rabatt1FraAntall")
                         .HasColumnType("INTEGER");
 
@@ -693,6 +705,24 @@ namespace PortalItlock.Web.Migrations.Platform
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("OkonomisystemNavn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("PowerOfficeBrukTest")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PowerOfficeFirma")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PowerOfficeKlientnokkelKryptert")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PowerOfficeKunderHentetUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PowerOfficeTestKlientnokkelKryptert")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PowerOfficeTestet")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("SistEndret")

@@ -110,7 +110,7 @@ public class LagerRapportService(ApplicationDbContext db)
                 .Where(m => m.Brukt > m.PaOrdren)
                 .ToList();
             return new IkkeFakturert(a.Id, a.Tittel, a.Kunde?.Navn, a.Status, -f.Sum(b => b.Antall * b.KostPerStk),
-                a.TripletexOrdreId != null, mangler);
+                a.TripletexOrdreId != null || a.PowerOfficeOrdreId != null, mangler);
         })
         .OrderByDescending(x => x.Mangler.Count > 0).ThenByDescending(x => x.Status == ArbeidsordreStatus.Ferdig).ThenBy(x => x.Tittel)
         .ToList();
