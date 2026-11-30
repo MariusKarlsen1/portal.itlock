@@ -2793,7 +2793,7 @@ app.MapGet("/poweroffice/koble-til", async (HttpContext http, ITenantContext ten
         Path = "/poweroffice"
     });
 
-    var tilbake = $"{(await oppsett.HentAsync()).PortalAdresse.TrimEnd('/')}/poweroffice/tilkoblet";
+    var tilbake = PowerOfficeService.TilbakeAdresse((await oppsett.HentAsync()).PortalAdresse);
     var start = await poOppslag.Lag(nokler).StartTilkoblingAsync(tilbake, tenant.OrgNr);
     if (start.Adresse is null)
     {

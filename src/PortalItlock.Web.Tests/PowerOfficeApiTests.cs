@@ -153,6 +153,13 @@ public class PowerOfficeApiTests
         Assert.Contains("godtok ikke applikasjonsnøkkelen eller klientnøkkelen", svar.Feil);
     }
 
+    [Theory]
+    [InlineData("https://full-kontroll.no/login", "https://full-kontroll.no/poweroffice/tilkoblet")]
+    [InlineData("https://full-kontroll.no/", "https://full-kontroll.no/poweroffice/tilkoblet")]
+    [InlineData(null, "https://full-kontroll.no/poweroffice/tilkoblet")]
+    public void Tilbake_adressen_bruker_bare_domenet(string? portal, string forventet) =>
+        Assert.Equal(forventet, PowerOfficeService.TilbakeAdresse(portal));
+
     [Fact]
     public async Task Anforselstegn_rundt_nokler_fjernes()
     {

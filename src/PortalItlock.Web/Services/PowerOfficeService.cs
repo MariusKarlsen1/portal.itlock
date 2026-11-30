@@ -33,6 +33,15 @@ public sealed class PowerOfficeService(HttpClient http, PowerOfficeService.Nokle
     public static string Rens(string? nokkel) =>
         (nokkel ?? "").Trim().Trim('"', '\'', '“', '”', '«', '»', '`').Trim();
 
+    // Tilbake-adressen etter tilkoblingen. Bare domenet fra portaladressen brukes
+    // (portaladressen kan ha en sti, som /login), siden PowerOffice sjekker
+    // domene og sti mot adressen de har godkjent.
+    public static string TilbakeAdresse(string? portalAdresse)
+    {
+        var domene = Uri.TryCreate(portalAdresse?.Trim(), UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "https://full-kontroll.no";
+        return domene + "/poweroffice/tilkoblet";
+    }
+
     public bool HarPlattformNokler => nokler is not null;
     public bool ErKonfigurert => nokler is { KlientNokkel.Length: > 0 };
     public bool Test => nokler?.Test ?? true;
