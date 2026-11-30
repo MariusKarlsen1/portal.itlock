@@ -150,7 +150,32 @@ public class PowerOfficeApiTests
         var svar = await Lag(falsk).TestAsync();
 
         Assert.False(svar.Ok);
-        Assert.Contains("godtok ikke nøklene", svar.Feil);
+        Assert.Contains("godtok ikke applikasjonsnøkkelen eller klientnøkkelen", svar.Feil);
+    }
+
+    [Fact]
+    public async Task Anforselstegn_rundt_nokler_fjernes()
+    {
+        Assert.Equal("abc-123", PowerOfficeService.Rens("  \"abc-123\" "));
+        Assert.Equal("abc-123", PowerOfficeService.Rens("“abc-123”"));
+        var falsk = new FalskPowerOffice((req, _) =>
+            req.RequestUri!.AbsolutePath.EndsWith("/OAuth/Token") ? Token() : Json("""{"ClientName":"A"}"""));
+        var nokler = new PowerOfficeService.Nokler(PowerOfficeService.Rens("\"app\""), PowerOfficeService.Rens("\"abo\""), PowerOfficeService.Rens("\"klient-" + Guid.NewGuid() + "\""), true);
+
+        await new PowerOfficeService(new HttpClient(falsk), nokler).TestAsync();
+
+        Assert.Equal("abo", falsk.Kall[0].Req.Headers.GetValues("Ocp-Apim-Subscription-Key").Single());
+    }
+
+    [Fact]
+    public async Task Feil_abonnementsnokkel_sies_tydelig()
+    {
+        var falsk = new FalskPowerOffice((_, _) => Json("""{ "statusCode": 401, "message": "Access denied due to invalid subscription key." }""", HttpStatusCode.Unauthorized));
+
+        var svar = await Lag(falsk).TestAsync();
+
+        Assert.False(svar.Ok);
+        Assert.Contains("abonnementsnøkkelen", svar.Feil);
     }
 
     [Fact]

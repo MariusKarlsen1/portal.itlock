@@ -28,6 +28,11 @@ public sealed class PowerOfficeService(HttpClient http, PowerOfficeService.Nokle
 
     public const string IkkeSattOpp = "PowerOffice Go er ikke koblet til for denne organisasjonen ennå.";
 
+    // Nøkler limt inn fra e-posten til PowerOffice har ofte anførselstegn rundt
+    // seg, eller mellomrom. Fjernes før bruk.
+    public static string Rens(string? nokkel) =>
+        (nokkel ?? "").Trim().Trim('"', '\'', '“', '”', '«', '»', '`').Trim();
+
     public bool HarPlattformNokler => nokler is not null;
     public bool ErKonfigurert => nokler is { KlientNokkel.Length: > 0 };
     public bool Test => nokler?.Test ?? true;
@@ -81,9 +86,12 @@ public sealed class PowerOfficeService(HttpClient http, PowerOfficeService.Nokle
             var raw = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
-                return (null, resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest
-                    ? $"PowerOffice godtok ikke nøklene ({(int)resp.StatusCode}). Sjekk at klientnøkkelen hører til {(nokler.Test ? "testmiljøet" : "produksjon")}. {Kort(raw)}"
-                    : $"PowerOffice svarte {(int)resp.StatusCode} ved innlogging. {Kort(raw)}");
+                var miljo = nokler.Test ? "testmiljøet" : "produksjon";
+                return (null, raw.Contains("subscription key", StringComparison.OrdinalIgnoreCase)
+                    ? $"PowerOffice godtok ikke abonnementsnøkkelen for {miljo} ({(int)resp.StatusCode}). Lim inn «Subscription key Primary» på nytt under Innstillinger → PowerOffice, uten anførselstegn. Nøkkelen må høre til et aktivt abonnement for {miljo}."
+                    : resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest
+                        ? $"PowerOffice godtok ikke applikasjonsnøkkelen eller klientnøkkelen ({(int)resp.StatusCode}). Sjekk at begge hører til {miljo}, og at de er limt inn uten anførselstegn. {Kort(raw)}"
+                        : $"PowerOffice svarte {(int)resp.StatusCode} ved innlogging. {Kort(raw)}");
             }
 
             using var doc = JsonDocument.Parse(raw);

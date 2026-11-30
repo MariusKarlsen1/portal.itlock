@@ -24,7 +24,7 @@ public class PowerOfficeNokkelOppslag(
         var abo = hemmelig.Dekrypter(test ? inn?.PowerOfficeTestAbonnementKryptert : inn?.PowerOfficeAbonnementKryptert);
         return string.IsNullOrWhiteSpace(app) || string.IsNullOrWhiteSpace(abo)
             ? null
-            : new PowerOfficeService.Nokler(app.Trim(), abo.Trim(), null, test);
+            : new PowerOfficeService.Nokler(PowerOfficeService.Rens(app), PowerOfficeService.Rens(abo), null, test);
     }
 
     // Nøklene for organisasjonen. Null når PowerOffice ikke er valgt som
@@ -53,7 +53,7 @@ public class PowerOfficeNokkelOppslag(
             return null;
         }
         var klient = hemmelig.Dekrypter(inn.PowerOfficeBrukTest ? inn.PowerOfficeTestKlientnokkelKryptert : inn.PowerOfficeKlientnokkelKryptert);
-        return plattform with { KlientNokkel = string.IsNullOrWhiteSpace(klient) ? null : klient.Trim() };
+        return plattform with { KlientNokkel = string.IsNullOrWhiteSpace(klient) ? null : PowerOfficeService.Rens(klient) };
     }
 
     public PowerOfficeService Lag(Tenant? tenant) => Lag(For(tenant));
