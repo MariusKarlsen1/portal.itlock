@@ -3,105 +3,130 @@
 @layout PortalItlock.Web.Components.Layout.PlattformLayout
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Policy = "Plattform")]
 @using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
 @using PortalItlock.Web.Models
 @using PortalItlock.Web.Services
 @inject OrganisasjonStatusService StatusSvc
+@inject PlatformDbContext PlatformDb
 @inject NavigationManager Nav
 
 <PageTitle>Organisasjoner - Plattform</PageTitle>
 
-@* Alle organisasjoner med pris, lisenser, moduler og status for e-post,
-   Tripletex, backup og faktura. Grønn = i orden, gul = mangler noe,
-   rød = feiler. Klikk en rad for organisasjonssiden. *@
+@* Alle organisasjoner med pris, lisenser, økonomisystem og om e-post,
+   økonomisystem og backup er i orden (grønn = i orden, gul = mangler noe,
+   rød = feiler). Filtrene er nedtrekkslister. Klikk en rad for å åpne den. *@
 <div class="pa-side">
     <div class="pa-topp">
         <div>
             <div class="pa-eyebrow">Adminportal</div>
             <h1 class="pa-h1">Organisasjoner</h1>
+            <p class="pa-hint">Alle kundene på plattformen. Trykk på en rad for å åpne den.</p>
         </div>
         <a class="pa-knapp pa-knapp-p" href="/plattform/ny">+ Ny organisasjon</a>
     </div>
 
     <section class="pa-kort">
         <div class="pa-kort-topp">
-            @foreach (var (nokkel, navn) in Filtre)
+            <input class="pa-sokefelt" type="search" placeholder="Søk på navn eller e-post" aria-label="Søk etter organisasjon" @bind="_sok" @bind:event="oninput" />
+            <select class="pa-velg" @bind="_filter" aria-label="Status">
+                @foreach (var (nokkel, navn) in Filtre)
+                {
+                    <option value="@nokkel">@navn (@Antall(nokkel))</option>
+                }
+            </select>
+            <select class="pa-velg" @bind="_system" aria-label="Økonomisystem">
+                <option value="">Alle økonomisystemer</option>
+                <option value="tx">Tripletex</option>
+                <option value="po">PowerOffice Go</option>
+                <option value="ingen">Ingen</option>
+            </select>
+            @if (_alle is not null)
             {
-                var n = nokkel;
-                <button type="button" class="pa-chip pa-chip-knapp @(_filter == n ? "aktiv" : "")" @onclick="@(() => _filter = n)">@navn (@Antall(n))</button>
+                var synlige = Synlige.ToList();
+                <span class="pa-teller">@synlige.Count @(synlige.Count == 1 ? "organisasjon" : "organisasjoner") · @Kr(synlige.Where(s => s.Tenant.Status == TenantStatus.Aktiv).Sum(s => s.PerManed)) per måned</span>
             }
-            <span style="flex:1"></span>
-            <input class="pa-sokefelt" type="search" placeholder="Søk etter navn …" aria-label="Søk etter organisasjon" @bind="_sok" @bind:event="oninput" />
         </div>
 
         @if (_alle is null)
         {
             <p class="pa-hint">Henter …</p>
         }
+        else if (!Synlige.Any())
+        {
+            <p class="pa-hint">Ingen organisasjoner passer til filteret.</p>
+        }
         else
         {
-            <div class="pa-tabellramme">
+            <div class="pa-tabellramme pa-kant-til-kant">
                 <table class="pa-tabell">
                     <thead>
                         <tr>
                             <th>Organisasjon</th>
+                            <th>Økonomisystem</th>
+                            <th title="Admin · Prosjektleder · Montør · Driftslisens · Kundetilgang">Lisenser</th>
                             <th class="pa-n">Per mnd</th>
-                            <th title="Admin · Prosjektleder · Montør · Driftslisens · Kundetilgang">Lisenser A·PL·M·D·K</th>
-                            <th>Moduler</th>
-                            <th class="pa-c">E-post</th>
-                            <th class="pa-c">Tripletex</th>
-                            <th class="pa-c">Backup</th>
+                            <th title="E-post · økonomisystem · backup">Oppsett</th>
                             <th>Faktura</th>
+                            <th>Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach (var s in Synlige)
                         {
                             var id = s.Tenant.Id;
+                            var (sysKode, sysNavn) = Okonomisystem(s);
+                            var (statusTekst, statusKlasse) = StatusChip(s);
                             <tr class="pa-klikkrad" @onclick="@(() => Nav.NavigateTo($"/plattform/organisasjoner/{id}"))">
-                                <td>
-                                    <b>@s.Tenant.Navn</b>
-                                    <small>@(s.EpostAdresse ?? "Ingen e-postadresse") · @s.Tenant.Status.Visningsnavn()</small>
-                                </td>
+                                <td><span class="pa-avatar">@Initialer(s.Tenant.Navn)</span><span class="pa-navncelle"><b>@s.Tenant.Navn</b><small>@(s.EpostAdresse ?? "Ingen e-postadresse")</small></span></td>
+                                <td><span class="pa-sys"><i class="@sysKode">@SysMerke(sysKode)</i>@sysNavn</span></td>
+                                <td title="Admin · Prosjektleder · Montør · Driftslisens · Kundetilgang">@string.Join(" · ", LisensTypeExtensions.Aktive.Select(t => s.Lisenser.GetValueOrDefault(t)))</td>
                                 <td class="pa-n">@Kr(s.PerManed)</td>
-                                <td>@string.Join(" · ", LisensTypeExtensions.Aktive.Select(t => s.Lisenser.GetValueOrDefault(t)))</td>
                                 <td>
-                                    @foreach (var m in s.Moduler)
-                                    {
-                                        <span class="pa-chip">@m</span>
-                                    }
+                                    <span class="pa-helse">
+                                        <span title="@($"E-post: {s.EpostAdresse ?? "ingen adresse"}")"><span class="pa-prikk @OrganisasjonStatusService.Klasse(s.Epost)"></span>E-post</span>
+                                        <span title="@(sysKode == "ingen" ? "Fakturerer selv" : s.Tripletex == OrganisasjonStatusService.Tilstand.Ok ? "Koblet" : "Ikke koblet")"><span class="pa-prikk @(sysKode == "ingen" ? "pa-ok" : sysKode == "tx" ? OrganisasjonStatusService.Klasse(s.Tripletex) : "pa-ok")"></span>Økonomi</span>
+                                        <span title="@s.BackupTekst"><span class="pa-prikk @OrganisasjonStatusService.Klasse(s.Backup)"></span>Backup</span>
+                                    </span>
                                 </td>
-                                <td class="pa-c"><span class="pa-prikk @OrganisasjonStatusService.Klasse(s.Epost)" title="@(s.EpostAdresse ?? "Ingen adresse")"></span></td>
-                                <td class="pa-c"><span class="pa-prikk @OrganisasjonStatusService.Klasse(s.Tripletex)" title="@(s.Tripletex == OrganisasjonStatusService.Tilstand.Ok ? "Koblet" : "Ikke koblet")"></span></td>
-                                <td class="pa-c"><span class="pa-prikk @OrganisasjonStatusService.Klasse(s.Backup)" title="@s.BackupTekst"></span></td>
                                 <td><span class="pa-chip @FakturaKlasse(s.Faktura)">@s.FakturaTekst</span></td>
+                                <td><span class="pa-chip @statusKlasse">@statusTekst</span></td>
                             </tr>
                         }
                     </tbody>
                 </table>
             </div>
-            <p class="pa-hint">Grønn prikk: satt opp og virker. Gul: mangler noe. Rød: feiler. Hold musepekeren over en prikk for detaljer.</p>
         }
     </section>
+    <p class="pa-hint">Oppsett: grønn prikk betyr at det er satt opp og virker, gul at noe mangler, og rød at det feiler. Hold musepekeren over for detaljer.</p>
 </div>
 
 @code {
     private static readonly CultureInfo Nb = CultureInfo.GetCultureInfo("nb-NO");
 
     private List<OrganisasjonStatusService.Status>? _alle;
+    private Dictionary<int, OkonomisystemType?> _okonomisystem = [];
     private string _filter = "alle";
+    private string _system = "";
     private string _sok = "";
 
     private static readonly (string Nokkel, string Navn)[] Filtre =
     [
-        ("alle", "Alle"),
+        ("alle", "Alle statuser"),
         ("aktive", "Aktive"),
-        ("prove", "Prøve"),
+        ("prove", "Prøveperiode"),
         ("pause", "Pause"),
         ("oppsagt", "Oppsagt"),
         ("mangler", "Mangler oppsett")
     ];
 
-    protected override async Task OnInitializedAsync() => _alle = await StatusSvc.AlleAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        _alle = await StatusSvc.AlleAsync();
+        var inn = await PlatformDb.TenantInnstillinger.AsNoTracking()
+            .Select(i => new { i.TenantId, i.Okonomisystem }).ToListAsync();
+        _okonomisystem = inn.GroupBy(i => i.TenantId).ToDictionary(g => g.Key, g => g.First().Okonomisystem);
+    }
 
     private bool Passer(OrganisasjonStatusService.Status s, string filter) => filter switch
     {
@@ -109,7 +134,7 @@
         "prove" => s.ProveperiodeTil is { } p && p.Date >= DateTime.Today,
         "pause" => s.Tenant.Status == TenantStatus.Suspendert,
         "oppsagt" => s.Tenant.Status == TenantStatus.Oppsagt,
-        "mangler" => s.Epost != OrganisasjonStatusService.Tilstand.Ok || s.Tripletex != OrganisasjonStatusService.Tilstand.Ok || s.Backup != OrganisasjonStatusService.Tilstand.Ok,
+        "mangler" => s.Epost != OrganisasjonStatusService.Tilstand.Ok || (Okonomisystem(s).Kode == "tx" && s.Tripletex != OrganisasjonStatusService.Tilstand.Ok) || s.Backup != OrganisasjonStatusService.Tilstand.Ok,
         _ => true
     };
 
@@ -117,7 +142,42 @@
 
     private IEnumerable<OrganisasjonStatusService.Status> Synlige =>
         (_alle ?? []).Where(s => Passer(s, _filter))
-            .Where(s => string.IsNullOrWhiteSpace(_sok) || s.Tenant.Navn.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase));
+            .Where(s => string.IsNullOrEmpty(_system) || Okonomisystem(s).Kode == _system)
+            .Where(s => string.IsNullOrWhiteSpace(_sok)
+                || s.Tenant.Navn.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase)
+                || (s.EpostAdresse?.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase) ?? false))
+            .OrderBy(s => s.Tenant.Status == TenantStatus.Oppsagt).ThenBy(s => s.Tenant.Navn);
+
+    // Økonomisystemet organisasjonen bruker. Uten eget valg: Tripletex hvis den har nøkkel.
+    private (string Kode, string Navn) Okonomisystem(OrganisasjonStatusService.Status s) =>
+        (_okonomisystem.GetValueOrDefault(s.Tenant.Id) ?? (s.Tripletex == OrganisasjonStatusService.Tilstand.Ok || s.Tenant.ErStandard ? OkonomisystemType.Tripletex : OkonomisystemType.Ingen)) switch
+        {
+            OkonomisystemType.Tripletex => ("tx", "Tripletex"),
+            OkonomisystemType.PowerOffice => ("po", "PowerOffice Go"),
+            OkonomisystemType.Visma => ("vi", "Visma"),
+            _ => ("ingen", "Ingen")
+        };
+
+    private static string SysMerke(string kode) => kode switch { "tx" => "TX", "po" => "PO", "vi" => "V", _ => "–" };
+
+    private static (string Tekst, string Klasse) StatusChip(OrganisasjonStatusService.Status s) => s.Tenant.Status switch
+    {
+        TenantStatus.Oppsagt => ("Oppsagt", ""),
+        TenantStatus.Suspendert => ("Pause", "pa-chip-gul"),
+        _ when s.ProveperiodeTil is { } p && p.Date >= DateTime.Today => ($"Prøve til {p:dd.MM}", "pa-chip-bla"),
+        _ => ("Aktiv", "pa-chip-ok")
+    };
+
+    private static string Initialer(string navn)
+    {
+        var ord = navn.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(o => o is not ("AS" or "ASA" or "DA" or "ANS")).ToList();
+        return ord.Count switch
+        {
+            0 => "?",
+            1 => ord[0][..Math.Min(2, ord[0].Length)].ToUpperInvariant(),
+            _ => $"{char.ToUpperInvariant(ord[0][0])}{char.ToUpperInvariant(ord[1][0])}"
+        };
+    }
 
     private static string Kr(decimal v) => v.ToString("#,##0", Nb) + " kr";
 

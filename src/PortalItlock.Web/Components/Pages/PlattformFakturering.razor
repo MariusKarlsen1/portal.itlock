@@ -1,0 +1,210 @@
+@page "/plattform/fakturering"
+@rendermode InteractiveServer
+@layout PortalItlock.Web.Components.Layout.PlattformLayout
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Policy = "Plattform")]
+@using System.Globalization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject PlatformDbContext PlatformDb
+@inject PlattformFakturaService FakturaSvc
+@inject NavigationManager Nav
+
+<PageTitle>Fakturering - Plattform</PageTitle>
+
+@* Fakturaene til organisasjonene samlet på ett sted (forslag
+   adminportal-layout-forslag.html). Utkast sendes til Tripletex herfra, som
+   på organisasjonssiden. Status hentes fra Tripletex hver sjette time. *@
+<div class="pa-side">
+    <div class="pa-topp">
+        <div>
+            <div class="pa-eyebrow">Adminportal</div>
+            <h1 class="pa-h1">Fakturering</h1>
+            <p class="pa-hint">Fakturaene til organisasjonene: utkast som venter, sendte og betalte.</p>
+        </div>
+        <button type="button" class="pa-knapp" disabled="@_henter" @onclick="HentStatus">@(_henter ? "Henter …" : "Hent status fra Tripletex")</button>
+    </div>
+
+    @if (_fakturaer is null)
+    {
+        <p class="pa-hint">Henter …</p>
+    }
+    else
+    {
+        var utkast = _fakturaer.Where(f => f.Status == PlattformFakturaStatus.Utkast).ToList();
+        var ute = _fakturaer.Where(f => f.Status is PlattformFakturaStatus.SendtTilTripletex or PlattformFakturaStatus.Fakturert).ToList();
+        var forfalt = _fakturaer.Where(f => f.ErForfalt).ToList();
+        var betalt30 = _fakturaer.Where(f => f.Status == PlattformFakturaStatus.Betalt && f.BetaltDato >= DateTime.Today.AddDays(-30)).ToList();
+        <div class="pa-kpi pa-kpi4">
+            <div><span>Venter på å sendes</span><b>@Kr(utkast.Sum(f => f.BelopEksMva))</b><small>@utkast.Count @(utkast.Count == 1 ? "utkast" : "utkast") · eks. mva</small></div>
+            <div><span>Utestående</span><b>@Kr(ute.Sum(f => f.Utestaende ?? f.BelopEksMva * 1.25m))</b><small>@ute.Count sendt · inkl. mva</small></div>
+            <div><span>Forfalt</span><b class="@(forfalt.Count > 0 ? "pa-rod-tekst" : "")">@Kr(forfalt.Sum(f => f.Utestaende ?? 0))</b><small>@(forfalt.Count == 0 ? "ingen forfalte" : $"{forfalt.Count} forfalt")</small></div>
+            <div><span>Betalt siste 30 dager</span><b>@Kr(betalt30.Sum(f => f.BelopEksMva))</b><small>@betalt30.Count betalt · eks. mva</small></div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_melding))
+        {
+            <p class="@(_meldingFeil ? "pa-feil" : "pa-melding")">@_melding</p>
+        }
+
+        <section class="pa-kort">
+            <div class="pa-kort-topp">
+                <select class="pa-velg" @bind="_filter" aria-label="Status">
+                    <option value="aapne">Utkast og utestående</option>
+                    <option value="utkast">Utkast</option>
+                    <option value="ute">Sendt og utestående</option>
+                    <option value="forfalt">Forfalt</option>
+                    <option value="betalt">Betalt</option>
+                    <option value="alle">Alle</option>
+                </select>
+                <input class="pa-sokefelt" type="search" placeholder="Søk på organisasjon" @bind="_sok" @bind:event="oninput" aria-label="Søk på organisasjon" />
+                <span class="pa-teller">@Synlige.Count() @(Synlige.Count() == 1 ? "faktura" : "fakturaer")</span>
+            </div>
+            @if (!Synlige.Any())
+            {
+                <p class="pa-hint">Ingen fakturaer her.</p>
+            }
+            else
+            {
+                <div class="pa-tabellramme pa-kant-til-kant">
+                    <table class="pa-tabell">
+                        <thead><tr><th>Organisasjon</th><th>Periode</th><th class="pa-n">Eks. mva</th><th>Tripletex</th><th>Forfall</th><th>Status</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var f in Synlige)
+                            {
+                                var faktura = f;
+                                var (tekst, klasse) = Status(f);
+                                <tr>
+                                    <td><a class="pa-navncelle" href="@($"/plattform/organisasjoner/{f.TenantId}?fane=fakturaer")"><b>@(f.Tenant?.Navn ?? "Ukjent")</b></a></td>
+                                    <td>@AbonnementService.PeriodeTekst(f.PeriodeFra, f.PeriodeTil)</td>
+                                    <td class="pa-n">@Kr(f.BelopEksMva)</td>
+                                    <td>@(f.TripletexFakturaNummer is { } fnr ? $"Faktura {fnr}" : f.TripletexOrdreNummer is { } onr ? $"Ordre {onr}" : "–")</td>
+                                    <td>@(f.Forfall?.ToString("dd.MM.yyyy") ?? "–")</td>
+                                    <td><span class="pa-chip @klasse">@tekst</span>@if (!string.IsNullOrEmpty(f.Feil)) {<small class="pa-rod-tekst" title="@f.Feil"> Feil</small>}</td>
+                                    <td class="pa-n">
+                                        @if (f.Status == PlattformFakturaStatus.Utkast)
+                                        {
+                                            <button type="button" class="pa-knapp pa-knapp-s pa-knapp-p" disabled="@(_sender || !_tripletexKlar)" title="@(_tripletexKlar ? "" : "Tripletex er ikke satt opp under Integrasjoner")" @onclick="@(() => Send(faktura.Id))">Send til Tripletex</button>
+                                        }
+                                        else if (f.Status is PlattformFakturaStatus.Fakturert or PlattformFakturaStatus.SendtTilTripletex)
+                                        {
+                                            <button type="button" class="pa-knapp pa-knapp-s" disabled="@_sender" @onclick="@(() => MarkerBetalt(faktura.Id))">Marker betalt</button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private static readonly CultureInfo Nb = CultureInfo.GetCultureInfo("nb-NO");
+
+    private List<PlattformFaktura>? _fakturaer;
+    private string _filter = "aapne";
+    private string _sok = "";
+    private bool _tripletexKlar;
+    private bool _sender;
+    private bool _henter;
+    private string? _melding;
+    private bool _meldingFeil;
+    private string? _bruker;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthStateTask is not null)
+        {
+            _bruker = (await AuthStateTask).User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value;
+        }
+        _tripletexKlar = await FakturaSvc.TripletexKlarAsync();
+        await LastAsync();
+    }
+
+    private async Task LastAsync()
+    {
+        _fakturaer = await PlatformDb.PlattformFakturaer.AsNoTracking().Include(f => f.Tenant)
+            .OrderByDescending(f => f.PeriodeFra).ThenBy(f => f.Tenant!.Navn)
+            .ToListAsync();
+    }
+
+    private IEnumerable<PlattformFaktura> Synlige => (_fakturaer ?? [])
+        .Where(f => _filter switch
+        {
+            "utkast" => f.Status == PlattformFakturaStatus.Utkast,
+            "ute" => f.Status is PlattformFakturaStatus.SendtTilTripletex or PlattformFakturaStatus.Fakturert,
+            "forfalt" => f.ErForfalt,
+            "betalt" => f.Status == PlattformFakturaStatus.Betalt,
+            "alle" => true,
+            _ => f.Status is PlattformFakturaStatus.Utkast or PlattformFakturaStatus.SendtTilTripletex or PlattformFakturaStatus.Fakturert
+        })
+        .Where(f => string.IsNullOrWhiteSpace(_sok) || (f.Tenant?.Navn.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase) ?? false));
+
+    private async Task Send(int id)
+    {
+        _sender = true;
+        try
+        {
+            var feil = await FakturaSvc.SendTilTripletexAsync(id, _bruker);
+            _melding = feil ?? "Sendt til Tripletex som ordre. Fakturer den der.";
+            _meldingFeil = feil is not null;
+            await LastAsync();
+        }
+        finally
+        {
+            _sender = false;
+        }
+    }
+
+    private async Task MarkerBetalt(int id)
+    {
+        _sender = true;
+        try
+        {
+            await FakturaSvc.MarkerAsync(id, PlattformFakturaStatus.Betalt, _bruker);
+            _melding = "Markert som betalt.";
+            _meldingFeil = false;
+            await LastAsync();
+        }
+        finally
+        {
+            _sender = false;
+        }
+    }
+
+    private async Task HentStatus()
+    {
+        _henter = true;
+        try
+        {
+            await FakturaSvc.OppdaterFraTripletexAsync();
+            _melding = "Status er hentet fra Tripletex.";
+            _meldingFeil = false;
+            await LastAsync();
+        }
+        finally
+        {
+            _henter = false;
+        }
+    }
+
+    private static (string Tekst, string Klasse) Status(PlattformFaktura f) => f.Status switch
+    {
+        PlattformFakturaStatus.Utkast => ("Utkast", "pa-chip-gul"),
+        PlattformFakturaStatus.SendtTilTripletex => ("Sendt til Tripletex", "pa-chip-bla"),
+        PlattformFakturaStatus.Fakturert when f.ErForfalt => ("Forfalt", "pa-chip-rod"),
+        PlattformFakturaStatus.Fakturert => ("Fakturert", "pa-chip-bla"),
+        PlattformFakturaStatus.Betalt => ("Betalt", "pa-chip-ok"),
+        PlattformFakturaStatus.Kreditert => ("Kreditert", ""),
+        _ => (f.Status.ToString(), "")
+    };
+
+    private static string Kr(decimal v) => v.ToString("#,##0", Nb) + " kr";
+}

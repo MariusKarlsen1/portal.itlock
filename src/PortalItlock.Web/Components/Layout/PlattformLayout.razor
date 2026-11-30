@@ -1,28 +1,56 @@
 @inherits LayoutComponentBase
 @using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
 @inject NavigationManager Nav
+@inject PlatformDbContext PlatformDb
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="plattform.css?v=2" />
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&family=Fraunces:ital,opsz,wght@1,9..144,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="plattform.css?v=4" />
 
+@* Adminportalen har samme ramme som portalen (forslag adminportal-layout-forslag.html):
+   mørkeblå meny til venstre, toppfelt med søk og «Ny organisasjon», og grå
+   bakgrunn med korn bak hvite kort. På smal skjerm åpnes menyen med knappen
+   øverst til venstre (avkrysningsboks, så det virker uten interaktivitet). *@
 <div class="pfl-shell">
+    <input type="checkbox" id="pfl-meny-av" class="pfl-meny-bryter" aria-hidden="true" />
+    <aside class="pfl-meny" aria-label="Adminportalen">
+        <a class="pfl-logo" href="/plattform">
+            <span class="pfl-logo-merke" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span>Full<br />Kontroll<small>Adminportal</small></span>
+        </a>
+        <div class="pfl-rolle">
+            <span class="pfl-rolle-ikon">FK</span>
+            <span><b>Plattformeier</b>Alle organisasjoner</span>
+        </div>
+        <nav class="pfl-nav">
+            <NavLink href="/plattform" Match="NavLinkMatch.All"><Icon Name="home" />Oversikt</NavLink>
+            <NavLink href="/plattform/organisasjoner"><Icon Name="building" /><span>Organisasjoner</span>@if (_antallOrg > 0) {<span class="pfl-tall">@_antallOrg</span>}</NavLink>
+            <NavLink href="/plattform/fakturering"><Icon Name="receipt" /><span>Fakturering</span>@if (_fakturaerVenter > 0) {<span class="pfl-tall varsel">@_fakturaerVenter</span>}</NavLink>
+            <NavLink href="/plattform/prisliste"><Icon Name="tag" />Prisliste og moduler</NavLink>
+            <div class="pfl-gruppe">Oppsett</div>
+            <NavLink href="/plattform/integrasjoner"><Icon Name="link-ikon" />Integrasjoner</NavLink>
+            <NavLink href="/plattform/innstillinger"><Icon Name="settings" />Innstillinger</NavLink>
+        </nav>
+        <div class="pfl-meny-bunn">
+            <a href="/"><Icon Name="arrow-left" />Til portalen</a>
+        </div>
+    </aside>
+    <label for="pfl-meny-av" class="pfl-meny-bakteppe" aria-hidden="true"></label>
+
     <div class="pfl-main">
         <header class="pfl-topbar">
-            <nav class="pfl-nav" aria-label="Adminportalen">
-                <NavLink href="/plattform" Match="NavLinkMatch.All">Oversikt</NavLink>
-                <NavLink href="/plattform/organisasjoner">Organisasjoner</NavLink>
-                <NavLink href="/plattform/prisliste">Prisliste og moduler</NavLink>
-                <NavLink href="/plattform/innstillinger">Innstillinger</NavLink>
-                <NavLink href="/plattform/ny" class="pfl-nav-ny">+ Ny organisasjon</NavLink>
-            </nav>
+            <label for="pfl-meny-av" class="pfl-meny-knapp" aria-label="Vis menyen"><Icon Name="list" /></label>
             <label class="pfl-sok">
                 <Icon Name="search" />
                 <input type="search" class="pfl-sok-input" placeholder="Søk etter organisasjoner, domener, brukere, prosjekter, fakturaer..." />
-                <span class="pfl-sok-kbd">⌘K</span>
+                <span class="pfl-sok-kbd">Ctrl K</span>
             </label>
             <div class="pfl-topbar-actions">
+                <a class="pfl-ny" href="/plattform/ny"><Icon Name="plus" /><span>Ny organisasjon</span></a>
                 <button type="button" class="pfl-bjelle" aria-label="Varsler">
                     <Icon Name="bell" />
                     <span class="pfl-bjelle-dot"></span>
@@ -32,7 +60,7 @@
                         <span class="pfl-bruker-avatar">@Initialer</span>
                         <span class="pfl-bruker-tekst">
                             <span class="pfl-bruker-navn">@BrukerNavn</span>
-                            <span class="pfl-bruker-rolle">Admin</span>
+                            <span class="pfl-bruker-rolle">Plattformeier</span>
                         </span>
                         <Icon Name="chevron-down" />
                     </summary>
@@ -55,20 +83,38 @@
 
     private string BrukerNavn = "Admin";
     private string Initialer = "A";
+    private int _antallOrg;
+    private int _fakturaerVenter;
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthStateTask is not null)
+        if (AuthStateTask is null)
         {
-            var state = await AuthStateTask;
-            var navn = state.User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value;
-            if (!string.IsNullOrWhiteSpace(navn))
+            return;
+        }
+
+        var state = await AuthStateTask;
+        var navn = state.User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value;
+        if (!string.IsNullOrWhiteSpace(navn))
+        {
+            BrukerNavn = navn;
+            var deler = navn.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            Initialer = deler.Length >= 2
+                ? $"{deler[0][0]}{deler[^1][0]}".ToUpperInvariant()
+                : navn[..Math.Min(2, navn.Length)].ToUpperInvariant();
+        }
+
+        // Tallene i menyen, bare for innlogget plattformeier.
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            try
             {
-                BrukerNavn = navn;
-                var deler = navn.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                Initialer = deler.Length >= 2
-                    ? $"{deler[0][0]}{deler[^1][0]}".ToUpperInvariant()
-                    : navn[..Math.Min(2, navn.Length)].ToUpperInvariant();
+                _antallOrg = await PlatformDb.Tenants.CountAsync(t => t.Status != TenantStatus.Oppsagt);
+                _fakturaerVenter = await PlatformDb.PlattformFakturaer.CountAsync(f => f.Status == PlattformFakturaStatus.Utkast);
+            }
+            catch
+            {
+                // Tallene er bare til hjelp; menyen virker uten dem.
             }
         }
     }
