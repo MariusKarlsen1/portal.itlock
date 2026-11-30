@@ -67,10 +67,50 @@ public class PlattformInnstillinger
     public string? DatabehandlerTekst { get; set; }
     public string? TilbudIntro { get; set; }
 
+    // Priser som ikke faktureres fra abonnementet, men står i prislisten og
+    // prisdokumentet (for eksempel CE per dør og QR-etiketter). JSON-liste med
+    // AnnenPris, redigeres under Prisliste og moduler.
+    public string? AndrePriserJson { get; set; }
+
     public DateTime SistEndret { get; set; } = DateTime.Now;
 }
 
-// Pakker (Start, Pro, Komplett). Lisensprisen per rolle kan avhenge av pakken.
+// En linje under «Andre priser» i prislisten.
+public sealed class AnnenPris
+{
+    public string Navn { get; set; } = "";
+    public string? Beskrivelse { get; set; }
+    public decimal Kr { get; set; }
+    public string Enhet { get; set; } = "per stk";
+
+    public static readonly AnnenPris[] Standard =
+    [
+        new() { Navn = "CE-sertifisering", Beskrivelse = "Per dør eller port, med risikovurdering og samsvarserklæring", Kr = 149, Enhet = "per dør" },
+        new() { Navn = "CE ny sertifisering", Beskrivelse = "Når CE fornyes på en dør som er sertifisert før", Kr = 79, Enhet = "per dør" },
+        new() { Navn = "CE QR-etikett", Beskrivelse = "Minst 100 stk", Kr = 9, Enhet = "per stk" },
+    ];
+
+    public static List<AnnenPris> Les(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return Standard.Select(a => new AnnenPris { Navn = a.Navn, Beskrivelse = a.Beskrivelse, Kr = a.Kr, Enhet = a.Enhet }).ToList();
+        }
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<AnnenPris>>(json) ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    public static string Skriv(IEnumerable<AnnenPris> priser) =>
+        System.Text.Json.JsonSerializer.Serialize(priser.Where(p => !string.IsNullOrWhiteSpace(p.Navn)).ToList());
+}
+
+// Pakker (Basis, Pro, Total). Lisensprisen per rolle kan avhenge av pakken.
 public class PrisPakke
 {
     public int Id { get; set; }

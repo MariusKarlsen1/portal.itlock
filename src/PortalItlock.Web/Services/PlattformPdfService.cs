@@ -593,102 +593,243 @@ public class PlattformPdfService(PlatformDbContext db, AbonnementService abonnem
 
     // ---------- Prisliste ----------
 
+    // Prisdokumentet (Prisliste og moduler → Dokument): oppstart, pakkene,
+    // lisenspriser per pakke, tilleggsmoduler som kan legges til alle pakker,
+    // andre priser, driftslisenser, rabatt og betingelser.
     public async Task<byte[]> PrislisteAsync()
     {
         var inn = await oppsett.HentAsync();
         var produkter = await abonnement.PrislisteAsync();
         var pakker = await db.PrisPakker.AsNoTracking().OrderBy(p => p.Rekkefolge).ToListAsync();
         var pakkePriser = await db.PakkePriser.AsNoTracking().ToListAsync();
-        decimal PrisI(string pakke, PrisProdukt p) => pakkePriser.FirstOrDefault(x => x.PakkeNokkel == pakke && x.ProduktNokkel == p.Nokkel)?.Kr ?? p.Kr;
+        var andre = AnnenPris.Les((await db.PlattformInnstillinger.AsNoTracking().FirstOrDefaultAsync())?.AndrePriserJson);
+        decimal? Egen(string pakke, string produkt) => pakkePriser.FirstOrDefault(x => x.PakkeNokkel == pakke && x.ProduktNokkel == produkt)?.Kr;
+        decimal PrisI(string pakke, PrisProdukt p) => Egen(pakke, p.Nokkel) ?? p.Kr;
         var lisenser = produkter.Where(p => p.Type == PrisType.Lisens && (p.PakkeStorrelse ?? 1) <= 1).ToList();
+        var moduler = produkter.Where(p => p.Type == PrisType.Modul).ToList();
+        var drift = produkter.FirstOrDefault(p => p.Type == PrisType.Lisens && (p.PakkeStorrelse ?? 1) > 1);
+        var etablering = produkter.FirstOrDefault(p => p.Type == PrisType.Engang);
+        string Pr(decimal v) => v.ToString("#,##0", Nb) + ",-";
+        var kolonner = pakker.Count == 0 ? new List<(string Nokkel, string Navn)> { ("", "Pris") } : pakker.Select(p => (p.Nokkel, p.Navn)).ToList();
+
+        decimal Eksempel(string pakke)
+        {
+            decimal L(LisensType t) => lisenser.FirstOrDefault(p => p.Nokkel == PrisProdukt.ForLisens(t)) is { } p ? (pakke == "" ? p.Kr : PrisI(pakke, p)) : 0;
+            return L(LisensType.Admin) + L(LisensType.Prosjektleder) + 2 * L(LisensType.Montor);
+        }
+
+        void Del(ColumnDescriptor col, string eyebrow, string vanlig, string kursiv, float topp = 18)
+        {
+            Eyebrow(col, eyebrow, topp);
+            Tittel(col, vanlig, kursiv);
+        }
 
         return Document.Create(d => d.Page(page =>
         {
             Side(page);
-            page.Header().Element(c => Hode(c, inn, $"Prisliste\nGjelder fra {DateTime.Today:dd.MM.yyyy}"));
-            page.Footer().Element(c => Bunn(c, inn));
-            page.Content().PaddingTop(18).Column(col =>
+            page.Header().PaddingBottom(4).BorderBottom(2).BorderColor(Navy).PaddingBottom(8).Row(r =>
             {
-                col.Item().Text("Prisliste Full Kontroll").FontSize(18).Bold();
-                col.Item().Text("Alle priser er per måned i NOK uten mva, med mindre annet står.").FontColor(Dempet);
+                r.RelativeItem().Element(c => Logo(c, false));
+                r.ConstantItem(170).AlignRight().AlignMiddle().Text($"Prisliste {DateTime.Today:yyyy}\nGjelder fra {DateTime.Today:dd.MM.yyyy}").FontSize(8).FontColor(Dempet).AlignRight();
+            });
+            page.Footer().Element(c => Bunn(c, inn));
+            page.Content().PaddingTop(14).Column(col =>
+            {
+                col.Item().Text(t =>
+                {
+                    t.Span("Hva koster ").FontSize(21).Bold().FontColor(Navy);
+                    t.Span("Full Kontroll?").FontSize(21).Italic().FontColor(Aksent);
+                });
+                col.Item().PaddingTop(2).Text("Alle priser er i NOK uten mva. Lisenser og moduler faktureres per måned.").FontSize(9).FontColor(Dempet);
 
+                if (etablering is not null && etablering.Kr > 0)
+                {
+                    col.Item().PaddingTop(12).Border(0.75f).BorderColor(Color.FromHex("#B9C3D3")).CornerRadius(10).PaddingVertical(9).PaddingHorizontal(14).Row(r =>
+                    {
+                        r.RelativeItem().Column(k =>
+                        {
+                            k.Item().Text("Oppstart, én gang").FontSize(10.5f).Bold().FontColor(Navy);
+                            k.Item().Text(string.IsNullOrWhiteSpace(etablering.Beskrivelse) ? "Oppsett, import og opplæring." : etablering.Beskrivelse).FontSize(8.3f).FontColor(Dempet);
+                        });
+                        r.ConstantItem(110).AlignRight().AlignMiddle().Text(Pr(etablering.Kr)).FontSize(12).Bold().FontColor(Navy);
+                    });
+                }
+
+                // Pakkene som kort.
                 if (pakker.Count > 0)
                 {
-                    Overskrift(col, "Pakker");
-                    col.Item().Row(row =>
+                    Del(col, "Pakkene", "Velg ", "pakken som passer");
+                    col.Item().Row(r =>
                     {
-                        foreach (var p in pakker)
+                        for (var i = 0; i < pakker.Count; i++)
                         {
-                            row.RelativeItem().Padding(3).Border(0.75f).BorderColor(Linje).Padding(8).Column(k =>
+                            var p = pakker[i];
+                            if (i > 0) r.ConstantItem(10);
+                            r.RelativeItem().Border(p.Nokkel == "pro" ? 1.5f : 0.75f).BorderColor(p.Nokkel == "pro" ? Navy : Linje).CornerRadius(10).Column(k =>
                             {
-                                k.Item().Text(p.Navn).FontSize(12).Bold().FontColor(Aksent);
-                                if (!string.IsNullOrWhiteSpace(p.Beskrivelse)) k.Item().Text(p.Beskrivelse).FontSize(8).FontColor(Dempet);
-                                foreach (var punkt in (p.Innhold ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                                k.Item().Background(Navy).CornerRadiusTopLeft(10).CornerRadiusTopRight(10).PaddingVertical(8).PaddingHorizontal(10).Row(h =>
                                 {
-                                    k.Item().PaddingTop(2).Text("• " + punkt.Trim()).FontSize(8.5f);
-                                }
+                                    h.RelativeItem().Text(p.Navn).FontSize(12).Bold().FontColor(Colors.White);
+                                    if (p.Nokkel == "pro") h.AutoItem().AlignMiddle().Background(Color.FromHex("#2B5FB4")).CornerRadius(6).PaddingHorizontal(5).PaddingVertical(1).Text("Mest valgt").FontSize(6.5f).Bold().FontColor(Colors.White);
+                                });
+                                k.Item().Padding(10).Column(c =>
+                                {
+                                    if (!string.IsNullOrWhiteSpace(p.Beskrivelse)) c.Item().PaddingBottom(5).Text(p.Beskrivelse).FontSize(8.3f).FontColor(Dempet);
+                                    c.Item().Text(Kr(Eksempel(p.Nokkel))).FontSize(15).Bold().FontColor(Navy);
+                                    c.Item().PaddingBottom(5).Text("per måned, med 1 admin, 1 prosjektleder og 2 montører").FontSize(7).FontColor(Dempet);
+                                    foreach (var punkt in (p.Innhold ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                                    {
+                                        c.Item().PaddingTop(2).Row(pr =>
+                                        {
+                                            pr.ConstantItem(11).Text("✓").FontSize(8.5f).Bold().FontColor(GronnTekst);
+                                            pr.RelativeItem().Text(punkt).FontSize(8.5f);
+                                        });
+                                    }
+                                });
                             });
                         }
                     });
                 }
 
-                Overskrift(col, "Lisens per bruker");
+                // Lisenser og tilleggsmoduler per pakke.
+                Del(col, "Priser per måned", pakker.Count > 0 ? "Lisenser per " : "Lisenser og ", pakker.Count > 0 ? "pakke" : "moduler");
                 col.Item().Table(t =>
                 {
                     t.ColumnsDefinition(c =>
                     {
                         c.RelativeColumn(3);
-                        if (pakker.Count == 0) c.RelativeColumn(1.2f);
-                        foreach (var _ in pakker) c.RelativeColumn(1.2f);
+                        foreach (var _ in kolonner) c.RelativeColumn(1.2f);
                     });
-                    var kol = new List<(string, bool)> { ("Lisens", false) };
-                    kol.AddRange(pakker.Count == 0 ? [("Pris", true)] : pakker.Select(p => (p.Navn, true)));
-                    TabellHode(t, [.. kol]);
+                    t.Header(h =>
+                    {
+                        h.Cell().Background(Navy).PaddingVertical(6).PaddingHorizontal(8).Text("Lisenstype").FontSize(8.5f).Bold().FontColor(Colors.White);
+                        foreach (var (_, navn) in kolonner)
+                        {
+                            h.Cell().Background(Navy).PaddingVertical(6).PaddingHorizontal(8).AlignRight().Text(navn).FontSize(8.5f).Bold().FontColor(Colors.White);
+                        }
+                    });
+                    IContainer C(IContainer c, bool hoyre, Color? bg = null)
+                    {
+                        var x = c.ShowEntire().Background(bg ?? Colors.White).BorderBottom(0.5f).BorderColor(Linje).PaddingVertical(5).PaddingHorizontal(8);
+                        return hoyre ? x.AlignRight() : x;
+                    }
                     foreach (var l in lisenser)
                     {
-                        t.Cell().Element(c => Celle(c)).Column(k =>
+                        t.Cell().Element(c => C(c, false)).Column(k =>
                         {
-                            k.Item().Text(l.Navn).Bold();
-                            if (!string.IsNullOrWhiteSpace(l.Beskrivelse)) k.Item().Text(l.Beskrivelse).FontSize(8).FontColor(Dempet);
+                            k.Item().Text(l.Navn).SemiBold();
+                            if (!string.IsNullOrWhiteSpace(l.Beskrivelse)) k.Item().Text(l.Beskrivelse).FontSize(7.5f).FontColor(Dempet);
                         });
-                        if (pakker.Count == 0)
+                        foreach (var (nokkel, _) in kolonner)
                         {
-                            t.Cell().Element(c => Celle(c, true)).Text(Kr(l.Kr));
-                        }
-
-                        foreach (var p in pakker)
-                        {
-                            t.Cell().Element(c => Celle(c, true)).Text(Kr(PrisI(p.Nokkel, l)));
+                            t.Cell().Element(c => C(c, true)).Text(Pr(nokkel == "" ? l.Kr : PrisI(nokkel, l)));
                         }
                     }
-                });
 
-                var tillegg = produkter.Where(p => p.Type is PrisType.Modul or PrisType.Fast or PrisType.Engang || (p.PakkeStorrelse ?? 1) > 1).ToList();
-                Overskrift(col, "Etablering, driftslisenser og tillegg");
-                col.Item().Table(t =>
-                {
-                    t.ColumnsDefinition(c => { c.RelativeColumn(3.5f); c.RelativeColumn(1.4f); c.RelativeColumn(1.2f); });
-                    TabellHode(t, ("Hva", false), ("Enhet", false), ("Pris", true));
-                    foreach (var p in tillegg)
+                    if (moduler.Count > 0)
                     {
-                        t.Cell().Element(c => Celle(c)).Column(k =>
+                        var gul = Color.FromHex("#FFF6DD");
+                        t.Cell().ColumnSpan((uint)(kolonner.Count + 1)).Background(Gra).BorderBottom(0.5f).BorderColor(Linje).PaddingVertical(5).PaddingHorizontal(8)
+                            .Text("TILLEGGSMODULER – KAN LEGGES TIL ALLE PAKKER").FontSize(7).Bold().LetterSpacing(0.08f).FontColor(Dempet);
+                        foreach (var m in moduler)
                         {
-                            k.Item().Text(p.Navn).Bold();
-                            if (!string.IsNullOrWhiteSpace(p.Beskrivelse)) k.Item().Text(p.Beskrivelse).FontSize(8).FontColor(Dempet);
-                        });
-                        t.Cell().Element(c => Celle(c)).Text((p.PakkeStorrelse ?? 1) > 1 ? $"pakke à {p.PakkeStorrelse} per mnd" : p.Type.Enhet());
-                        t.Cell().Element(c => Celle(c, true)).Text(Kr(p.Kr));
+                            t.Cell().Element(c => C(c, false, gul)).Column(k =>
+                            {
+                                k.Item().Text(m.Navn).SemiBold().FontColor(Oransje);
+                                if (!string.IsNullOrWhiteSpace(m.Beskrivelse)) k.Item().Text(m.Beskrivelse).FontSize(7.5f).FontColor(Dempet);
+                            });
+                            foreach (var (nokkel, _) in kolonner)
+                            {
+                                var pris = nokkel == "" ? m.Kr : PrisI(nokkel, m);
+                                var inkludert = nokkel != "" && Egen(nokkel, m.Nokkel) == 0;
+                                t.Cell().Element(c => C(c, true, gul)).Text(inkludert ? "Inkludert" : Pr(pris)).FontColor(inkludert ? GronnTekst : Ink).SemiBold();
+                            }
+                        }
                     }
                 });
 
-                Overskrift(col, "Rabatt");
-                col.Item().Text(!inn.VolumrabattAktiv ? "Ingen volumrabatt." : $"Volumrabatt på lisenser: {inn.Rabatt1Prosent} % fra {inn.Rabatt1FraAntall} lisenser, {inn.Rabatt2Prosent} % fra {inn.Rabatt2FraAntall} lisenser.");
-                if (inn.GratisManeder > 0)
+                if (andre.Count > 0)
                 {
-                    col.Item().Text($"Årlig forskudd: {inn.GratisManeder} måneder gratis.");
+                    Del(col, "Andre priser", "CE og ", "andre tjenester");
+                    col.Item().Table(t =>
+                    {
+                        t.ColumnsDefinition(c => { c.RelativeColumn(3.4f); c.RelativeColumn(1.2f); c.RelativeColumn(1.1f); });
+                        TabellHode(t, ("Hva", false), ("Enhet", false), ("Pris", true));
+                        foreach (var a in andre)
+                        {
+                            t.Cell().Element(c => Celle(c)).Column(k =>
+                            {
+                                k.Item().Text(a.Navn).SemiBold();
+                                if (!string.IsNullOrWhiteSpace(a.Beskrivelse)) k.Item().Text(a.Beskrivelse).FontSize(7.5f).FontColor(Dempet);
+                            });
+                            t.Cell().Element(c => Celle(c)).Text(a.Enhet);
+                            t.Cell().Element(c => Celle(c, true)).Text(Pr(a.Kr));
+                        }
+                    });
                 }
 
-                col.Item().PaddingTop(12).Text($"Lisens- og tjenestevilkår for Full Kontroll versjon {inn.VilkarVersjon} gjelder. Prisene kan reguleres hvert år etter konsumprisindeksen.").FontSize(8.5f).FontColor(Dempet);
+                if (drift is not null && drift.Kr > 0)
+                {
+                    var storrelse = drift.PakkeStorrelse ?? 10;
+                    Del(col, "Driftslisenser", "For byggeier og ", "vaktmester");
+                    col.Item().PaddingBottom(4).Text($"Selges i pakker à {storrelse}. Én lisens kan ha tilgang til flere bygg og serviceavtaler.").FontSize(8.5f).FontColor(Dempet);
+                    col.Item().Table(t =>
+                    {
+                        t.ColumnsDefinition(c => { c.RelativeColumn(3); c.RelativeColumn(1.3f); c.RelativeColumn(1.3f); });
+                        TabellHode(t, ("Antall", false), ("Per måned", true), ("Per år", true));
+                        for (var n = 1; n <= 6; n++)
+                        {
+                            var nn = n;
+                            t.Cell().Element(c => Celle(c)).Text($"Driftslisens {(nn - 1) * storrelse + 1}–{nn * storrelse} lisenser");
+                            t.Cell().Element(c => Celle(c, true)).Text(Pr(drift.Kr * nn));
+                            t.Cell().Element(c => Celle(c, true)).Text(Pr(drift.Kr * nn * 12));
+                        }
+                    });
+                }
+
+                col.Item().ShowEntire().Column(rb =>
+                {
+                Del(rb, "Rabatt og betingelser", "Det ", "praktiske");
+                rb.Item().Row(r =>
+                {
+                    r.RelativeItem().Table(t =>
+                    {
+                        t.ColumnsDefinition(c => { c.RelativeColumn(2); c.RelativeColumn(1); });
+                        TabellHode(t, ("Antall lisenser", false), ("Rabatt", true));
+                        if (inn.VolumrabattAktiv)
+                        {
+                            t.Cell().Element(c => Celle(c)).Text($"{inn.Rabatt1FraAntall}–{Math.Max(inn.Rabatt1FraAntall, inn.Rabatt2FraAntall - 1)}");
+                            t.Cell().Element(c => Celle(c, true)).Text($"{inn.Rabatt1Prosent} %");
+                            t.Cell().Element(c => Celle(c)).Text($"{inn.Rabatt2FraAntall} eller flere");
+                            t.Cell().Element(c => Celle(c, true)).Text($"{inn.Rabatt2Prosent} %");
+                        }
+                        if (inn.GratisManeder > 0)
+                        {
+                            t.Cell().Element(c => Celle(c)).Text("Årlig forskudd");
+                            t.Cell().Element(c => Celle(c, true)).Text($"{inn.GratisManeder} mnd gratis");
+                        }
+                    });
+                    r.ConstantItem(20);
+                    r.RelativeItem(1.4f).Column(k =>
+                    {
+                        foreach (var p in new[]
+                        {
+                            "Alle priser er i NOK og uten mva.",
+                            "Lisenser og moduler faktureres per måned, eller årlig på forskudd.",
+                            "Nye lisenser faktureres fra de aktiveres.",
+                            "Prisene kan reguleres hvert år etter konsumprisindeksen.",
+                            $"Lisens- og tjenestevilkår for Full Kontroll versjon {inn.VilkarVersjon} gjelder.",
+                        })
+                        {
+                            k.Item().PaddingBottom(3).Row(pr =>
+                            {
+                                pr.ConstantItem(9).Text("•").FontColor(Aksent);
+                                pr.RelativeItem().Text(p).FontSize(8.5f).FontColor(Dempet);
+                            });
+                        }
+                    });
+                });
+                });
             });
         })).GeneratePdf();
     }

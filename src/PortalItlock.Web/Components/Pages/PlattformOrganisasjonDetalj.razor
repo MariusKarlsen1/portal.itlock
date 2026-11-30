@@ -280,7 +280,7 @@ else
             var ansattLinjer = visning.Where(l => l.Type == PrisType.Lisens && LisensFor(l) is { } t && LisensTypeExtensions.Ansatte.Contains(t)).ToList();
 
             <div class="pod-ab-stripe">
-                <div><span class="pod-ab-eyebrow">Per måned, eks. mva</span><b>@Kr(visSum)</b><small>Standard@(visning.Any(l => l.Type == PrisType.Modul && l.Antall > 0) ? " med tilleggsmoduler" : "")</small></div>
+                <div><span class="pod-ab-eyebrow">Per måned, eks. mva</span><b>@Kr(visSum)</b><small>@(_pakker.Count == 0 ? "Standard" : PakkeNavn(_pakkeEndret ? _utkastPakke : _abo.Pakke))@(visning.Any(l => l.Type == PrisType.Modul && l.Antall > 0 && l.Pris > 0) ? " med tilleggsmoduler" : "")</small></div>
                 <div><span class="pod-ab-eyebrow">Per år</span><b>@Kr(visSum * 12)</b><small>faktureres @_abo.Intervall.Visningsnavn().ToLowerInvariant()</small></div>
                 <div><span class="pod-ab-eyebrow">Lisenser i bruk</span><b>@AnsatteIBruk av @ansattLinjer.Sum(l => l.Antall)</b><small>ansatte</small></div>
                 <div><span class="pod-ab-eyebrow">Neste faktura</span><b>@_abo.NesteFakturaFra.ToString("dd.MM.yyyy")</b><small>@(_forhandsvisning is { } nf ? $"{Kr(nf.BelopEksMva)} eks. mva" : "")</small></div>
@@ -288,6 +288,28 @@ else
 
             <div class="pod-ab-oppsett">
                 <div class="pod-ab-venstre">
+
+                    @if (_pakker.Count > 0)
+                    {
+                        var valgtPakke = _pakkeEndret ? _utkastPakke : _abo.Pakke;
+                        <section class="pod-card pod-ab-kort">
+                            <div class="pod-ab-topp"><h3 class="pod-h3">Pakke</h3><a class="pod-ab-lenke" href="/plattform/prisliste">Endre pakkene</a></div>
+                            <div class="pod-ab-pakker" role="radiogroup" aria-label="Pakke">
+                                @foreach (var p in _pakker)
+                                {
+                                    var pakke = p;
+                                    <button type="button" role="radio" aria-checked="@(valgtPakke == pakke.Nokkel ? "true" : "false")" class="@(valgtPakke == pakke.Nokkel ? "valgt" : "")" @onclick="@(() => VelgUtkastPakke(pakke.Nokkel))">
+                                        <b>@pakke.Navn</b>
+                                        <small>@pakke.Beskrivelse</small>
+                                    </button>
+                                }
+                                <button type="button" role="radio" aria-checked="@(valgtPakke is null ? "true" : "false")" class="@(valgtPakke is null ? "valgt" : "")" @onclick="@(() => VelgUtkastPakke(null))">
+                                    <b>Uten pakke</b>
+                                    <small>Listepris på lisenser og moduler</small>
+                                </button>
+                            </div>
+                        </section>
+                    }
 
                     <section class="pod-card pod-ab-kort">
                         <div class="pod-ab-topp"><h3 class="pod-h3">Lisenser</h3><button type="button" class="pod-ab-lenke" @onclick="@(() => _visAvtalepris = !_visAvtalepris)">@(_visAvtalepris ? "Ferdig" : "Endre avtalepris")</button></div>
@@ -424,7 +446,7 @@ else
 
                 <aside class="pod-ab-sammendrag">
                     <section class="pod-card pod-ab-kort">
-                        <div class="pod-ab-topp"><h3 class="pod-h3">Sammendrag</h3><span class="pod-ab-chip">Standard</span></div>
+                        <div class="pod-ab-topp"><h3 class="pod-h3">Sammendrag</h3><span class="pod-ab-chip">@(_pakker.Count == 0 ? "Standard" : PakkeNavn(_pakkeEndret ? _utkastPakke : _abo.Pakke))</span></div>
                         <div class="pod-ab-kvittering">
                             @foreach (var l in visning.Where(l => l.Antall > 0 && l.Sum > 0))
                             {
@@ -2525,7 +2547,7 @@ else
         }
     }
 
-    private string PakkeNavn(string? nokkel) => _pakker.FirstOrDefault(p => p.Nokkel == nokkel)?.Navn ?? "Egendefinert";
+    private string PakkeNavn(string? nokkel) => nokkel is null ? "Uten pakke" : _pakker.FirstOrDefault(p => p.Nokkel == nokkel)?.Navn ?? "Egendefinert";
 
     private static LisensType? LisensFor(AbonnementService.Linje l) =>
         LisensTypeExtensions.Aktive.Where(t => PrisProdukt.ForLisens(t) == l.Nokkel).Select(t => (LisensType?)t).FirstOrDefault();
@@ -2570,6 +2592,17 @@ else
         _utkastPakke = nokkel;
         _pakkeEndret = nokkel != _abo?.Pakke;
         _aboMelding = null;
+        // Moduler som er inkludert i pakken (pakkepris 0 kr), slås på sammen med pakken.
+        if (nokkel is not null)
+        {
+            foreach (var pp in _pakkePriserAlle.Where(x => x.PakkeNokkel == nokkel && x.Kr == 0 && x.ProduktNokkel.StartsWith("modul:")))
+            {
+                if (_linjer.FirstOrDefault(l => l.Nokkel == pp.ProduktNokkel) is { Antall: 0 })
+                {
+                    SettUtkast(pp.ProduktNokkel, 1);
+                }
+            }
+        }
     }
 
     private void AngreUtkast()

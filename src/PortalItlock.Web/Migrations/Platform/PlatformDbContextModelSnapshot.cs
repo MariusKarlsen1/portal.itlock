@@ -200,6 +200,9 @@ namespace PortalItlock.Web.Migrations.Platform
                     b.Property<string>("Adresse")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AndrePriserJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("ArligGratisManeder")
                         .HasColumnType("INTEGER");
 

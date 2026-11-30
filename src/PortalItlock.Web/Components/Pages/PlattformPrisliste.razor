@@ -12,8 +12,10 @@
 
 <PageTitle>Prisliste - Plattform</PageTitle>
 
-@* Prislisten gjelder alle organisasjoner: etablering én gang, deretter per
-   lisens per måned, og tilleggsmoduler. Pakkene kan ha egne lisenspriser.
+@* Prislisten gjelder alle organisasjoner: pakkene (Basis, Pro, Total) med egne
+   lisenspriser, etablering én gang, listepriser, tilleggsmoduler som kan legges
+   til alle pakker, og andre priser (CE per dør o.l.). Fanen Dokument viser
+   prisdokumentet som PDF, klart til å skrives ut.
    Endringer samles og lagres med lagre-linjen, som viser hvor mange kunder
    endringen gjelder. En avtalepris på organisasjonen går foran. *@
 <div class="ppl-root">
@@ -24,22 +26,137 @@
             <p class="ppl-hint">Alle priser eks. mva. En avtalepris på organisasjonen går foran.</p>
         </div>
         <div class="ppl-faner" role="tablist" aria-label="Prisliste">
-            <button type="button" role="tab" aria-selected="@(_fane == "priser" ? "true" : "false")" @onclick="@(() => _fane = "priser")">Priser</button>
-            <button type="button" role="tab" aria-selected="@(_fane == "pdf" ? "true" : "false")" @onclick="VisPdf">PDF</button>
+            <button type="button" role="tab" aria-selected="@(_fane == "pakker" ? "true" : "false")" @onclick="@(() => _fane = "pakker")">Pakker</button>
+            <button type="button" role="tab" aria-selected="@(_fane == "priser" ? "true" : "false")" @onclick="@(() => _fane = "priser")">Priser og moduler</button>
+            <button type="button" role="tab" aria-selected="@(_fane == "pdf" ? "true" : "false")" @onclick="VisPdf">Dokument</button>
         </div>
     </div>
+
+    @if (_fane == "pakker")
+    {
+        @if (_pakker.Count == 0)
+        {
+            <section class="ppl-card ppl-tom">
+                <h2 class="ppl-h2">Ingen pakker ennå</h2>
+                <p class="ppl-hint">Lag pakkene Basis, Pro og Total med foreslåtte lisenspriser. Pro og Total har Timer og fravær og Prosjektøkonomi inkludert. Alt kan endres etterpå, og ingen organisasjon får ny pris før du velger pakke på den.</p>
+                <button type="button" class="ppl-knapp ppl-knapp-p" disabled="@_oppretter" @onclick="LagStandardPakker">@(_oppretter ? "Lager …" : "Lag Basis, Pro og Total")</button>
+            </section>
+        }
+        else
+        {
+            <div class="ppl-eksempel">
+                Eksempel:
+                <input type="number" min="0" @bind="_exAdmin" @bind:event="oninput" aria-label="Antall admin" /> admin,
+                <input type="number" min="0" @bind="_exPl" @bind:event="oninput" aria-label="Antall prosjektledere" /> prosjektleder,
+                <input type="number" min="0" @bind="_exMontor" @bind:event="oninput" aria-label="Antall montører" /> montører
+            </div>
+            <div class="ppl-pakker">
+                @foreach (var p in _pakker)
+                {
+                    var pakke = p;
+                    var populaer = pakke.Nokkel == "pro";
+                    var brukes = _aboPakker.Count(x => x == pakke.Nokkel);
+                    <div class="ppl-pakke @(populaer ? "pop" : "")">
+                        @if (populaer)
+                        {
+                            <span class="ppl-badge">Mest valgt</span>
+                        }
+                        <div>
+                            <input class="ppl-pakkenavn" @bind="pakke.Navn" @bind:event="oninput" aria-label="Navn på pakken" />
+                            <input class="ppl-pakkebesk" @bind="pakke.Beskrivelse" @bind:event="oninput" placeholder="Kort beskrivelse" aria-label="Beskrivelse av pakken" />
+                        </div>
+                        <div class="ppl-typisk">
+                            <small>Eksempelet over betaler</small>
+                            <b>@Kr(Typisk(pakke.Nokkel))</b>
+                            <small>per måned, eks. mva</small>
+                        </div>
+                        <div class="ppl-pp">
+                            @foreach (var prod in _produkter.Where(x => x.Type is PrisType.Lisens or PrisType.Modul))
+                            {
+                                var produkt = prod;
+                                var egen = PakkePris(pakke.Nokkel, produkt.Nokkel);
+                                <div>
+                                    <span>@produkt.Navn@(produkt.Type == PrisType.Modul && egen == 0 ? " (inkludert)" : "")</span>
+                                    <label class="ppl-pris liten @(egen is null ? "liste" : "")">
+                                        <input type="number" min="0" step="1" placeholder="@produkt.Kr.ToString("0", CultureInfo.InvariantCulture)"
+                                               value="@(egen?.ToString("0.##", CultureInfo.InvariantCulture) ?? "")"
+                                               aria-label="@($"{produkt.Navn} i {pakke.Navn}")"
+                                               @oninput="@(e => SettPakkePris(pakke.Nokkel, produkt.Nokkel, e.Value?.ToString()))" />
+                                        <span>kr</span>
+                                    </label>
+                                </div>
+                            }
+                        </div>
+                        @if (_redigerInnhold == pakke.Nokkel)
+                        {
+                            <textarea class="ppl-innhold-red" rows="5" @bind="pakke.Innhold" @bind:event="oninput" aria-label="Hva som er med, én linje per punkt"></textarea>
+                        }
+                        else
+                        {
+                            <ul class="ppl-innhold">
+                                @foreach (var linje in (pakke.Innhold ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                                {
+                                    <li>@linje</li>
+                                }
+                            </ul>
+                        }
+                        <div class="ppl-pakke-bunn">
+                            <button type="button" class="ppl-lenke" @onclick="@(() => _redigerInnhold = _redigerInnhold == pakke.Nokkel ? null : pakke.Nokkel)">@(_redigerInnhold == pakke.Nokkel ? "Ferdig" : "Endre hva som er med")</button>
+                            <span class="ppl-hint">@(brukes == 0 ? "Ingen bruker den" : $"{brukes} {(brukes == 1 ? "organisasjon" : "organisasjoner")}")</span>
+                            @if (brukes == 0)
+                            {
+                                <button type="button" class="ppl-lenke ppl-rod" @onclick="@(() => SlettPakke(pakke.Nokkel))">@(_bekreftSlett == pakke.Nokkel ? "Trykk igjen for å slette" : "Slett")</button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+            <div class="ppl-knapper">
+                <button type="button" class="ppl-knapp" @onclick="NyPakke">+ Ny pakke</button>
+            </div>
+            @if (!string.IsNullOrEmpty(_pakkeMelding))
+            {
+                <p class="ppl-hint">@_pakkeMelding</p>
+            }
+            <p class="ppl-hint">Tomt felt betyr listeprisen fra «Priser og moduler». Skriv 0 på en modul for å ta den med i pakken. Velg pakke for hver organisasjon under Abonnement.</p>
+        }
+    }
 
     @if (_fane == "priser")
     {
         @Gruppe("Etablering", "Faktureres én gang, på første faktura", _produkter.Where(p => p.Type == PrisType.Engang))
-        @Gruppe("Lisenser", "Per lisens per måned", _produkter.Where(p => p.Type == PrisType.Lisens))
-        @Gruppe("Tilleggsmoduler", "Per organisasjon per måned", _produkter.Where(p => p.Type == PrisType.Modul))
+        @Gruppe("Lisenser – listepris", "Brukes når pakken ikke har egen pris, eller organisasjonen ikke har pakke", _produkter.Where(p => p.Type == PrisType.Lisens))
+        @Gruppe("Tilleggsmoduler", "Kan legges til alle pakker. Per organisasjon per måned", _produkter.Where(p => p.Type == PrisType.Modul))
+
+        <section class="ppl-card">
+            <div class="ppl-kort-topp"><h2 class="ppl-h2">Andre priser</h2><span class="ppl-hint">Står i prislisten og prisdokumentet, men faktureres ikke fra abonnementet</span></div>
+            <div class="ppl-rader">
+                @foreach (var a in _andre)
+                {
+                    var annen = a;
+                    <div class="ppl-rad ppl-annen">
+                        <span class="ppl-rad-tekst">
+                            <input class="ppl-annen-navn" @bind="annen.Navn" @bind:event="oninput" placeholder="Navn" aria-label="Navn" />
+                            <input @bind="annen.Beskrivelse" @bind:event="oninput" placeholder="Beskrivelse" aria-label="Beskrivelse" />
+                        </span>
+                        <label class="ppl-pris">
+                            <input type="number" min="0" step="1" @bind="annen.Kr" @bind:event="oninput" aria-label="@($"Pris for {annen.Navn}")" />
+                            <span>kr</span>
+                        </label>
+                        <input class="ppl-annen-enhet" @bind="annen.Enhet" @bind:event="oninput" placeholder="per stk" aria-label="Enhet" />
+                        <button type="button" class="ppl-lenke ppl-rod" @onclick="@(() => _andre.Remove(annen))">Fjern</button>
+                    </div>
+                }
+            </div>
+            <div class="ppl-knapper"><button type="button" class="ppl-knapp" @onclick="@(() => _andre.Add(new AnnenPris()))">+ Legg til pris</button></div>
+        </section>
     }
 
     @if (_fane == "pdf")
     {
         <div class="ppl-knapper">
-            <a class="ppl-knapp" href="/plattform/prisliste.pdf" target="_blank">Last ned prisliste (PDF)</a>
+            <a class="ppl-knapp ppl-knapp-p" href="/plattform/prisliste.pdf" target="_blank">Åpne for utskrift</a>
+            <a class="ppl-knapp" href="/plattform/prisliste.pdf" download="Full Kontroll prisliste.pdf">Last ned prisdokument (PDF)</a>
             <a class="ppl-knapp" href="/plattform/vilkar.pdf" target="_blank">Last ned vilkår (PDF)</a>
         </div>
         @if (HarEndringer)
@@ -76,13 +193,19 @@
     private List<PakkePris> _pakkePriser = [];
     private Dictionary<string, decimal> _lagredePriser = [];
     private string _lagret = "";
-    private string _fane = "priser";
+    private string _fane = "pakker";
+    private List<string?> _aboPakker = [];
+    private List<AnnenPris> _andre = [];
+    private PlattformInnstillinger? _inn;
+    private bool _oppretter;
+    private string? _bekreftSlett;
+    private string? _pakkeMelding;
     private string? _redigerInnhold;
     private string _pdfUrl = "";
     private bool _lagretNettopp;
     private int _exAdmin = 1;
     private int _exPl = 1;
-    private int _exMontor = 5;
+    private int _exMontor = 2;
 
     protected override async Task OnInitializedAsync() => await LastAsync();
 
@@ -93,6 +216,9 @@
         _moduler = await PlatformDb.TenantModuler.AsNoTracking().Where(m => m.Aktiv).ToListAsync();
         _pakker = await PlatformDb.PrisPakker.OrderBy(p => p.Rekkefolge).ToListAsync();
         _pakkePriser = await PlatformDb.PakkePriser.ToListAsync();
+        _aboPakker = await PlatformDb.TenantAbonnementer.AsNoTracking().Select(a => a.Pakke).ToListAsync();
+        _inn = await PlatformDb.PlattformInnstillinger.FirstAsync();
+        _andre = AnnenPris.Les(_inn.AndrePriserJson);
         _lagredePriser = _produkter.ToDictionary(p => p.Nokkel, p => p.Kr);
         _lagret = Bilde();
     }
@@ -102,7 +228,8 @@
     {
         P = _produkter.Select(p => new { p.Nokkel, p.Kr, p.Beskrivelse }),
         K = _pakker.Select(p => new { p.Nokkel, p.Navn, p.Beskrivelse, p.Innhold }),
-        Pp = _pakkePriser.OrderBy(x => x.PakkeNokkel).ThenBy(x => x.ProduktNokkel).Select(x => new { x.PakkeNokkel, x.ProduktNokkel, x.Kr })
+        Pp = _pakkePriser.OrderBy(x => x.PakkeNokkel).ThenBy(x => x.ProduktNokkel).Select(x => new { x.PakkeNokkel, x.ProduktNokkel, x.Kr }),
+        A = AnnenPris.Skriv(_andre)
     });
 
     private bool HarEndringer => Bilde() != _lagret;
@@ -218,11 +345,63 @@
         _pdfUrl = $"/plattform/prisliste.pdf?vis=true&t={DateTime.Now.Ticks}";
     }
 
+    private async Task LagStandardPakker()
+    {
+        _oppretter = true;
+        try
+        {
+            var nye = await AbonnementSvc.OpprettStandardPakkerAsync();
+            PlatformDb.ChangeTracker.Clear();
+            await LastAsync();
+            _pakkeMelding = nye > 0 ? $"{nye} pakker er laget. Endre priser og innhold, og lagre." : null;
+        }
+        finally
+        {
+            _oppretter = false;
+        }
+    }
+
+    private void NyPakke()
+    {
+        var nr = 1;
+        while (_pakker.Any(p => p.Nokkel == $"pakke{nr}")) nr++;
+        var pakke = new PrisPakke { Nokkel = $"pakke{nr}", Navn = "Ny pakke", Rekkefolge = (_pakker.Count == 0 ? 0 : _pakker.Max(p => p.Rekkefolge)) + 1 };
+        PlatformDb.PrisPakker.Add(pakke);
+        _pakker.Add(pakke);
+        _redigerInnhold = pakke.Nokkel;
+    }
+
+    private async Task SlettPakke(string nokkel)
+    {
+        if (_bekreftSlett != nokkel)
+        {
+            _bekreftSlett = nokkel;
+            return;
+        }
+        _bekreftSlett = null;
+        if (HarEndringer)
+        {
+            _pakkeMelding = "Lagre eller angre endringene før du sletter en pakke.";
+            return;
+        }
+        _pakkeMelding = await AbonnementSvc.SlettPakkeAsync(nokkel) ?? "Pakken er slettet.";
+        PlatformDb.ChangeTracker.Clear();
+        await LastAsync();
+    }
+
     private async Task LagreAsync()
     {
         foreach (var p in _produkter)
         {
             p.Kr = Math.Max(0, p.Kr);
+        }
+        foreach (var a in _andre)
+        {
+            a.Kr = Math.Max(0, a.Kr);
+        }
+        if (_inn is not null)
+        {
+            _inn.AndrePriserJson = AnnenPris.Skriv(_andre);
         }
 
         await PlatformDb.SaveChangesAsync();

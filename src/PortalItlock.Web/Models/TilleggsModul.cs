@@ -23,6 +23,7 @@ public static class TilleggsModuler
     public const string Timer = "timer";
     public const string Okonomi = "prosjektokonomi";
     public const string Kassa = "kassa";
+    public const string Integrasjon = "integrasjon";
 
     public sealed record Info(string Nokkel, string Navn, string Beskrivelse);
 
@@ -32,6 +33,7 @@ public static class TilleggsModuler
         new(Okonomi, "Prosjektøkonomi", "Budsjett, etterkalkyle og lønnsomhet per prosjekt, med varsel før budsjettet er brukt opp."),
         new(Lager, "Lagerstyring", "Lagre (hovedlager, biler og prosjektlager), beholdning, lagerbevegelser, lagerverdi og varetelling."),
         new(Kassa, "Kassa", "Salg i butikk med kontantfaktura, kort/kontant, dagsoppgjør, månedsoppgjør og bankavstemming."),
+        new(Integrasjon, "Integrasjon mot økonomisystem", "Tripletex eller PowerOffice Go: ferdige ordre og akontoer sendes dit, kunder og varer synkes, og fakturert-status hentes tilbake."),
         new(Ce, "CE og risikovurdering", "CE-sertifisering av automatiske dører, risikovurdering, samsvarserklæring og varsel før CE går ut."),
     ];
 }

@@ -85,8 +85,24 @@
                         <label class="pa-felt">E-post *<input type="email" @bind="_adminEpost" /></label>
                         break;
                     case 3:
-                        <h2 class="pa-h2">3. Lisenser og moduler</h2>
-                        <p class="pa-hint">Alle får Standard: prosjekter, tilbud, arbeidsordre, service og drift, kunder og kundeportal. Velg lisenser og tilleggsmoduler.</p>
+                        <h2 class="pa-h2">3. Pakke, lisenser og moduler</h2>
+                        @if (_pakker.Count > 0)
+                        {
+                            <p class="pa-hint">Velg pakke. Prisene under følger pakken. Tilleggsmodulene kan legges til alle pakker.</p>
+                            <div class="pa-pakkevalg" role="radiogroup" aria-label="Pakke">
+                                @foreach (var p in _pakker)
+                                {
+                                    var pakke = p;
+                                    <button type="button" role="radio" aria-checked="@(_pakke == pakke.Nokkel ? "true" : "false")" class="@(_pakke == pakke.Nokkel ? "valgt" : "")" @onclick="@(() => VelgPakke(pakke.Nokkel))">
+                                        <b>@pakke.Navn</b><small>@pakke.Beskrivelse</small>
+                                    </button>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="pa-hint">Velg lisenser og tilleggsmoduler. Pakker lages under Prisliste og moduler.</p>
+                        }
                         <div class="pa-tabellramme">
                             <table class="pa-tabell">
                                 <thead><tr><th>Lisens</th><th class="pa-n">Antall</th><th class="pa-n">Pris</th><th class="pa-n">Per mnd</th></tr></thead>
@@ -244,9 +260,24 @@
         _pakkePriser = await PlatformDb.PakkePriser.AsNoTracking().ToListAsync();
         _inn = await Oppsett.HentAsync();
         _etablering = _produkter.FirstOrDefault(p => p.Nokkel == PrisProdukt.Etablering)?.Kr ?? 0;
+        // Pro er standardvalget når pakkene finnes.
+        if ((_pakker.FirstOrDefault(p => p.Nokkel == "pro") ?? _pakker.FirstOrDefault()) is { } forste)
+        {
+            VelgPakke(forste.Nokkel);
+        }
     }
 
     private void Nullstill() => _ferdig = null;
+
+    // Velger pakken. Moduler som er inkludert i pakken (pakkepris 0 kr), slås på.
+    private void VelgPakke(string nokkel)
+    {
+        _pakke = nokkel;
+        foreach (var pp in _pakkePriser.Where(x => x.PakkeNokkel == nokkel && x.Kr == 0 && x.ProduktNokkel.StartsWith("modul:")))
+        {
+            _moduler.Add(pp.ProduktNokkel["modul:".Length..]);
+        }
+    }
 
     private decimal Pris(PrisProdukt? p) => p is null ? 0
         : _pakkePriser.FirstOrDefault(x => x.PakkeNokkel == _pakke && x.ProduktNokkel == p.Nokkel)?.Kr ?? p.Kr;
@@ -444,7 +475,7 @@
             }
 
             await PlatformDb.SaveChangesAsync();
-            await AbonnementSvc.LoggAsync(tenant.Id, $"Opprettet med Standard{(_moduler.Count > 0 ? " og " + string.Join(", ", TilleggsModuler.Alle.Where(m => _moduler.Contains(m.Nokkel)).Select(m => m.Navn)) : "")}, {Kr(PerManed)} per måned", "building", "Veiviser");
+            await AbonnementSvc.LoggAsync(tenant.Id, $"Opprettet med {(_pakker.FirstOrDefault(p => p.Nokkel == _pakke)?.Navn ?? "Standard")}{(_moduler.Count > 0 ? " og " + string.Join(", ", TilleggsModuler.Alle.Where(m => _moduler.Contains(m.Nokkel)).Select(m => m.Navn)) : "")}, {Kr(PerManed)} per måned", "building", "Veiviser");
             _logg.Add((true, $"Abonnement: {Kr(PerManed)} per måned{(_proveDager > 0 ? $", prøveperiode til {aboRad.ProveperiodeTil:dd.MM.yyyy}" : "")}"));
 
             // Invitasjon

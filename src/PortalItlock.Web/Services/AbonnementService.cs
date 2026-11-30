@@ -71,7 +71,6 @@ public class AbonnementService(PlatformDbContext db, PlattformOppsettService opp
             await db.SaveChangesAsync();
         }
 
-        await FjernPakkerAsync();
 
         var nye = standard.Where(p => !finnes.Contains(p.Nokkel)).ToList();
         if (nye.Count > 0)
@@ -133,40 +132,65 @@ public class AbonnementService(PlatformDbContext db, PlattformOppsettService opp
         }
     }
 
-    // Pakkene (Start, Pro, Komplett) er fjernet: alle har Standard, og
-    // tilleggsmoduler kjøpes i tillegg. En kunde som hadde en egen pakkepris,
-    // får den som avtalepris, så ingen får ny pris når pakkene forsvinner.
-    private async Task FjernPakkerAsync()
+    // Pakkene Basis, Pro og Total (november 2026, prisark-forslag.html). Pro og
+    // Total har Timer og fravær og Prosjektøkonomi inkludert (pakkepris 0 kr på
+    // modulene). Lisensprisene er forslag og endres under Prisliste og moduler.
+    // Lager, CE, Kassa og integrasjon er tilleggsmoduler til alle pakker.
+    public async Task<int> OpprettStandardPakkerAsync()
     {
-        var pakker = await db.PrisPakker.ToListAsync();
-        var pakkePriser = await db.PakkePriser.ToListAsync();
-        var aboer = await db.TenantAbonnementer.Where(a => a.Pakke != null).ToListAsync();
-        if (pakker.Count == 0 && pakkePriser.Count == 0 && aboer.Count == 0)
-        {
-            return;
-        }
+        await SikrePrislisteAsync();
+        var finnes = await db.PrisPakker.Select(p => p.Nokkel).ToListAsync();
+        var timer = PrisProdukt.ForModul(TilleggsModuler.Timer);
+        var okonomi = PrisProdukt.ForModul(TilleggsModuler.Okonomi);
+        var admin = PrisProdukt.ForLisens(LisensType.Admin);
+        var pl = PrisProdukt.ForLisens(LisensType.Prosjektleder);
+        var montor = PrisProdukt.ForLisens(LisensType.Montor);
+        var kunde = PrisProdukt.ForLisens(LisensType.KundeTilgang);
 
-        var avtaler = await db.TenantAvtalepriser.ToListAsync();
-        var liste = await db.PrisProdukter.AsNoTracking().ToDictionaryAsync(p => p.Nokkel, p => p.Kr);
-        foreach (var abo in aboer)
+        var pakker = new (string Nokkel, string Navn, string Beskrivelse, string Innhold, (string Produkt, decimal Kr)[] Priser)[]
         {
-            foreach (var pp in pakkePriser.Where(p => p.PakkeNokkel == abo.Pakke))
+            ("basis", "Basis", "For små firma som vil ha orden på jobbene.",
+                "Kunder, prosjekter og tilbud\nArbeidsordre og montørapp\nLåsplan, nøkler og dører\nForespørsler og dokumenter",
+                [(admin, 890), (pl, 690), (montor, 390), (kunde, 190)]),
+            ("pro", "Pro", "For firma med montører, timer og prosjektøkonomi.",
+                "Alt i Basis\nTimer og fravær\nProsjektøkonomi",
+                [(admin, 1290), (pl, 990), (montor, 490), (kunde, 190), (timer, 0), (okonomi, 0)]),
+            ("total", "Total", "For firma med serviceavtaler og driftskunder.",
+                "Alt i Pro\nServiceavtaler\nDriftsportal for byggeier og vaktmester",
+                [(admin, 1590), (pl, 1190), (montor, 590), (kunde, 190), (timer, 0), (okonomi, 0)]),
+        };
+
+        var nye = 0;
+        var rek = 1;
+        foreach (var (nokkel, navn, beskrivelse, innhold, priser) in pakker)
+        {
+            if (!finnes.Contains(nokkel))
             {
-                var harAvtale = avtaler.Any(a => a.TenantId == abo.TenantId && a.Nokkel == pp.ProduktNokkel);
-                if (!harAvtale && liste.TryGetValue(pp.ProduktNokkel, out var listepris) && listepris != pp.Kr)
+                db.PrisPakker.Add(new PrisPakke { Nokkel = nokkel, Navn = navn, Beskrivelse = beskrivelse, Innhold = innhold, Rekkefolge = rek });
+                foreach (var (produkt, kr) in priser)
                 {
-                    var ny = new TenantAvtalepris { TenantId = abo.TenantId, Nokkel = pp.ProduktNokkel, Kr = pp.Kr };
-                    db.TenantAvtalepriser.Add(ny);
-                    avtaler.Add(ny);
+                    db.PakkePriser.Add(new PakkePris { PakkeNokkel = nokkel, ProduktNokkel = produkt, Kr = kr });
                 }
+                nye++;
             }
-
-            abo.Pakke = null;
+            rek++;
         }
 
-        db.PakkePriser.RemoveRange(pakkePriser);
-        db.PrisPakker.RemoveRange(pakker);
         await db.SaveChangesAsync();
+        return nye;
+    }
+
+    // En pakke kan bare slettes når ingen organisasjon bruker den.
+    public async Task<string?> SlettPakkeAsync(string nokkel)
+    {
+        if (await db.TenantAbonnementer.AnyAsync(a => a.Pakke == nokkel))
+        {
+            return "Pakken brukes av en eller flere organisasjoner. Bytt pakke på dem først.";
+        }
+        db.PakkePriser.RemoveRange(await db.PakkePriser.Where(p => p.PakkeNokkel == nokkel).ToListAsync());
+        db.PrisPakker.RemoveRange(await db.PrisPakker.Where(p => p.Nokkel == nokkel).ToListAsync());
+        await db.SaveChangesAsync();
+        return null;
     }
 
     public async Task<List<PrisProdukt>> PrislisteAsync()
