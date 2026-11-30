@@ -10,20 +10,27 @@ namespace PortalItlock.Web.Services;
 //  - KanSende: ordre og akontoer sendes automatisk (Tripletex eller PowerOffice Go)
 //  - ErManuell: fakturaen lages for hånd, og portalen spør om det er fakturert
 // Visma legges til her når koblingen er klar.
-public sealed class OkonomisystemService(PlatformDbContext platformDb, ITenantContext tenant, TripletexService tripletex, PowerOfficeService powerOffice)
+public sealed class OkonomisystemService(PlatformDbContext platformDb, ITenantContext tenant,
+    TripletexNokkelOppslag tripletexOppslag, PowerOfficeNokkelOppslag powerOfficeOppslag)
 {
-    private bool _lest;
+    // En side kan stå åpen lenge (Blazor-kretsen lever så lenge fanen er åpen).
+    // Valget og nøklene leses derfor på nytt etter kort tid, så et bytte av
+    // økonomisystem gjelder med en gang, også i faner som allerede er åpne.
+    private static readonly TimeSpan Levetid = TimeSpan.FromSeconds(15);
+    private DateTime _lestUtc = DateTime.MinValue;
     private OkonomisystemType? _valgt;
     private string? _egetNavn;
+    private bool _harTripletex;
+    private bool _harPowerOffice;
 
-    private void Les()
+    private void Les(bool tving = false)
     {
-        if (_lest)
+        if (!tving && DateTime.UtcNow - _lestUtc < Levetid)
         {
             return;
         }
 
-        _lest = true;
+        _lestUtc = DateTime.UtcNow;
         if (tenant.Current is not { } t)
         {
             return;
@@ -35,22 +42,27 @@ public sealed class OkonomisystemService(PlatformDbContext platformDb, ITenantCo
             .FirstOrDefault();
         _valgt = inn?.Okonomisystem;
         _egetNavn = string.IsNullOrWhiteSpace(inn?.OkonomisystemNavn) ? null : inn!.OkonomisystemNavn!.Trim();
+        _harTripletex = tripletexOppslag.For(t) is not null;
+        _harPowerOffice = powerOfficeOppslag.For(t) is { KlientNokkel.Length: > 0 };
     }
+
+    // Leser valget på nytt nå (rett før noe sendes).
+    public void Oppdater() => Les(tving: true);
 
     public OkonomisystemType Type
     {
         get
         {
             Les();
-            return _valgt ?? (tripletex.ErKonfigurert ? OkonomisystemType.Tripletex : OkonomisystemType.Ingen);
+            return _valgt ?? (_harTripletex ? OkonomisystemType.Tripletex : OkonomisystemType.Ingen);
         }
     }
 
     // Ordre og akontoer kan sendes rett til systemet.
     public bool KanSende => Type switch
     {
-        OkonomisystemType.Tripletex => tripletex.ErKonfigurert,
-        OkonomisystemType.PowerOffice => powerOffice.ErKonfigurert,
+        OkonomisystemType.Tripletex => _harTripletex,
+        OkonomisystemType.PowerOffice => _harPowerOffice,
         _ => false
     };
 
