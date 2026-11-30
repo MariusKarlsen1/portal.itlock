@@ -8,9 +8,9 @@ public static class Vilkar
 {
     public const string StandardTilbudIntro =
         """
-        Full Kontroll samler hele jobben i ett system: fra befaring og tilbud, via prosjekt, montering og arbeidsordre, til overlevering, FDV og serviceavtaler. Montørene jobber på mobilen, prosjektlederne ser fremdrift og økonomi mens prosjektet pågår, og kundene får sin egen portal.
+        Full Kontroll samler alt en låssmedbedrift jobber med: forespørsler, tilbud, prosjekter, arbeidsordre, låsplaner, montering, timer, faktura og service. Kontoret, montørene og kundene jobber i den samme portalen, så ingenting faller mellom stolene og ingenting må skrives inn to ganger.
 
-        Under ser dere hva som er med, lisensene dere har valgt, og hva det koster per måned og per år.
+        Portalen er laget av folk som selv driver med lås og adgangskontroll. Derfor er låsplan, nøkler, dører og beslag en del av kjernen, ikke noe som er lagt til etterpå.
         """;
 
     public const string StandardVilkar =
