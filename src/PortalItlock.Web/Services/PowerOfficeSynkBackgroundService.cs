@@ -105,7 +105,7 @@ public class PowerOfficeSynkBackgroundService(IServiceScopeFactory scopeFactory,
 
         var platformDb = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         var inn = await platformDb.TenantInnstillinger.FirstOrDefaultAsync(i => i.TenantId == t.Id, ct);
-        if (inn is null || (inn.PowerOfficeKunderHentetUtc is { } sist && DateTime.UtcNow - sist < KundeHver))
+        if (inn is null || !inn.PowerOfficeHentKunder || (inn.PowerOfficeKunderHentetUtc is { } sist && DateTime.UtcNow - sist < KundeHver))
         {
             return;
         }

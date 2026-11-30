@@ -49,6 +49,9 @@ public class TenantInnstillinger
     public DateTime? PowerOfficeTestet { get; set; }
     // Når kunder sist ble hentet fra PowerOffice (endringer etter dette hentes neste gang).
     public DateTime? PowerOfficeKunderHentetUtc { get; set; }
+    // Av = kundene i PowerOffice hentes ikke inn i portalen (for eksempel når
+    // en ekte organisasjon testes mot PowerOffice sitt testmiljø).
+    public bool PowerOfficeHentKunder { get; set; } = true;
 
     // Når den ukentlige påminnelsen om prosjektøkonomi sist ble sendt.
     public DateTime? SistOkonomiVarsel { get; set; }

@@ -713,6 +713,9 @@ namespace PortalItlock.Web.Migrations.Platform
                     b.Property<string>("PowerOfficeFirma")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("PowerOfficeHentKunder")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("PowerOfficeKlientnokkelKryptert")
                         .HasColumnType("TEXT");
 
