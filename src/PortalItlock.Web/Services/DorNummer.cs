@@ -3,8 +3,9 @@ using PortalItlock.Web.Data;
 
 namespace PortalItlock.Web.Services;
 
-// Dørnummer er unikt per prosjekt: to dører i samme prosjekt kan ikke hete
-// det samme (store/små bokstaver og mellomrom i endene regnes som likt).
+// Dørnummer bør være unikt per prosjekt. Finnes det fra før, får brukeren et
+// varsel og kan godta det med OK (store/små bokstaver og mellomrom i endene
+// regnes som likt).
 public static class DorNummer
 {
     public static string Norm(string? nr) => (nr ?? "").Trim();
@@ -42,5 +43,5 @@ public static class DorNummer
     public static async Task<string> LedigAsync(ApplicationDbContext db, int prosjektId, string onsket) =>
         Ledig(await BrukteAsync(db, prosjektId), onsket);
 
-    public static string Melding(string nr) => $"Dør «{Norm(nr)}» finnes allerede i prosjektet. Velg et annet dørnummer.";
+    public static string Melding(string nr) => $"Dør «{Norm(nr)}» finnes allerede i prosjektet. Trykk OK for å bruke samme dørnummer likevel.";
 }

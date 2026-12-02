@@ -100,14 +100,22 @@
                 </tbody>
             </table>
         </div>
+        @if (_likeNr is not null)
+        {
+            <div class="pdf-feil pdf-likenr" role="alert">
+                <span><Icon Name="alert-triangle" />Disse dørnumrene finnes allerede i prosjektet eller står to ganger: @_likeNr. Trykk OK for å opprette dem likevel.</span>
+                <button type="button" class="pdf-kn p" disabled="@_lagrer" @onclick="@(() => Opprett(true))">OK</button>
+                <button type="button" class="pdf-kn" @onclick="@(() => _likeNr = null)">Avbryt</button>
+            </div>
+        }
         <div class="pdf-bunn">
             @if (_rader.Any(r => r.Valgt && r.Dor.DorIdKode is { } k && !_maler.ContainsKey(DorTypeSkjemaLeser.Norm(k))))
             {
                 <label class="pdf-sjekk"><input type="checkbox" @bind="_opprettMaler" /> Opprett Dør ID som mangler (med mål fra tegningen)</label>
             }
             <span class="pdf-mellom"></span>
-            <button type="button" class="pdf-kn" @onclick="@(() => { _rader = null; _feil = null; })">Velg annen fil</button>
-            <button type="button" class="pdf-kn p" disabled="@(valgte == 0 || _lagrer)" @onclick="Opprett"><Icon Name="check" />Opprett @valgte @(valgte == 1 ? "dør" : "dører")</button>
+            <button type="button" class="pdf-kn" @onclick="@(() => { _rader = null; _feil = null; _likeNr = null; })">Velg annen fil</button>
+            <button type="button" class="pdf-kn p" disabled="@(valgte == 0 || _lagrer)" @onclick="@(() => Opprett(false))"><Icon Name="check" />Opprett @valgte @(valgte == 1 ? "dør" : "dører")</button>
         </div>
     }
 </div>
@@ -193,23 +201,27 @@
         }
     }
 
-    private async Task Opprett()
+    // Like dørnumre gir et varsel som kan godtas med OK.
+    private string? _likeNr;
+
+    private async Task Opprett(bool godtaLike)
     {
         if (_rader is null || _lagrer)
         {
             return;
         }
-        // Dørnummer er unikt i prosjektet: stopp hvis noen av de valgte finnes fra før eller to ganger.
+        // Dørnummer bør være unikt i prosjektet: varsle hvis noen av de valgte finnes fra før eller to ganger.
         var valgteNr = _rader.Where(r => r.Valgt && !string.IsNullOrWhiteSpace(r.Dornummer)).Select(r => r.Dornummer.Trim()).ToList();
         var brukte = await PortalItlock.Web.Services.DorNummer.BrukteAsync(Db, Plantegning.ProsjektId);
         var konflikt = valgteNr.Where(n => brukte.Any(b => PortalItlock.Web.Services.DorNummer.Likt(b, n)))
             .Concat(valgteNr.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (konflikt.Count > 0)
+        if (konflikt.Count > 0 && !godtaLike)
         {
-            _feil = $"Dørene finnes allerede i prosjektet: {string.Join(", ", konflikt)}. Endre dørnummeret eller fjern haken.";
+            _likeNr = string.Join(", ", konflikt);
             return;
         }
+        _likeNr = null;
         _lagrer = true;
         try
         {
