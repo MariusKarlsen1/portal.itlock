@@ -119,6 +119,11 @@ public static class DorPdfSeksjoner
             Felt("Etasje", dor.Etasje);
             Felt("Sone", dor.Sone);
             Felt("Dørkonstruksjon", string.IsNullOrWhiteSpace(dor.Dortype) ? null : dor.Dortype + (dor.ToFloyet ? " · 2-fløyet" : " · 1-fløyet"));
+            // Profil (f.eks. SAPA) skrives bare ut når døren er aluminium og profilen er fylt ut.
+            if (dor.Dortype == "Aluminium" && !string.IsNullOrWhiteSpace(dor.AluProfil))
+            {
+                Felt("Profil", dor.AluProfil.Trim());
+            }
             Felt("Bredde × høyde (mm)", dor.MalTekst);
             Felt("Slagretning", dor.Slagretning);
             Felt("Fri bredde 0,86", dor.FriBredde086 is null ? null : (dor.FriBredde086.Value ? "Ja" : "Nei"));
@@ -202,7 +207,7 @@ public static class DorPdfSeksjoner
                     }
                     Rad().Text(k.Enhet ?? k.Component.Enhet ?? "Stk").FontSize(8.5f);
                     Rad().AlignRight().Text(k.Antall.ToString()).FontSize(8.5f).Bold();
-                    Rad().Text(fullLevering ? ListePdfStil.Levering(k.LevertAv) : k.LevertAv.Visningsnavn()).FontSize(8.5f);
+                    Rad().Text(fullLevering && k.LevertAv == LevertAv.F ? ListePdfStil.Levering(k.LevertAv) : k.LevertAv.Visningsnavn()).FontSize(8.5f);
                     if (visPris)
                     {
                         var utpris = visPrisPaLinje ? hentUtpris(k) : 0m;
