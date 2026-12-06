@@ -623,7 +623,7 @@ else if (_tilbud is not null)
                     var synligeEgne = SynligeEgneDorer();
                     <div class="ed-velger">
                         <div class="ed-topp">
-                            <label class="ed-sok"><Icon Name="search" /><input @bind="_edSok" @bind:event="oninput" placeholder="Søk dørnummer eller rom" /></label>
+                            <label class="ed-sok"><Icon Name="search" /><input @bind="_edSok" @bind:event="oninput" placeholder="Søk dørnummer, Dør ID eller rom" /></label>
                             @if (_egneDorer.Select(d => d.Etasje).Distinct().Count() > 1)
                             {
                                 <select class="ed-filter" @bind="_edEtasje">
@@ -631,6 +631,16 @@ else if (_tilbud is not null)
                                     @foreach (var et in _egneDorer.Select(d => d.Etasje).Distinct())
                                     {
                                         <option value="@et">@et</option>
+                                    }
+                                </select>
+                            }
+                            @if (_egneDorer.Any(d => d.DorId.Length > 0))
+                            {
+                                <select class="ed-filter" @bind="_edDorId">
+                                    <option value="">Alle Dør ID</option>
+                                    @foreach (var kode in _egneDorer.Select(d => d.DorId).Where(k => k.Length > 0).Distinct().OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
+                                    {
+                                        <option value="@kode">@kode (@_egneDorer.Count(d => d.DorId == kode))</option>
                                     }
                                 </select>
                             }
@@ -655,6 +665,7 @@ else if (_tilbud is not null)
                                     <label class="ed-rad @(paa ? "" : "av")">
                                         <input type="checkbox" checked="@paa" @onchange="@(() => VelgEgneDorer([dor.Id], !paa))" />
                                         <span class="ed-id">@dor.Dornummer</span>
+                                        <span class="ed-dorid">@dor.DorId</span>
                                         <span class="ed-rom">@dor.Rom</span>
                                         <span class="ed-pris">@(dor.Pris > 0 ? dor.Pris.ToString("N0", CultureInfo.GetCultureInfo("nb-NO")) + " kr" : "")</span>
                                     </label>
@@ -3630,10 +3641,11 @@ else if (_tilbud is not null)
 
     // ---- Egendefinerte dører ----
 
-    private sealed record EgenDor(int Id, string Dornummer, string Rom, string Etasje, decimal Pris);
+    private sealed record EgenDor(int Id, string Dornummer, string DorId, string Rom, string Etasje, decimal Pris);
     private List<EgenDor> _egneDorer = [];
     private string _edSok = "";
     private string _edEtasje = "";
+    private string _edDorId = "";
 
     private async Task LastEgneDorer()
     {
@@ -3645,12 +3657,13 @@ else if (_tilbud is not null)
         var dorer = await Db.Dorer.AsNoTracking()
             .Where(d => d.ProsjektId == pid)
             .Include(d => d.Komponenter)
+            .Include(d => d.DorIdMal)
             .ToListAsync();
         var utpris = _tilbud.Linjer.Where(l => l.ComponentId.HasValue && l.LevertAv == LevertAv.F)
             .GroupBy(l => l.ComponentId!.Value)
             .ToDictionary(g => g.Key, g => g.First().Utpris);
         _egneDorer = dorer
-            .Select(d => new EgenDor(d.Id, d.Dornummer, d.DorTil?.Trim() ?? "", string.IsNullOrWhiteSpace(d.Etasje) ? "Uten etasje" : d.Etasje.Trim(),
+            .Select(d => new EgenDor(d.Id, d.Dornummer, d.DorIdMal?.Kode?.Trim() ?? "", d.DorTil?.Trim() ?? "", string.IsNullOrWhiteSpace(d.Etasje) ? "Uten etasje" : d.Etasje.Trim(),
                 d.Komponenter.Where(k => k.LevertAv == LevertAv.F && !k.ErOpsjon).Sum(k => utpris.GetValueOrDefault(k.ComponentId) * k.Antall)))
             .OrderBy(d => d.Etasje, StringComparer.Create(CultureInfo.GetCultureInfo("nb-NO"), true))
             .ThenBy(d => d.Dornummer, StringComparer.OrdinalIgnoreCase)
@@ -3661,8 +3674,9 @@ else if (_tilbud is not null)
     {
         var q = _edSok.Trim();
         return _egneDorer
-            .Where(d => (q.Length == 0 || d.Dornummer.Contains(q, StringComparison.OrdinalIgnoreCase) || d.Rom.Contains(q, StringComparison.OrdinalIgnoreCase))
-                && (_edEtasje.Length == 0 || d.Etasje == _edEtasje))
+            .Where(d => (q.Length == 0 || d.Dornummer.Contains(q, StringComparison.OrdinalIgnoreCase) || d.DorId.Contains(q, StringComparison.OrdinalIgnoreCase) || d.Rom.Contains(q, StringComparison.OrdinalIgnoreCase))
+                && (_edEtasje.Length == 0 || d.Etasje == _edEtasje)
+                && (_edDorId.Length == 0 || d.DorId == _edDorId))
             .ToList();
     }
 
