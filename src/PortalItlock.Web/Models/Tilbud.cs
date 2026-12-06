@@ -44,6 +44,11 @@ public class Tilbud
     public string? PdfMottakerAdresse { get; set; }
     public string? ByggetrinnFilter { get; set; }
 
+    // Egendefinerte dører: kommaliste med dør-id-er tilbudet gjelder. null = alle
+    // dørene (som før). Styrer sammendraget, summen og dørlisten i PDF-en, sammen
+    // med byggetrinnfilteret.
+    public string? EgendefinerteDorer { get; set; }
+
     // Opsjonstilbud (TilbudType.Opsjon): hvilke dører som er med (kommaliste
     // med dør-id-er, null = alle dører med opsjoner), og om varelinjene
     // grupperes per dør med pris per dør inkl. montering, eller står samlet.

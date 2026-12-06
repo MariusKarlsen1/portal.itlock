@@ -614,6 +614,61 @@ else if (_tilbud is not null)
             {
                 <label class="checkbox-row checkbox-row-indent"><input type="checkbox" @bind="_tilbud.VisPrisPerDor" /> Vis pris per dør</label>
             }
+            @if (_egneDorer.Count > 0)
+            {
+                <label class="checkbox-row"><input type="checkbox" checked="@(_tilbud.EgendefinerteDorer is not null)" @onchange="VeksleEgendefinerteDorer" /> Egendefinerte dører</label>
+                @if (_tilbud.EgendefinerteDorer is not null)
+                {
+                    var valgteEgne = TilbudPdfService.LesEgendefinerteDorer(_tilbud.EgendefinerteDorer)!;
+                    var synligeEgne = SynligeEgneDorer();
+                    <div class="ed-velger">
+                        <div class="ed-topp">
+                            <label class="ed-sok"><Icon Name="search" /><input @bind="_edSok" @bind:event="oninput" placeholder="Søk dørnummer eller rom" /></label>
+                            @if (_egneDorer.Select(d => d.Etasje).Distinct().Count() > 1)
+                            {
+                                <select class="ed-filter" @bind="_edEtasje">
+                                    <option value="">Alle etasjer</option>
+                                    @foreach (var et in _egneDorer.Select(d => d.Etasje).Distinct())
+                                    {
+                                        <option value="@et">@et</option>
+                                    }
+                                </select>
+                            }
+                        </div>
+                        <div class="ed-status">
+                            <span><b>@_egneDorer.Count(d => valgteEgne.Contains(d.Id))</b> av @_egneDorer.Count dører valgt</span>
+                            <span class="ed-sp"></span>
+                            <button type="button" class="ed-lenke" @onclick="@(() => VelgEgneDorer(synligeEgne.Select(d => d.Id), true))">Velg alle</button>
+                            <button type="button" class="ed-lenke" @onclick="@(() => VelgEgneDorer(synligeEgne.Select(d => d.Id), false))">Fjern alle</button>
+                        </div>
+                        <div class="ed-liste">
+                            @foreach (var gruppe in synligeEgne.GroupBy(d => d.Etasje))
+                            {
+                                var ider = gruppe.Select(d => d.Id).ToList();
+                                var antallValgt = ider.Count(valgteEgne.Contains);
+                                var alleValgt = antallValgt == ider.Count;
+                                <label class="ed-et"><input type="checkbox" checked="@alleValgt" @onchange="@(() => VelgEgneDorer(ider, !alleValgt))" />@gruppe.Key<small>@antallValgt av @ider.Count</small></label>
+                                @foreach (var d in gruppe)
+                                {
+                                    var dor = d;
+                                    var paa = valgteEgne.Contains(dor.Id);
+                                    <label class="ed-rad @(paa ? "" : "av")">
+                                        <input type="checkbox" checked="@paa" @onchange="@(() => VelgEgneDorer([dor.Id], !paa))" />
+                                        <span class="ed-id">@dor.Dornummer</span>
+                                        <span class="ed-rom">@dor.Rom</span>
+                                        <span class="ed-pris">@(dor.Pris > 0 ? dor.Pris.ToString("N0", CultureInfo.GetCultureInfo("nb-NO")) + " kr" : "")</span>
+                                    </label>
+                                }
+                            }
+                            @if (synligeEgne.Count == 0)
+                            {
+                                <p class="ed-tom">Ingen dører passer.</p>
+                            }
+                        </div>
+                        <small class="ed-hint">Sammendraget, dørlisten, pris per dør og summen i PDF-en gjelder bare de avhukede dørene. Prisen ved dørene er varene vi leverer, uten montering.</small>
+                    </div>
+                }
+            }
 
             @if (_byggetrinnListe.Count > 1)
             {
@@ -1426,6 +1481,7 @@ else if (_tilbud is not null)
                 .Distinct()
                 .ToListAsync();
             _byggetrinnListe = ByggetrinnHelper.Sorter(byggetrinnFraPlantegninger).ToList();
+            await LastEgneDorer();
 
             _prisKoder = (await PrisKodeSvc.SikreStandardAsync()).Where(k => k.Aktiv).OrderBy(k => k.Rekkefolge).ThenBy(k => k.Kode).ToList();
             SettStandardTimepris();
@@ -3570,6 +3626,69 @@ else if (_tilbud is not null)
         await Db.SaveChangesAsync();
         await OppdaterHendelser();
         LukkProduktVelger();
+    }
+
+    // ---- Egendefinerte dører ----
+
+    private sealed record EgenDor(int Id, string Dornummer, string Rom, string Etasje, decimal Pris);
+    private List<EgenDor> _egneDorer = [];
+    private string _edSok = "";
+    private string _edEtasje = "";
+
+    private async Task LastEgneDorer()
+    {
+        if (_tilbud?.ProsjektId is not int pid)
+        {
+            _egneDorer = [];
+            return;
+        }
+        var dorer = await Db.Dorer.AsNoTracking()
+            .Where(d => d.ProsjektId == pid)
+            .Include(d => d.Komponenter)
+            .ToListAsync();
+        var utpris = _tilbud.Linjer.Where(l => l.ComponentId.HasValue && l.LevertAv == LevertAv.F)
+            .GroupBy(l => l.ComponentId!.Value)
+            .ToDictionary(g => g.Key, g => g.First().Utpris);
+        _egneDorer = dorer
+            .Select(d => new EgenDor(d.Id, d.Dornummer, d.DorTil?.Trim() ?? "", string.IsNullOrWhiteSpace(d.Etasje) ? "Uten etasje" : d.Etasje.Trim(),
+                d.Komponenter.Where(k => k.LevertAv == LevertAv.F && !k.ErOpsjon).Sum(k => utpris.GetValueOrDefault(k.ComponentId) * k.Antall)))
+            .OrderBy(d => d.Etasje, StringComparer.Create(CultureInfo.GetCultureInfo("nb-NO"), true))
+            .ThenBy(d => d.Dornummer, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private List<EgenDor> SynligeEgneDorer()
+    {
+        var q = _edSok.Trim();
+        return _egneDorer
+            .Where(d => (q.Length == 0 || d.Dornummer.Contains(q, StringComparison.OrdinalIgnoreCase) || d.Rom.Contains(q, StringComparison.OrdinalIgnoreCase))
+                && (_edEtasje.Length == 0 || d.Etasje == _edEtasje))
+            .ToList();
+    }
+
+    // Slås valget på, er alle dørene huket av, så ingenting forsvinner før man tar bort noen.
+    private void VeksleEgendefinerteDorer()
+    {
+        _tilbud!.EgendefinerteDorer = _tilbud.EgendefinerteDorer is null
+            ? string.Join(",", _egneDorer.Select(d => d.Id))
+            : null;
+    }
+
+    private void VelgEgneDorer(IEnumerable<int> ider, bool valgt)
+    {
+        var valgte = TilbudPdfService.LesEgendefinerteDorer(_tilbud!.EgendefinerteDorer) ?? [];
+        foreach (var id in ider)
+        {
+            if (valgt)
+            {
+                valgte.Add(id);
+            }
+            else
+            {
+                valgte.Remove(id);
+            }
+        }
+        _tilbud.EgendefinerteDorer = string.Join(",", _egneDorer.Where(d => valgte.Contains(d.Id)).Select(d => d.Id));
     }
 
     private void VelgAlleByggetrinn(bool valgt)

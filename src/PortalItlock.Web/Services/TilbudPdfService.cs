@@ -35,24 +35,45 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             .ToList();
     }
 
-    private async Task<List<TilbudLinje>> BuildLinjerAsync(Tilbud tilbud)
+    // Dørene tilbudet gjelder når byggetrinn og/eller egendefinerte dører er valgt.
+    // null = alle dørene på prosjektet.
+    public static HashSet<int>? LesEgendefinerteDorer(string? verdi) =>
+        verdi is null
+            ? null
+            : verdi.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out var i) ? i : 0).Where(i => i > 0).ToHashSet();
+
+    private async Task<HashSet<int>?> DorFilterAsync(Tilbud tilbud)
     {
         var valgteByggetrinn = string.IsNullOrWhiteSpace(tilbud.ByggetrinnFilter)
             ? null
             : tilbud.ByggetrinnFilter.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var egne = LesEgendefinerteDorer(tilbud.EgendefinerteDorer);
+        if (valgteByggetrinn is null && egne is null)
+        {
+            return null;
+        }
+
+        var ider = await db.Dorer
+            .Where(d => d.ProsjektId == tilbud.ProsjektId
+                && (valgteByggetrinn == null || (d.Plantegning != null && valgteByggetrinn.Contains(d.Plantegning.Byggetrinn))))
+            .Select(d => d.Id).ToListAsync();
+        return ider.Where(id => egne is null || egne.Contains(id)).ToHashSet();
+    }
+
+    private async Task<List<TilbudLinje>> BuildLinjerAsync(Tilbud tilbud)
+    {
+        var dorFilter = await DorFilterAsync(tilbud);
 
         // Ld/Le leveres av dørprodusent/elektro og skal ikke stå på tilbudet.
         var linjer = tilbud.Linjer.Where(l => l.ErGruppering || l.LevertAv == LevertAv.F).OrderBy(l => l.Rekkefolge).ToList();
 
-        if (valgteByggetrinn is not null)
+        if (dorFilter is not null)
         {
             var erOpsjon = tilbud.Type == Models.TilbudType.Opsjon;
-            var dorIderIByggetrinn = await db.Dorer
-                .Where(d => d.ProsjektId == tilbud.ProsjektId && d.Plantegning != null && valgteByggetrinn.Contains(d.Plantegning.Byggetrinn))
-                .Select(d => d.Id).ToListAsync();
+            var dorIderIByggetrinn = dorFilter.ToList();
             var antallPerComponent = await db.DorKomponenter
                 .Where(dk => dk.Dor!.ProsjektId == tilbud.ProsjektId && dk.LevertAv == LevertAv.F && dk.ErOpsjon == erOpsjon
-                    && dk.Dor.Plantegning != null && valgteByggetrinn.Contains(dk.Dor.Plantegning.Byggetrinn))
+                    && dorIderIByggetrinn.Contains(dk.DorId))
                 .GroupBy(dk => dk.ComponentId)
                 .Select(g => new { ComponentId = g.Key, Antall = g.Sum(x => x.Antall) })
                 .ToDictionaryAsync(x => x.ComponentId, x => x.Antall);
@@ -83,7 +104,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 .Where(l => l.ComponentId is null || l.Antall > 0)
                 .ToList();
 
-            // Opsjoner per dør: dørene utenfor byggetrinnene tas ut, resten står som de er.
+            // Opsjoner per dør: dørene utenfor utvalget tas ut, resten står som de er.
             if (erOpsjon)
             {
                 linjer = tilbud.Linjer.Where(l => l.ErGruppering || l.LevertAv == LevertAv.F).OrderBy(l => l.Rekkefolge)
@@ -110,9 +131,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             return null;
         }
 
-        var valgteByggetrinn = string.IsNullOrWhiteSpace(tilbud.ByggetrinnFilter)
-            ? null
-            : tilbud.ByggetrinnFilter.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var dorFilter = await DorFilterAsync(tilbud);
 
         var linjer = await BuildLinjerAsync(tilbud);
 
@@ -184,8 +203,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         if (tilbud.VisAlleDorerFraBeslagsliste)
         {
             dorer = await db.Dorer.AsNoTracking()
-                .Where(d => d.ProsjektId == tilbud.ProsjektId
-                    && (valgteByggetrinn == null || (d.Plantegning != null && valgteByggetrinn.Contains(d.Plantegning.Byggetrinn))))
+                .Where(d => d.ProsjektId == tilbud.ProsjektId && (dorFilter == null || dorFilter.Contains(d.Id)))
                 .Include(d => d.Komponenter).ThenInclude(k => k.Component).ThenInclude(c => c!.Type)
                 .Include(d => d.Funksjoner)
                 .OrderBy(d => d.Dornummer)

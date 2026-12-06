@@ -8184,6 +8184,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("ByggetrinnFilter")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("EgendefinerteDorer")
+                        .HasColumnType("TEXT");
+
                     b.Property<decimal?>("EstimertTimerOverride")
                         .HasColumnType("TEXT");
 
