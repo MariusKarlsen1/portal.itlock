@@ -1532,17 +1532,8 @@ app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, Applicati
     byte[]? pdf;
     try
     {
-        try
-        {
-            pdf = await pdfService.GenerateAsync(id);
-        }
-        catch (QuestPDF.Drawing.Exceptions.DocumentDrawingException)
-        {
-            // PDF-motoren kan mangle minne til en ny side i store dokumenter: rydd og prøv én gang til.
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            pdf = await pdfService.GenerateAsync(id);
-        }
+        // GenerateAsync prøver selv på nytt med trygge sideskift hvis PDF-motoren feiler.
+        pdf = await pdfService.GenerateAsync(id);
     }
     catch (Exception ex)
     {

@@ -163,7 +163,22 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         return linjer;
     }
 
+    // Store tilbud kan treffe en feil i PDF-motoren når et sideskift havner på et bestemt
+    // sted (sett på Linux-serveren med «Vis alle dører» + «Vis pris per dør»). Da lages PDF-en
+    // på nytt med hver dør på egen side og uten «hold sammen» rundt dørkortene og totalen.
     public async Task<byte[]?> GenerateAsync(int tilbudId)
+    {
+        try
+        {
+            return await GenererAsync(tilbudId, sikkerSideskift: false);
+        }
+        catch (QuestPDF.Drawing.Exceptions.DocumentDrawingException)
+        {
+            return await GenererAsync(tilbudId, sikkerSideskift: true);
+        }
+    }
+
+    public async Task<byte[]?> GenererAsync(int tilbudId, bool sikkerSideskift)
     {
         var tilbud = await db.Tilbud
             .Include(t => t.Prosjekt).ThenInclude(p => p!.Kunde)
@@ -500,11 +515,12 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                             col.Item().PageBreak();
                         }
 
-                        RenderDorer(col, tilbud, dorer, utprisPerComponent, montasjePaDorer ? montasjePerDor : null);
+                        RenderDorer(col, tilbud, dorer, utprisPerComponent, montasjePaDorer ? montasjePerDor : null, sikkerSideskift);
                     }
 
                     // Totalboksen deles aldri over to sider.
-                    col.Item().PaddingTop(12).AlignRight().Width(260).PreventPageBreak().Element(container => RenderTotalsBox(container, utprisVarer, montasjekost, totaltUtenMva, org.Aksent, org.AksentLys));
+                    var totalPlass = col.Item().PaddingTop(12).AlignRight().Width(260);
+                    (sikkerSideskift ? totalPlass : totalPlass.PreventPageBreak()).Element(container => RenderTotalsBox(container, utprisVarer, montasjekost, totaltUtenMva, org.Aksent, org.AksentLys));
                 });
 
                 page.Footer().BorderTop(0.5f).BorderColor(SandBorder).PaddingTop(5).Row(row =>
@@ -835,7 +851,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             .ToList();
     }
 
-    private static void RenderDorer(ColumnDescriptor col, Tilbud tilbud, List<Dor> dorer, Dictionary<int, decimal> utprisPerComponent, Dictionary<int, decimal>? montasjePerDor)
+    private static void RenderDorer(ColumnDescriptor col, Tilbud tilbud, List<Dor> dorer, Dictionary<int, decimal> utprisPerComponent, Dictionary<int, decimal>? montasjePerDor, bool sikkerSideskift = false)
     {
         var relevanteDorer = dorer.Where(d => d.Komponenter.Any(k => k.Component is not null)).ToList();
 
@@ -847,7 +863,12 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         {
             var dor = relevanteDorer[i];
             // Et dørkort flyttes heller til neste side enn å deles (deles bare hvis det er høyere enn en side).
-            col.Item().PaddingTop(i == 0 ? 8 : 16).PreventPageBreak().Column(inner => DorPdfSeksjoner.RenderDorSide(inner, dor, tilbud.VisPrisPerDor, HentUtpris, hodeBak: LysGra, hodeTekst: Ink, visStatus: false, montasje: montasjePerDor?.GetValueOrDefault(dor.Id) ?? 0));
+            if (sikkerSideskift && i > 0)
+            {
+                col.Item().PageBreak();
+            }
+            var plass = col.Item().PaddingTop(i == 0 || sikkerSideskift ? 8 : 16);
+            (sikkerSideskift ? plass : plass.PreventPageBreak()).Column(inner => DorPdfSeksjoner.RenderDorSide(inner, dor, tilbud.VisPrisPerDor, HentUtpris, hodeBak: LysGra, hodeTekst: Ink, visStatus: false, montasje: montasjePerDor?.GetValueOrDefault(dor.Id) ?? 0));
         }
     }
 

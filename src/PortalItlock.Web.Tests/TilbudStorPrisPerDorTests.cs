@@ -32,7 +32,8 @@ public class TilbudStorPrisPerDorTests
     [InlineData(3, 60)]
     [InlineData(2, 150)]
     [InlineData(5, 4, true)]
-    public async Task StortTilbud_MedPrisPerDor_GirPdf(int antallDorer, int beslagPerDor, bool rareTegn = false)
+    [InlineData(46, 6, false, false)]
+    public async Task StortTilbud_MedPrisPerDor_GirPdf(int antallDorer, int beslagPerDor, bool rareTegn = false, bool medSammendrag = true)
     {
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
         using var conn = new SqliteConnection("Data Source=:memory:");
@@ -54,7 +55,7 @@ public class TilbudStorPrisPerDorTests
                 db.DorKomponenter.Add(new DorKomponent { DorId = d.Id, ComponentId = v.Id, Antall = 2, LevertAv = nr % 3 == 1 ? LevertAv.Ld : LevertAv.F, ErOpsjon = nr % 5 == 4 });
             }
         }
-        var t = new Tilbud { Prosjekt = p, Tittel = "Lås & beslag", VisAlleDorerFraBeslagsliste = true, VisPrisPerDor = true, SummerAlleBeslag = true, VisEnhetspris = true, Timepris = 850, Montasjekost = 50000, VisRabattIPdf = true, PrisType = TilbudPrisType.Rabatt, Prosentsats = 10 };
+        var t = new Tilbud { Prosjekt = p, Tittel = "Lås & beslag", VisAlleDorerFraBeslagsliste = true, VisPrisPerDor = true, SummerAlleBeslag = medSammendrag, VisEnhetspris = medSammendrag, Timepris = 850, Montasjekost = 50000, VisRabattIPdf = true, PrisType = TilbudPrisType.Rabatt, Prosentsats = 10 };
         var r = 0;
         foreach (var v in varer)
         {
@@ -70,6 +71,9 @@ public class TilbudStorPrisPerDorTests
 
         var pdf = await svc.GenerateAsync(t.Id);
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+
+        var sikker = await svc.GenererAsync(t.Id, sikkerSideskift: true);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(sikker!, 0, 4));
 
         var sjekk = await svc.FinnFeilendeDorerAsync(t.Id);
         Assert.EndsWith("0 feilet.", sjekk[0]);
