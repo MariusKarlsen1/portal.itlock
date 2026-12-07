@@ -300,11 +300,16 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         }
 
         // Pris per dør: hver dør får sin egen montasje = montasjetiden på varene på døren
-        // (minutter × antall) × timeprisen på tilbudet. Montasjen under Info brukes da ikke;
-        // summen av dørene er montasjen i totalen. Uten pris per dør står montasjen fra Info
-        // som én linje nederst, som før.
+        // (minutter × antall) × montasjens timepris. Montasjen under Info (timer, kodelinjer,
+        // festemateriell osv.) kommer i tillegg som egen linje nederst, og totalen er varer +
+        // dørenes montasje + Info. Uten pris per dør står montasjen fra Info nederst som før.
         var montasjePerDor = new Dictionary<int, decimal>();
-        if (tilbud.VisPrisPerDor && tilbud.VisAlleDorerFraBeslagsliste && tilbud.Timepris > 0)
+        var infoMontasje = montasjekost;
+        var infoTimer = arbeidstidTimer;
+        var dorTimepris = tilbud.BrukerKodelinjer && KodeLinjeBeregner.MontasjeLinjer(tilbud.KodeLinjer).FirstOrDefault() is { } montLinje
+            ? montLinje.Salgspris
+            : tilbud.Timepris;
+        if (tilbud.VisPrisPerDor && tilbud.VisAlleDorerFraBeslagsliste && dorTimepris > 0)
         {
             var minutterPerVare = linjer.Where(l => l.ComponentId.HasValue && l.LevertAv == LevertAv.F)
                 .GroupBy(l => l.ComponentId!.Value)
@@ -316,13 +321,12 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 .ToList();
             foreach (var (id, min) in dorMinutter)
             {
-                montasjePerDor[id] = MontasjeForDor(min, tilbud.Timepris);
+                montasjePerDor[id] = MontasjeForDor(min, dorTimepris);
             }
 
             if (montasjePerDor.Count > 0)
             {
-                montasjekost = montasjePerDor.Values.Sum();
-                arbeidstidTimer = dorMinutter.Sum(x => x.Minutter) / 60m;
+                montasjekost = montasjePerDor.Values.Sum() + infoMontasje;
                 totaltUtenMva = utprisVarer + montasjekost;
             }
         }
@@ -516,6 +520,13 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         }
 
                         RenderDorer(col, tilbud, dorer, utprisPerComponent, montasjePaDorer ? montasjePerDor : null, sikkerSideskift);
+                    }
+
+                    // Pris per dør: montasjen fra Info står som egen linje helt nederst, i tillegg
+                    // til montasjen på dørene.
+                    if (montasjePaDorer && infoMontasje > 0)
+                    {
+                        RenderInfoMontasje(col, tilbud, infoMontasje, infoTimer, KodeRader(tilbud, montasjeAndel));
                     }
 
                     // Totalboksen deles aldri over to sider.
@@ -875,6 +886,31 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             var plass = col.Item().PaddingTop(i == 0 || sikkerSideskift ? 8 : 16);
             (sikkerSideskift ? plass : plass.PreventPageBreak()).Column(inner => DorPdfSeksjoner.RenderDorSide(inner, dor, tilbud.VisPrisPerDor, HentUtpris, hodeBak: LysGra, hodeTekst: Ink, visStatus: false, montasje: montasjePerDor?.GetValueOrDefault(dor.Id) ?? 0));
         }
+    }
+
+    // Montasjen fra Info som egne linjer nederst når montasjen ellers står på dørene.
+    private static void RenderInfoMontasje(ColumnDescriptor col, Tilbud tilbud, decimal belop, decimal timer, List<(string Kode, string Navn, decimal Belop)> kodeRader)
+    {
+        var rader = kodeRader.Count > 0
+            ? kodeRader.Select(k => (Navn: k.Navn, k.Belop)).ToList()
+            : [(Navn: timer > 0 && !tilbud.BrukerKodelinjer ? $"Montasje ({timer.ToString("0.#", Kultur)} t)" : tilbud.BrukerKodelinjer ? "Montasje og tillegg" : "Montasje", Belop: belop)];
+
+        col.Item().PaddingTop(16).Column(m =>
+        {
+            m.Item().Background(LysGra).PaddingVertical(5).PaddingHorizontal(8).Row(row =>
+            {
+                row.RelativeItem().Text("Montasje og tillegg").FontSize(8.5f).Bold().FontColor(Ink);
+                row.AutoItem().Text("Beløp").FontSize(8.5f).Bold().FontColor(Ink);
+            });
+            foreach (var (navn, sum) in rader)
+            {
+                m.Item().BorderBottom(0.5f).BorderColor(SandBorder).PaddingVertical(5).PaddingHorizontal(8).Row(row =>
+                {
+                    row.RelativeItem().Text(navn).FontSize(9);
+                    row.AutoItem().Text(FormatKr(sum)).FontSize(9);
+                });
+            }
+        });
     }
 
     // Lysegrått på tabelloverskrifter, dørkort og totalen; bare forsiden har firmaets lyse farge.

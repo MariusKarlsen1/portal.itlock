@@ -427,6 +427,17 @@ else if (_tilbud is not null)
                                         </div>
                                         <p class="tk-mont-hint"><span>Timene regnes av montasjetimene. Timekost og timepris følger montasje.</span></p>
                                     </div>
+                                    var feste = FestemateriellLinje;
+                                    var festeProsent = feste?.Enhet == PrisKodeEnhet.ProsentVarer;
+                                    <div class="tk-arb">
+                                        <div class="tk-arb-h"><span>Festemateriell<small>@(feste is null ? "ikke lagt til" : festeProsent ? feste.Salgspris.ToString("0.##", Kultur) + " % av varene" : "fast beløp")</small></span><b>@FormatKrHel(feste is null ? 0 : KodeLinjeBeregner.Sum(feste, _tilbud.KodeLinjer, UtprisVarer).Salg)</b></div>
+                                        <div class="tk-ff tk-ff3-mont">
+                                            <label class="tk-felt">Prosent av varer<span class="input-suffix-wrap"><input inputmode="decimal" placeholder="0" value="@(festeProsent ? feste!.Salgspris.ToString("0.##", CultureInfo.InvariantCulture) : "")" @onchange="@(e => SettFestemateriell(e, "prosent"))" /><span class="input-suffix">%</span></span></label>
+                                            <label class="tk-felt">Fast beløp<span class="input-suffix-wrap"><input inputmode="decimal" placeholder="0" value="@(feste is not null && !festeProsent ? feste.Salgspris.ToString("0.##", CultureInfo.InvariantCulture) : "")" @onchange="@(e => SettFestemateriell(e, "fast"))" /><span class="input-suffix">kr</span></span></label>
+                                            <label class="tk-felt">Kost<span class="input-suffix-wrap"><input inputmode="decimal" placeholder="0" value="@(feste is null ? "" : feste.Kostpris.ToString("0.##", CultureInfo.InvariantCulture))" @onchange="@(e => SettFestemateriell(e, "kost"))" /><span class="input-suffix">@(festeProsent ? "%" : "kr")</span></span></label>
+                                        </div>
+                                        <p class="tk-mont-hint"><span>Skruer, plugger, ankere o.l. Velg prosent av varesummen eller et fast beløp.</span></p>
+                                    </div>
                                     @TransportBoks(montTimer)
                                 }
                                 else
@@ -438,7 +449,7 @@ else if (_tilbud is not null)
                                     </div>
                                     <p class="tk-mont-hint"><span>Estimert fra varer: @FormatTimer(BeregnetMontasjetimer)</span>@if (TimeprisKilde(_tilbud.Timepris) is { } kilde2) {<span class="tk-tp-kilde">· @kilde2</span>}</p>
                                 }
-                                @{ var andre = KodeLinjer.Where(k => k != MontasjeLinje && k != ProsjektledelseLinje && k != RiggLinje && !k.ErTransport).ToList(); }
+                                @{ var andre = KodeLinjer.Where(k => k != MontasjeLinje && k != ProsjektledelseLinje && k != RiggLinje && k != FestemateriellLinje && !k.ErTransport).ToList(); }
                                 @if (_tilbud.BrukerKodelinjer && andre.Count > 0)
                                 {
                                     <div class="tk-tillegg">
@@ -617,7 +628,8 @@ else if (_tilbud is not null)
                 {
                     var ppdValgte = TilbudPdfService.LesEgendefinerteDorer(_tilbud.EgendefinerteDorer);
                     var ppdMin = _egneDorer.Where(d => ppdValgte is null || ppdValgte.Contains(d.Id)).Sum(d => d.Minutter);
-                    <small class="ppd-hint">Montering regnes per dør fra montasjetiden på varene: @((ppdMin / 60m).ToString("0.#", Kultur)) t × @FormatKrHel(_tilbud.Timepris)/t = <b>@FormatKrHel(TilbudPdfService.MontasjeForDor(ppdMin, _tilbud.Timepris))</b>. Montasjen under Info brukes ikke i PDF-en.</small>
+                    var ppdTimepris = _tilbud.BrukerKodelinjer && MontasjeLinje is { } ppdMont ? ppdMont.Salgspris : _tilbud.Timepris;
+                    <small class="ppd-hint">Montering regnes per dør fra montasjetiden på varene: @((ppdMin / 60m).ToString("0.#", Kultur)) t × @FormatKrHel(ppdTimepris)/t = <b>@FormatKrHel(TilbudPdfService.MontasjeForDor(ppdMin, ppdTimepris))</b>. Montasjen under Info kommer i tillegg som egen linje nederst i PDF-en.</small>
                 }
             }
             @if (_egneDorer.Count > 0)
@@ -4498,6 +4510,77 @@ else if (_tilbud is not null)
 
         // 0 timer: linjen fjernes, så den ikke står med 0 kr på tilbudet.
         if (linje.Antall == 0)
+        {
+            _tilbud!.KodeLinjer.Remove(linje);
+            if (linje.Id != 0)
+            {
+                Db.TilbudKodeLinjer.Remove(linje);
+            }
+        }
+
+        await LagreKodelinjer();
+    }
+
+    // Festemateriell: materiell-linje med navnet «Festemateriell», enten prosent av
+    // varesummen eller et fast beløp.
+    private TilbudKodeLinje? FestemateriellLinje => KodeLinjer.FirstOrDefault(l =>
+        l.Type == PrisKodeType.Materiell && string.Equals(l.Navn.Trim(), "Festemateriell", StringComparison.OrdinalIgnoreCase));
+
+    private async Task SettFestemateriell(ChangeEventArgs e, string felt)
+    {
+        var tekst = (e.Value?.ToString() ?? "").Trim();
+        var v = tekst.Length == 0 ? 0m : LesTall(e);
+        if (v is null)
+        {
+            return;
+        }
+
+        var linje = FestemateriellLinje;
+        if (linje is null)
+        {
+            if (v == 0 || felt == "kost")
+            {
+                return;
+            }
+
+            var kode = _prisKoder.FirstOrDefault(k => k.Aktiv && k.Type == PrisKodeType.Materiell
+                && string.Equals(k.Navn.Trim(), "Festemateriell", StringComparison.OrdinalIgnoreCase));
+            linje = kode is not null
+                ? KodeLinjeBeregner.LinjeFra(kode)
+                : new TilbudKodeLinje { Kode = "310", Navn = "Festemateriell", Type = PrisKodeType.Materiell, Enhet = PrisKodeEnhet.ProsentVarer, Antall = 1 };
+            linje.Navn = "Festemateriell";
+            linje.Antall = 1;
+            linje.Rekkefolge = NesteRekkefolge();
+            _tilbud!.KodeLinjer.Add(linje);
+        }
+
+        switch (felt)
+        {
+            case "prosent":
+                if (linje.Enhet != PrisKodeEnhet.ProsentVarer)
+                {
+                    linje.Kostpris = 0;
+                }
+                linje.Enhet = PrisKodeEnhet.ProsentVarer;
+                linje.Antall = 1;
+                linje.Salgspris = v.Value;
+                break;
+            case "fast":
+                if (linje.Enhet != PrisKodeEnhet.Stk)
+                {
+                    linje.Kostpris = 0;
+                }
+                linje.Enhet = PrisKodeEnhet.Stk;
+                linje.Antall = 1;
+                linje.Salgspris = v.Value;
+                break;
+            case "kost":
+                linje.Kostpris = v.Value;
+                break;
+        }
+
+        // Ingen pris: linjen fjernes, så den ikke står med 0 kr på tilbudet.
+        if (linje.Salgspris == 0)
         {
             _tilbud!.KodeLinjer.Remove(linje);
             if (linje.Id != 0)
