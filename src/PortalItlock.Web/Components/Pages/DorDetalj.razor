@@ -31,6 +31,10 @@ else
 {
     var montertAntall = _dor.Komponenter.Count(k => k.MonteresAvOss && k.Montert);
     var beslagAntall = _dor.Komponenter.Count(k => k.MonteresAvOss);
+    // Montasjetid (antall × montasjetid på varen) vises bare for prosjektleder og admin.
+    var montasjeTotal = _dor.Komponenter.Where(k => k.MonteresAvOss).Sum(k => k.Antall * (k.Component?.MontasjeMinutterProsjekt ?? 0));
+    var montasjeIgjen = _dor.Komponenter.Where(k => k.MonteresAvOss && !k.Montert).Sum(k => k.Antall * (k.Component?.MontasjeMinutterProsjekt ?? 0));
+    var visMontasje = _erLeder && montasjeTotal > 0;
     var apneAvvik = _avvik.Count(a => a.Status == AvvikStatus.Apent);
     var garantiLinjer = GarantiBeregning.Linjer(_dor, _dor.Prosjekt?.OverlevertDato);
     var lengstGaranti = garantiLinjer.Where(l => l.UtlopsDato.HasValue).OrderByDescending(l => l.UtlopsDato).FirstOrDefault();
@@ -218,7 +222,7 @@ else
                                 }
                             </div>
                         }
-                        <span class="ds-sm">@montertAntall av @beslagAntall montert</span>
+                        <span class="ds-sm">@montertAntall av @beslagAntall montert@if (visMontasje) {<span class="ds-montasje"><Icon Name="clock" />Montasjetid @KortTid(montasjeTotal)@(montasjeIgjen < montasjeTotal ? (montasjeIgjen == 0 ? " · ferdig" : $" · {KortTid(montasjeIgjen)} igjen") : "")</span>}</span>
                     }
                     break;
 
@@ -704,6 +708,10 @@ else
                             <span class="ds-lbl"><span class="ds-lik ds-lik-bla"><Icon Name="lock" /></span>Beslag montert</span>
                             <b>@montertAntall / @beslagAntall</b>
                             <span class="ds-bar"><i style="width:@(beslagAntall == 0 ? 0 : montertAntall * 100 / beslagAntall)%"></i></span>
+                            @if (visMontasje)
+                            {
+                                <small class="ds-montasje-sm" title="Montasjetid for beslagene vi monterer (antall × montasjetid på varen). Vises ikke for montører."><Icon Name="clock" />@KortTid(montasjeTotal) montasje@(montasjeIgjen < montasjeTotal ? (montasjeIgjen == 0 ? " · ferdig" : $" · {KortTid(montasjeIgjen)} igjen") : "")</small>
+                            }
                         </div>
                         <div>
                             <span class="ds-lbl"><span class="ds-lik ds-lik-gronn"><Icon Name="shield" /></span>Garanti</span>
@@ -1194,6 +1202,12 @@ else
     private bool _visMeldAvvik;
 
     [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    // Prosjektleder og admin ser montasjetiden på døren, montører gjør ikke.
+    private bool _erLeder;
+
+    private static string KortTid(int minutter) =>
+        minutter < 60 ? $"{minutter} min" : minutter % 60 == 0 ? $"{minutter / 60} t" : $"{minutter / 60} t {minutter % 60} min";
     private int? _naverendeBrukerId;
 
     protected override async Task OnParametersSetAsync()
@@ -1224,6 +1238,8 @@ else
         {
             var state = await AuthStateTask;
             var brukerClaim = state.User.FindFirst("BrukerId")?.Value;
+            var rolleClaim = state.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+            _erLeder = rolleClaim is nameof(BrukerRolle.Admin) or nameof(BrukerRolle.Prosjektleder);
             if (brukerClaim is not null && int.TryParse(brukerClaim, out var bid))
             {
                 _naverendeBrukerId = bid;
