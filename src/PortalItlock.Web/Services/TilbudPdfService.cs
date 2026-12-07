@@ -223,11 +223,12 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             }
         }
 
-        // Pris per dør: montasjen fordeles på dørene etter minuttene på varene de har
-        // (minutter × antall). Summen over alle dørene er hele montasjen, så totalen er
-        // den samme - montasjen står da på dørene i stedet for i sammendraget.
+        // Pris per dør: hver dør får sin egen montasje = montasjetiden på varene på døren
+        // (minutter × antall) × timeprisen på tilbudet. Montasjen under Info brukes da ikke;
+        // summen av dørene er montasjen i totalen. Uten pris per dør står montasjen fra Info
+        // som én linje nederst, som før.
         var montasjePerDor = new Dictionary<int, decimal>();
-        if (tilbud.VisPrisPerDor && montasjekost > 0)
+        if (tilbud.VisPrisPerDor && tilbud.VisAlleDorerFraBeslagsliste && tilbud.Timepris > 0)
         {
             var minutterPerVare = linjer.Where(l => l.ComponentId.HasValue && l.LevertAv == LevertAv.F)
                 .GroupBy(l => l.ComponentId!.Value)
@@ -237,18 +238,16 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                     .Sum(k => minutterPerVare.GetValueOrDefault(k.ComponentId) * k.Antall)))
                 .Where(x => x.Minutter > 0)
                 .ToList();
-            var totaltMinutter = dorMinutter.Sum(x => x.Minutter);
-            if (totaltMinutter > 0)
+            foreach (var (id, min) in dorMinutter)
             {
-                var fordelt = 0m;
-                for (var i = 0; i < dorMinutter.Count; i++)
-                {
-                    var andel = i == dorMinutter.Count - 1
-                        ? montasjekost - fordelt
-                        : Math.Round(montasjekost * dorMinutter[i].Minutter / totaltMinutter, 2);
-                    montasjePerDor[dorMinutter[i].Id] = andel;
-                    fordelt += andel;
-                }
+                montasjePerDor[id] = MontasjeForDor(min, tilbud.Timepris);
+            }
+
+            if (montasjePerDor.Count > 0)
+            {
+                montasjekost = montasjePerDor.Values.Sum();
+                arbeidstidTimer = dorMinutter.Sum(x => x.Minutter) / 60m;
+                totaltUtenMva = utprisVarer + montasjekost;
             }
         }
 
@@ -740,6 +739,9 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
     // Én rad per kodelinje i PDF-en (når tilbudet bruker kodelinjer og det er
     // valgt å vise dem), med antall 1 og summen. Prosentlinjene regnes av hele
     // tilbudets varer, som i tilbudet.
+    // Montasjen på én dør når pris per dør er valgt: minuttene på varene × timeprisen.
+    public static decimal MontasjeForDor(decimal minutter, decimal timepris) => Math.Round(minutter / 60m * timepris, 2);
+
     // De valgte dørenes andel av montasjen: montasjeminuttene på linjene for de valgte dørene
     // delt på minuttene for hele tilbudet. Uten montasjetid på varene brukes andelen av varene.
     public static decimal MontasjeAndel(Tilbud tilbud, List<TilbudLinje> filtrerteLinjer, IReadOnlyDictionary<int, int?> minutterPerComponent)

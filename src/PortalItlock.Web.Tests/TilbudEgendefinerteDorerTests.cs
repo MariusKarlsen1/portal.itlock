@@ -93,4 +93,13 @@ public class TilbudEgendefinerteDorerTests
         valgt[0].MontasjeMinutter = 0;
         Assert.Equal(1m / 64m, TilbudPdfService.MontasjeAndel(t, valgt, new Dictionary<int, int?>()));
     }
+
+    [Fact]
+    public void PrisPerDor_MontasjeErMinutterGangerTimepris()
+    {
+        // 3 sylindre à 30 min på én dør og timepris 800 kr: 1,5 t × 800 = 1 200 kr.
+        Assert.Equal(1200m, TilbudPdfService.MontasjeForDor(90, 800));
+        Assert.Equal(0m, TilbudPdfService.MontasjeForDor(0, 800));
+        Assert.Equal(133.33m, TilbudPdfService.MontasjeForDor(10, 800));
+    }
 }
