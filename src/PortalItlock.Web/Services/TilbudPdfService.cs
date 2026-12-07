@@ -207,10 +207,24 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         {
             dorer = await db.Dorer.AsNoTracking()
                 .Where(d => d.ProsjektId == tilbud.ProsjektId && (dorFilter == null || dorFilter.Contains(d.Id)))
-                .Include(d => d.Komponenter).ThenInclude(k => k.Component).ThenInclude(c => c!.Type)
+                .Include(d => d.Komponenter).ThenInclude(k => k.Component)
                 .Include(d => d.Funksjoner)
                 .OrderBy(d => d.Dornummer)
                 .ToListAsync();
+
+            // Varetypen hentes bare med navnet. Med Include fulgte CE-dokumentet (en PDF-fil)
+            // med én gang per beslag på hver dør, og store tilbud med samme beslag på mange
+            // dører gikk tom for minne.
+            var typeIder = dorer.SelectMany(d => d.Komponenter).Select(k => k.Component?.ComponentTypeId)
+                .OfType<int>().Distinct().ToList();
+            var typer = await db.ComponentTypes.AsNoTracking()
+                .Where(t => typeIder.Contains(t.Id))
+                .Select(t => new ComponentType { Id = t.Id, Navn = t.Navn, Sortering = t.Sortering })
+                .ToDictionaryAsync(t => t.Id);
+            foreach (var c in dorer.SelectMany(d => d.Komponenter).Select(k => k.Component).OfType<Component>())
+            {
+                c.Type = c.ComponentTypeId is int tid ? typer.GetValueOrDefault(tid) : null;
+            }
 
             // Vanlige tilbud viser ikke opsjonene på dørene; opsjonstilbud viser bare dem.
             var erOpsjonstilbud = tilbud.Type == Models.TilbudType.Opsjon;

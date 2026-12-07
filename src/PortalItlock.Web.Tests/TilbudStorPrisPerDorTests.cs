@@ -1,0 +1,72 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+using PortalItlock.Web.Data;
+using PortalItlock.Web.Models;
+using PortalItlock.Web.Services;
+
+namespace PortalItlock.Web.Tests;
+
+// Stort tilbud med pris per dør: mange dører med de samme beslagene, og dører med
+// mange beslag, skal gi en PDF uten feil.
+public class TilbudStorPrisPerDorTests
+{
+    private sealed class FastTenant : ITenantContext
+    {
+        public Tenant? Current { get; } = new() { Id = 1, Navn = "Testfirma AS", ConnectionString = "" };
+    }
+
+    private sealed class TestMiljo(string webRoot) : IWebHostEnvironment
+    {
+        public string WebRootPath { get; set; } = webRoot;
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+        public string ApplicationName { get; set; } = "Test";
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        public string ContentRootPath { get; set; } = webRoot;
+        public string EnvironmentName { get; set; } = "Test";
+    }
+
+    [Theory]
+    [InlineData(64, 6)]
+    [InlineData(3, 60)]
+    [InlineData(2, 150)]
+    public async Task StortTilbud_MedPrisPerDor_GirPdf(int antallDorer, int beslagPerDor)
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        using var conn = new SqliteConnection("Data Source=:memory:");
+        conn.Open();
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
+        db.Database.EnsureCreated();
+
+        var p = new Prosjekt { Navn = "Stort bygg", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Kunde AS" } };
+        var varer = Enumerable.Range(1, beslagPerDor).Select(i => new Component { Navn = $"Beslag {i} med et ganske langt navn som tar plass " + new string('X', 120), Overflate = "Rustfritt stål børstet", MontasjeMinutterProsjekt = 15, Type = new ComponentType { Navn = "Typenavnsomervelditlangtutenmellomrom" + i } }).ToList();
+        var dorer = Enumerable.Range(1, antallDorer).Select(i => new Dor { Dornummer = $"1.{i:00}", Prosjekt = p, Etasje = i % 2 == 0 ? "1. etasje" : "2. etasje", DorTil = "Trapperom " + new string('Y', 80), Notater = string.Join(" ", Enumerable.Repeat("Merknad om døren", 60)), Funksjoner = [new DorFunksjon { Navn = "Automatikk med svært langt navn " + new string('Z', 100), Forkortelse = "AKOS" }] }).ToList();
+        db.AddRange(varer);
+        db.AddRange(dorer);
+        await db.SaveChangesAsync();
+        foreach (var d in dorer)
+        {
+            foreach (var v in varer)
+            {
+                db.DorKomponenter.Add(new DorKomponent { DorId = d.Id, ComponentId = v.Id, Antall = 2, LevertAv = LevertAv.F });
+            }
+        }
+        var t = new Tilbud { Prosjekt = p, Tittel = "Lås & beslag", VisAlleDorerFraBeslagsliste = true, VisPrisPerDor = true, SummerAlleBeslag = true, VisEnhetspris = true, Timepris = 850, Montasjekost = 50000 };
+        var r = 0;
+        foreach (var v in varer)
+        {
+            t.Linjer.Add(new TilbudLinje { ComponentId = v.Id, Navn = v.Navn, Utpris = 500, Antall = 2 * antallDorer, MontasjeMinutter = 15, Rekkefolge = r++ });
+        }
+        db.Tilbud.Add(t);
+        await db.SaveChangesAsync();
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        await File.WriteAllTextAsync(Path.Combine(webRoot, "itlock-logo.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>");
+        var svc = new TilbudPdfService(db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant());
+
+        var pdf = await svc.GenerateAsync(t.Id);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+    }
+}
