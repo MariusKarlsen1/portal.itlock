@@ -65,10 +65,14 @@ public class TilbudSyncService(ApplicationDbContext db)
                     ComponentId = componentId,
                     Navn = component.Navn,
                     Innpris = innpris,
+                    PrisVeiledende = component.PrisVeiledende,
                     Antall = antall,
                     Enhet = component.Enhet,
                     MontasjeMinutter = component.MontasjeMinutterProsjekt,
-                    Utpris = BeregnUtpris(innpris, tilbud.PrisType, tilbud.Prosentsats),
+                    // Varer merket «ingen rabatt» selges alltid til veiledende pris.
+                    Utpris = component.IngenRabattTilgjengelig && component.PrisVeiledende is > 0
+                        ? component.PrisVeiledende.Value
+                        : BeregnUtpris(innpris, tilbud.PrisType, tilbud.Prosentsats),
                     LevertAv = levertAv,
                     Rekkefolge = tilbud.Linjer.Count
                 });
