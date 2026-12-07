@@ -21,8 +21,12 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         [MontasjeStatus.IkkeStartet] = "#2f6fb3"
     };
 
-    public async Task<byte[]?> GenerateAsync(int plantegningId)
+    private const string EnFarge = "#1F4E8C";
+    private const string GraFarge = "#B8BEC6";
+
+    public async Task<byte[]?> GenerateAsync(int plantegningId, PlanUtskriftValg? valg = null)
     {
+        valg ??= new PlanUtskriftValg();
         var plantegning = await db.Plantegninger
             .Include(p => p.Prosjekt).ThenInclude(p => p!.Kunde)
             .Include(p => p.Fil)
@@ -33,20 +37,24 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
             return null;
         }
 
-        var dorer = await db.Dorer
+        var alleDorer = await db.Dorer
             .Include(d => d.Funksjoner)
             .Where(d => d.PlantegningId == plantegningId && d.PosX != null && d.PosY != null)
             .ToListAsync();
+        // Bare dørene som passer filteret kommer med. «Vis grå» tegner de andre svakt,
+        // uten koder, og de står ikke i dørlisten.
+        var dorer = alleDorer.Where(valg.ErMed).ToList();
+        var gra = valg.AndreGra ? alleDorer.Where(d => !valg.ErMed(d)).ToList() : [];
 
         using var bitmap = SKBitmap.Decode(plantegning.Data);
         var bildeBredde = bitmap?.Width ?? 1000;
         var bildeHoyde = bitmap?.Height ?? 700;
 
-        var svg = BuildSvg(plantegning, dorer, bildeBredde, bildeHoyde);
+        var svg = BuildSvg(plantegning, dorer, gra, valg, bildeBredde, bildeHoyde);
 
         // Mal PD1: se PlantegningPdfMal.
         var org = RapportProfil.Fra(tenantContext.Current);
-        const string tittel = "Dørplantegning";
+        var tittel = string.IsNullOrWhiteSpace(valg.Tittel) ? "Dørplantegning" : valg.Tittel.Trim();
         var funksjoner = dorer.SelectMany(d => d.Funksjoner)
             .Where(f => !string.IsNullOrWhiteSpace(f.Forkortelse))
             .DistinctBy(f => f.Forkortelse)
@@ -65,7 +73,7 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
                 page.Footer().Element(e => PlantegningPdfMal.Bunn(e, org, tittel, plantegning));
             });
 
-            if (dorer.Count == 0)
+            if (dorer.Count == 0 || !valg.MedListe)
             {
                 return;
             }
@@ -129,7 +137,7 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         return document.GeneratePdf();
     }
 
-    private static string BuildSvg(Plantegning plantegning, List<Dor> dorer, int bildeBredde, int bildeHoyde)
+    private static string BuildSvg(Plantegning plantegning, List<Dor> dorer, List<Dor> gra, PlanUtskriftValg valg, int bildeBredde, int bildeHoyde)
     {
         var base64 = Convert.ToBase64String(plantegning.Data);
         var diagonal = Math.Sqrt((double)bildeBredde * bildeBredde + (double)bildeHoyde * bildeHoyde);
@@ -149,21 +157,24 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         // først rett over, så under, til siden og skrått, stadig lenger ut. Er den
         // flyttet unna prikken, går en tynn strek til prikken. Prikkene tegnes til
         // slutt, så de aldri blir dekket.
-        var punkter = dorer.Select(d =>
+        var punkter = dorer.Select(d => (Dor: d, Gra: false)).Concat(gra.Select(d => (Dor: d, Gra: true))).Select(x =>
         {
-            var funksjoner = string.Join(", ", d.Funksjoner.IFastRekkefolge()
+            var d = x.Dor;
+            // Grå dører får bare dørnummeret (ingen koder). Alle kodene vises på dørene som er med.
+            var funksjoner = x.Gra || !valg.VisKoder ? "" : string.Join(", ", d.Funksjoner.IFastRekkefolge()
                 .Where(f => !string.IsNullOrWhiteSpace(f.Forkortelse))
                 .Select(f => f.Forkortelse));
-            var navn = string.IsNullOrWhiteSpace(d.Romnr) ? d.Dornummer : d.Romnr!;
-            var wNavn = TekstBredde(navn, fontSize);
+            var navn = !valg.VisNummer ? "" : string.IsNullOrWhiteSpace(d.Romnr) ? d.Dornummer : d.Romnr!;
+            var wNavn = string.IsNullOrEmpty(navn) ? 0 : TekstBredde(navn, fontSize);
             var wFunk = string.IsNullOrEmpty(funksjoner) ? 0 : TekstBredde(funksjoner, funkFont);
-            var hNavn = fontSize * 1.4;
+            var hNavn = string.IsNullOrEmpty(navn) ? 0 : fontSize * 1.4;
             var hFunk = string.IsNullOrEmpty(funksjoner) ? 0 : funkFont * 1.4;
             return new Etikett
             {
                 Cx = d.PosX!.Value / 100.0 * bildeBredde,
                 Cy = d.PosY!.Value / 100.0 * bildeHoyde,
-                Farge = StatusFarge[d.Status],
+                Farge = x.Gra ? GraFarge : valg.StatusFarge ? StatusFarge[d.Status] : EnFarge,
+                Gra = x.Gra,
                 Navn = navn,
                 Funksjoner = funksjoner,
                 WNavn = wNavn,
@@ -203,7 +214,7 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         // Tette områder først, så dørene med flest naboer får de beste plassene.
         var rekkefolge = punkter.OrderByDescending(p => punkter.Count(q => Math.Abs(q.Cx - p.Cx) < p.W * 1.5 && Math.Abs(q.Cy - p.Cy) < p.H * 2.5)).ToList();
         var retninger = new (double Dx, double Dy)[] { (0, -1), (0, 1), (1, 0), (-1, 0), (1, -1), (-1, -1), (1, 1), (-1, 1) };
-        foreach (var e in rekkefolge)
+        foreach (var e in rekkefolge.Where(e => e.H > 0))
         {
             (double X, double Y, double W, double H) best = default;
             var bestScore = double.MaxValue;
@@ -238,7 +249,7 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         }
 
         // 1) streker fra prikk til etikett som er flyttet unna
-        foreach (var e in punkter.Where(e => e.Strek))
+        foreach (var e in punkter.Where(e => e.Strek && e.H > 0))
         {
             var tx = Math.Clamp(e.Cx, e.X, e.X + e.W);
             var ty = Math.Clamp(e.Cy, e.Y, e.Y + e.H);
@@ -247,13 +258,16 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         }
 
         // 2) etikettene
-        foreach (var e in punkter)
+        foreach (var e in punkter.Where(e => e.H > 0))
         {
-            var navnX = e.X + (e.W - e.WNavn) / 2;
-            sb.Append(CultureInfo.InvariantCulture,
-                $"<rect x='{Inv(navnX)}' y='{Inv(e.Y)}' width='{Inv(e.WNavn)}' height='{Inv(e.HNavn)}' fill='white' stroke='#00000040' stroke-width='{Inv(fontSize * 0.06)}' />");
-            sb.Append(CultureInfo.InvariantCulture,
-                $"<text x='{Inv(e.X + e.W / 2)}' y='{Inv(e.Y + e.HNavn - fontSize * 0.36)}' font-size='{Inv(fontSize)}' font-family='Arial, sans-serif' font-weight='bold' fill='#292927' text-anchor='middle'>{System.Net.WebUtility.HtmlEncode(e.Navn)}</text>");
+            if (!string.IsNullOrEmpty(e.Navn))
+            {
+                var navnX = e.X + (e.W - e.WNavn) / 2;
+                sb.Append(CultureInfo.InvariantCulture,
+                    $"<rect x='{Inv(navnX)}' y='{Inv(e.Y)}' width='{Inv(e.WNavn)}' height='{Inv(e.HNavn)}' fill='white' stroke='#00000040' stroke-width='{Inv(fontSize * 0.06)}'{(e.Gra ? " opacity='0.6'" : "")} />");
+                sb.Append(CultureInfo.InvariantCulture,
+                    $"<text x='{Inv(e.X + e.W / 2)}' y='{Inv(e.Y + e.HNavn - fontSize * 0.36)}' font-size='{Inv(fontSize)}' font-family='Arial, sans-serif' font-weight='bold' fill='{(e.Gra ? "#9AA0A8" : "#292927")}' text-anchor='middle'>{System.Net.WebUtility.HtmlEncode(e.Navn)}</text>");
+            }
             if (!string.IsNullOrEmpty(e.Funksjoner))
             {
                 var fx = e.X + (e.W - e.WFunk) / 2;
@@ -281,6 +295,7 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         public double Cx { get; init; }
         public double Cy { get; init; }
         public required string Farge { get; init; }
+        public bool Gra { get; init; }
         public required string Navn { get; init; }
         public required string Funksjoner { get; init; }
         public double WNavn { get; init; }

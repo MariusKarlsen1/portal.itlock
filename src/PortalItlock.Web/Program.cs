@@ -2379,7 +2379,7 @@ app.MapGet("/ressursplan/excel", async (int? uker, HttpContext context, UkeplanS
 
 app.MapGet("/plantegning/{id:int}/pdf", async (int id, HttpContext context, PlantegningDorPdfService service) =>
 {
-    var pdf = await service.GenerateAsync(id);
+    var pdf = await service.GenerateAsync(id, PlanUtskriftValg.FraQuery(context.Request.Query));
     if (pdf is null)
     {
         return Results.NotFound();
