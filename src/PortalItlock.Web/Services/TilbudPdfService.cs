@@ -165,10 +165,13 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         var utprisVarer = linjer.Where(l => l.LevertAv == LevertAv.F).Sum(l => l.Utpris * l.Antall);
         var minutter = linjer.Where(l => l.LevertAv == LevertAv.F)
             .Sum(l => ((l.ComponentId.HasValue && monteringMinutterPerComponent.TryGetValue(l.ComponentId.Value, out var m) ? m : null) ?? l.MontasjeMinutter ?? 0) * l.Antall);
+        // Med byggetrinn eller egendefinerte dører gjelder montasjen (timer, fast montasjekost
+        // og kodelinjer) for hele prosjektet. Den skaleres til de valgte dørenes andel.
+        var montasjeAndel = dorFilter is null ? 1m : MontasjeAndel(tilbud, linjer, monteringMinutterPerComponent);
         var arbeidstidTimerBase = tilbud.EstimertTimerOverride ?? (minutter / 60m);
-        var arbeidstidTimer = arbeidstidTimerBase * (1 + (tilbud.RiggDriftProsent ?? 0) / 100m);
+        var arbeidstidTimer = arbeidstidTimerBase * (1 + (tilbud.RiggDriftProsent ?? 0) / 100m) * montasjeAndel;
         var kalkulertMontasjekost = Math.Round(tilbud.Timepris * arbeidstidTimer, 2);
-        var montasjekost = tilbud.Montasjekost ?? kalkulertMontasjekost;
+        var montasjekost = tilbud.Montasjekost is decimal fast ? Math.Round(fast * montasjeAndel, 2) : kalkulertMontasjekost;
         var totaltUtenMva = utprisVarer + montasjekost;
 
         // Opsjoner per dør: pris per dør (varer + dørens andel av montasjen) i dør-overskriften.
@@ -427,7 +430,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                     if (visSammendrag)
                     {
                         // Fordeles montasjen på dørene, står den ikke i sammendraget.
-                        RenderProduktsammendrag(col, tilbud, linjer, visRabatt, RabattFor, arbeidstidTimer, montasjePaDorer ? 0 : montasjekost, org.Aksent, org.AksentLys, montasjePaDorer ? [] : KodeRader(tilbud), dorPriser, dorGrupper);
+                        RenderProduktsammendrag(col, tilbud, linjer, visRabatt, RabattFor, arbeidstidTimer, montasjePaDorer ? 0 : montasjekost, org.Aksent, org.AksentLys, montasjePaDorer ? [] : KodeRader(tilbud, montasjeAndel), dorPriser, dorGrupper);
                     }
 
                     if (visDorer)
@@ -737,7 +740,25 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
     // Én rad per kodelinje i PDF-en (når tilbudet bruker kodelinjer og det er
     // valgt å vise dem), med antall 1 og summen. Prosentlinjene regnes av hele
     // tilbudets varer, som i tilbudet.
-    private static List<(string Kode, string Navn, decimal Belop)> KodeRader(Tilbud tilbud)
+    // De valgte dørenes andel av montasjen: montasjeminuttene på linjene for de valgte dørene
+    // delt på minuttene for hele tilbudet. Uten montasjetid på varene brukes andelen av varene.
+    public static decimal MontasjeAndel(Tilbud tilbud, List<TilbudLinje> filtrerteLinjer, IReadOnlyDictionary<int, int?> minutterPerComponent)
+    {
+        decimal Minutter(IEnumerable<TilbudLinje> ls) => ls.Where(l => l.LevertAv == LevertAv.F && !l.ErGruppering)
+            .Sum(l => (decimal)((l.ComponentId.HasValue && minutterPerComponent.TryGetValue(l.ComponentId.Value, out var m) ? m : null) ?? l.MontasjeMinutter ?? 0) * l.Antall);
+        decimal Varer(IEnumerable<TilbudLinje> ls) => ls.Where(l => l.LevertAv == LevertAv.F && !l.ErGruppering).Sum(l => l.Utpris * l.Antall);
+
+        var alleMinutter = Minutter(tilbud.Linjer);
+        if (alleMinutter > 0)
+        {
+            return Math.Min(1m, Minutter(filtrerteLinjer) / alleMinutter);
+        }
+
+        var alleVarer = Varer(tilbud.Linjer);
+        return alleVarer > 0 ? Math.Min(1m, Varer(filtrerteLinjer) / alleVarer) : 1m;
+    }
+
+    private static List<(string Kode, string Navn, decimal Belop)> KodeRader(Tilbud tilbud, decimal andel = 1m)
     {
         if (!tilbud.BrukerKodelinjer || !tilbud.VisKodelinjerIPdf || tilbud.KodeLinjer.Count == 0)
         {
@@ -746,7 +767,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
 
         var utprisVarer = tilbud.Linjer.Where(l => l.LevertAv == LevertAv.F && !l.ErGruppering).Sum(l => l.Utpris * l.Antall);
         return tilbud.KodeLinjer.OrderBy(l => l.Rekkefolge).ThenBy(l => l.Id)
-            .Select(l => (Kode: l.Kode, Navn: l.Navn, Belop: KodeLinjeBeregner.Sum(l, tilbud.KodeLinjer, utprisVarer).Salg))
+            .Select(l => (Kode: l.Kode, Navn: l.Navn, Belop: Math.Round(KodeLinjeBeregner.Sum(l, tilbud.KodeLinjer, utprisVarer).Salg * andel, 2)))
             .Where(x => x.Belop != 0)
             .ToList();
     }

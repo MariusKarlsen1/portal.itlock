@@ -676,7 +676,15 @@ else if (_tilbud is not null)
                                 <p class="ed-tom">Ingen dører passer.</p>
                             }
                         </div>
-                        <small class="ed-hint">Sammendraget, dørlisten, pris per dør og summen i PDF-en gjelder bare de avhukede dørene. Prisen ved dørene er varene vi leverer, uten montering.</small>
+                        @{
+                            var (edVarer, edMontering) = EgneDorerSum(valgteEgne);
+                        }
+                        <div class="ed-sum">
+                            <span>Varer <b>@FormatKrHel(edVarer)</b></span>
+                            <span>Montering <b>@FormatKrHel(edMontering)</b></span>
+                            <span class="ed-sum-tot">Totalt eks. mva <b>@FormatKrHel(edVarer + edMontering)</b></span>
+                        </div>
+                        <small class="ed-hint">Sammendraget, dørlisten, pris per dør og summen i PDF-en gjelder bare de avhukede dørene. Prisen ved dørene er varene vi leverer, uten montering. Monteringen er de valgte dørenes andel av montasjetiden.</small>
                     </div>
                 }
             }
@@ -3641,7 +3649,20 @@ else if (_tilbud is not null)
 
     // ---- Egendefinerte dører ----
 
-    private sealed record EgenDor(int Id, string Dornummer, string DorId, string Rom, string Etasje, decimal Pris);
+    private sealed record EgenDor(int Id, string Dornummer, string DorId, string Rom, string Etasje, decimal Pris, decimal Minutter);
+
+    // Summen for de valgte dørene, regnet som i PDF-en: varene på dørene, og montasjen
+    // skalert til dørenes andel av montasjeminuttene (ellers andelen av varene).
+    private (decimal Varer, decimal Montering) EgneDorerSum(HashSet<int> valgte)
+    {
+        var valgteDorer = _egneDorer.Where(d => valgte.Contains(d.Id)).ToList();
+        var varer = valgteDorer.Sum(d => d.Pris);
+        var alleMin = _egneDorer.Sum(d => d.Minutter);
+        var alleVarer = _egneDorer.Sum(d => d.Pris);
+        var andel = alleMin > 0 ? valgteDorer.Sum(d => d.Minutter) / alleMin
+            : alleVarer > 0 ? varer / alleVarer : 1m;
+        return (varer, Math.Round(Montasjekost * Math.Min(1m, andel), 2));
+    }
     private List<EgenDor> _egneDorer = [];
     private string _edSok = "";
     private string _edEtasje = "";
@@ -3662,9 +3683,13 @@ else if (_tilbud is not null)
         var utpris = _tilbud.Linjer.Where(l => l.ComponentId.HasValue && l.LevertAv == LevertAv.F)
             .GroupBy(l => l.ComponentId!.Value)
             .ToDictionary(g => g.Key, g => g.First().Utpris);
+        var minutter = _tilbud.Linjer.Where(l => l.ComponentId.HasValue && l.LevertAv == LevertAv.F)
+            .GroupBy(l => l.ComponentId!.Value)
+            .ToDictionary(g => g.Key, g => FinnMonteringMinutter(g.Key) ?? g.First().MontasjeMinutter ?? 0);
         _egneDorer = dorer
             .Select(d => new EgenDor(d.Id, d.Dornummer, d.DorIdMal?.Kode?.Trim() ?? "", d.DorTil?.Trim() ?? "", string.IsNullOrWhiteSpace(d.Etasje) ? "Uten etasje" : d.Etasje.Trim(),
-                d.Komponenter.Where(k => k.LevertAv == LevertAv.F && !k.ErOpsjon).Sum(k => utpris.GetValueOrDefault(k.ComponentId) * k.Antall)))
+                d.Komponenter.Where(k => k.LevertAv == LevertAv.F && !k.ErOpsjon).Sum(k => utpris.GetValueOrDefault(k.ComponentId) * k.Antall),
+                d.Komponenter.Where(k => k.LevertAv == LevertAv.F && !k.ErOpsjon && minutter.ContainsKey(k.ComponentId)).Sum(k => (decimal)minutter[k.ComponentId] * k.Antall)))
             .OrderBy(d => d.Etasje, StringComparer.Create(CultureInfo.GetCultureInfo("nb-NO"), true))
             .ThenBy(d => d.Dornummer, StringComparer.OrdinalIgnoreCase)
             .ToList();

@@ -75,4 +75,22 @@ public class TilbudEgendefinerteDorerTests
         Assert.Null(TilbudPdfService.LesEgendefinerteDorer(null));
         Assert.Empty(TilbudPdfService.LesEgendefinerteDorer("")!);
     }
+
+    [Fact]
+    public void Montasjen_SkaleresTilValgteDorer()
+    {
+        // 64 dører med lik montasjetid og fast montasjekost: én valgt dør = 1/64 av montasjen.
+        var t = new Tilbud { Tittel = "Lås", Montasjekost = 64000 };
+        t.Linjer.Add(new TilbudLinje { ComponentId = 1, Navn = "Sylinder", Utpris = 1000, Antall = 64, MontasjeMinutter = 30, LevertAv = LevertAv.F });
+        var valgt = new List<TilbudLinje> { new() { ComponentId = 1, Navn = "Sylinder", Utpris = 1000, Antall = 1, MontasjeMinutter = 30, LevertAv = LevertAv.F } };
+        Assert.Equal(1m / 64m, TilbudPdfService.MontasjeAndel(t, valgt, new Dictionary<int, int?>()));
+
+        // Minuttene fra Montering-fanen går foran minuttene på linjen.
+        Assert.Equal(1m / 64m, TilbudPdfService.MontasjeAndel(t, valgt, new Dictionary<int, int?> { [1] = 45 }));
+
+        // Uten montasjetid brukes andelen av varene.
+        t.Linjer[0].MontasjeMinutter = 0;
+        valgt[0].MontasjeMinutter = 0;
+        Assert.Equal(1m / 64m, TilbudPdfService.MontasjeAndel(t, valgt, new Dictionary<int, int?>()));
+    }
 }
