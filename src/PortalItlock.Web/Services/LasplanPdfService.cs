@@ -253,7 +253,7 @@ public class LasplanPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenant
 
                 page.Footer().BorderTop(0.5f).BorderColor(rammeFarge).PaddingTop(5).Row(row =>
                 {
-                    row.RelativeItem().Text(org.Bunntekst).FontSize(7).FontColor(svak);
+                    row.RelativeItem().Text(org.Bunntekst).FontSize(7).FontColor(svak).ClampLines(1); // én linje: bunnteksten må ha lik høyde på alle sider (se TilbudPdfService)
                     row.AutoItem().Text(x =>
                     {
                         x.DefaultTextStyle(s => s.FontSize(7).FontColor(svak));

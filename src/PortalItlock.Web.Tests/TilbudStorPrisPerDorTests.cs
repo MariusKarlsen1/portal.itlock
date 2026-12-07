@@ -43,7 +43,7 @@ public class TilbudStorPrisPerDorTests
 
         var p = new Prosjekt { Navn = "Stort bygg", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Kunde AS" } };
         var varer = Enumerable.Range(1, beslagPerDor).Select(i => new Component { Navn = $"Beslag {i} med et ganske langt navn som tar plass " + new string('X', 120), Overflate = "Rustfritt stål børstet", MontasjeMinutterProsjekt = 15, Type = new ComponentType { Navn = "Typenavnsomervelditlangtutenmellomrom" + i } }).ToList();
-        var dorer = Enumerable.Range(1, antallDorer).Select(i => new Dor { Dornummer = $"1.{i:00}", Prosjekt = p, Etasje = i % 2 == 0 ? "1. etasje" : "2. etasje", DorTil = rareTegn ? "Trapperom\u0000\uD800\u0007 ￿\u000B" : "Trapperom " + new string('Y', 80), Notater = string.Join(" ", Enumerable.Repeat("Merknad om døren", 60)), Funksjoner = [new DorFunksjon { Navn = "Automatikk med svært langt navn " + new string('Z', 100), Forkortelse = "AKOS" }] }).ToList();
+        var dorer = Enumerable.Range(1, antallDorer).Select(i => new Dor { Dornummer = $"1.{i:00}", Prosjekt = p, DorIdMal = new DorIdMal { Kode = "ID21", Prosjekt = p }, Etasje = i % 2 == 0 ? "1. etasje" : "2. etasje", DorTil = rareTegn ? "Trapperom\u0000\uD800\u0007 ￿\u000B" : "Trapperom " + new string('Y', 80), Notater = string.Join(" ", Enumerable.Repeat("Merknad om døren", 60)), Funksjoner = [new DorFunksjon { Navn = "Automatikk med svært langt navn " + new string('Z', 100), Forkortelse = "AKOS" }] }).ToList();
         db.AddRange(varer);
         db.AddRange(dorer);
         await db.SaveChangesAsync();
@@ -71,6 +71,7 @@ public class TilbudStorPrisPerDorTests
 
         var pdf = await svc.GenerateAsync(t.Id);
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut) File.WriteAllBytes(Path.Combine(ut, $"tilbud-{antallDorer}x{beslagPerDor}.pdf"), pdf!);
 
         var sikker = await svc.GenererAsync(t.Id, sikkerSideskift: true);
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(sikker!, 0, 4));

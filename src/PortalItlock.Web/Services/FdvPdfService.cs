@@ -170,7 +170,7 @@ public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCont
 
         void Bunn(PageDescriptor page) => page.Footer().BorderTop(0.5f).BorderColor(PdfStil.SandBorder).PaddingTop(5).Row(row =>
         {
-            row.RelativeItem().Text(bunnLinje).FontSize(7).FontColor(Colors.Grey.Darken1);
+            row.RelativeItem().Text(bunnLinje).FontSize(7).FontColor(Colors.Grey.Darken1).ClampLines(1); // én linje: bunnteksten må ha lik høyde på alle sider (se TilbudPdfService)
             row.AutoItem().Text(x =>
             {
                 x.DefaultTextStyle(s => s.FontSize(7).FontColor(Colors.Grey.Darken1));

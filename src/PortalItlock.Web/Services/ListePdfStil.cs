@@ -101,7 +101,7 @@ public static class ListePdfStil
     {
         page.Footer().PaddingTop(8).BorderTop(0.6f).BorderColor(Ramme).PaddingTop(5).Row(row =>
         {
-            row.RelativeItem().Text(org.Bunntekst).FontSize(7).FontColor(Mut);
+            row.RelativeItem().Text(org.Bunntekst).FontSize(7).FontColor(Mut).ClampLines(1); // én linje: bunnteksten må ha lik høyde på alle sider (se TilbudPdfService)
             row.AutoItem().AlignRight().Text(t =>
             {
                 t.DefaultTextStyle(s => s.FontSize(7).FontColor(Mut));

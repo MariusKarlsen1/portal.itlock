@@ -392,7 +392,7 @@ public class TimeoversiktService(ApplicationDbContext db, PdfLogo pdfLogo, ITena
     private static void Bunn(IContainer container, string tekst) =>
         container.PaddingTop(6).Row(row =>
         {
-            row.RelativeItem().Text(tekst).FontSize(7).FontColor(RapportMal.Svak);
+            row.RelativeItem().Text(tekst).FontSize(7).FontColor(RapportMal.Svak).ClampLines(1); // én linje: bunnteksten må ha lik høyde på alle sider (se TilbudPdfService)
             row.AutoItem().Text(t =>
             {
                 t.DefaultTextStyle(x => x.FontSize(7).FontColor(RapportMal.Svak));

@@ -216,7 +216,7 @@ public class ArbeidsordrePdfService(ApplicationDbContext db, PdfLogo pdfLogo, IT
 
                 page.Footer().PaddingHorizontal(Marg).PaddingTop(8).BorderTop(0.6f).BorderColor(ListePdfStil.Ramme).PaddingTop(5).Row(row =>
                 {
-                    row.RelativeItem().Text(org.Bunntekst).FontSize(7).FontColor(ListePdfStil.Mut);
+                    row.RelativeItem().Text(org.Bunntekst).FontSize(7).FontColor(ListePdfStil.Mut).ClampLines(1); // én linje: bunnteksten må ha lik høyde på alle sider (se TilbudPdfService)
                     row.AutoItem().AlignRight().Text(t =>
                     {
                         t.DefaultTextStyle(x => x.FontSize(7).FontColor(ListePdfStil.Mut));

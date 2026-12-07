@@ -18,7 +18,7 @@ using PortalItlock.Web.Models;
 // regresjonstestene uten å måtte gjøre dem public.
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("PortalItlock.Web.Tests")]
 
-QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+PortalItlock.Web.Services.PdfOppsett.Init();
 
 var builder = WebApplication.CreateBuilder(args);
 

@@ -523,11 +523,16 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                     (sikkerSideskift ? totalPlass : totalPlass.PreventPageBreak()).Element(container => RenderTotalsBox(container, utprisVarer, montasjekost, totaltUtenMva, org.Aksent, org.AksentLys));
                 });
 
+                // Bunnteksten må ha samme høyde på alle sider. Med AutoItem ble sidetallet bredere
+                // når totalen fikk to sifre, firmalinjen brøt over to linjer og sidene ble delt
+                // annerledes i andre runde av PDF-motoren - store tilbud feilet da med «cannot
+                // instantiate native object». Fast bredde og én linje holder høyden lik.
                 page.Footer().BorderTop(0.5f).BorderColor(SandBorder).PaddingTop(5).Row(row =>
                 {
-                    row.RelativeItem().Text(bunnLinje).FontSize(7).FontColor(Colors.Grey.Darken1);
-                    row.AutoItem().Text(x =>
+                    row.RelativeItem().Text(bunnLinje).FontSize(7).FontColor(Colors.Grey.Darken1).ClampLines(1);
+                    row.ConstantItem(170).AlignRight().Text(x =>
                     {
+                        x.ClampLines(1);
                         x.DefaultTextStyle(s => s.FontSize(7).FontColor(Colors.Grey.Darken1));
                         x.Span($"{dokumentTittel} {tilbudsnummer} · side ");
                         x.CurrentPageNumber();
