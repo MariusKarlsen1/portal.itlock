@@ -18,6 +18,52 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
 
     private const decimal MvaSats = 0.25m;
 
+    // Feilsøking når PDF-en feiler: lager hver dør som et eget lite dokument og melder
+    // hvilke dører som feiler. Feiler ingen, er det størrelsen på hele dokumentet.
+    public async Task<List<string>> FinnFeilendeDorerAsync(int tilbudId)
+    {
+        var tilbud = await db.Tilbud.AsNoTracking().Include(t => t.Linjer).FirstOrDefaultAsync(t => t.Id == tilbudId);
+        if (tilbud is null)
+        {
+            return [];
+        }
+
+        var dorFilter = await DorFilterAsync(tilbud);
+        var dorer = await db.Dorer.AsNoTracking()
+            .Where(d => d.ProsjektId == tilbud.ProsjektId && (dorFilter == null || dorFilter.Contains(d.Id)))
+            .Include(d => d.Komponenter).ThenInclude(k => k.Component)
+            .Include(d => d.Funksjoner)
+            .Include(d => d.DorIdMal)
+            .OrderBy(d => d.Dornummer)
+            .ToListAsync();
+        var utpris = tilbud.Linjer.Where(l => l.ComponentId.HasValue).GroupBy(l => l.ComponentId!.Value).ToDictionary(g => g.Key, g => g.First().Utpris);
+        decimal HentUtpris(DorKomponent k) => utpris.GetValueOrDefault(k.ComponentId, k.Component!.PrisVeiledende ?? 0);
+
+        var feil = new List<string>();
+        foreach (var dor in dorer.Where(d => d.Komponenter.Any(k => k.Component is not null)))
+        {
+            dor.Komponenter = dor.Komponenter.Where(k => !k.ErOpsjon).ToList();
+            try
+            {
+                Document.Create(c => c.Page(page =>
+                {
+                    page.Size(PageSizes.A4);
+                    page.Margin(2, Unit.Centimetre);
+                    page.DefaultTextStyle(x => x.FontSize(10).FontColor(Ink));
+                    page.Content().Column(col => DorPdfSeksjoner.RenderDorSide(col, dor, true, HentUtpris, hodeBak: LysGra, hodeTekst: Ink, visStatus: false, montasje: 100));
+                })).GeneratePdf();
+            }
+            catch (Exception ex)
+            {
+                var indre = ex.InnerException ?? ex;
+                feil.Add($"Dør {dor.Dornummer} (id {dor.Id}, {dor.Komponenter.Count} beslag): {indre.GetType().Name}: {indre.Message}");
+            }
+        }
+
+        feil.Insert(0, $"{dorer.Count} dører, {dorer.Sum(d => d.Komponenter.Count)} beslag sjekket hver for seg, {feil.Count} feilet.");
+        return feil;
+    }
+
     public async Task<List<LagretPdfLinje>?> GetSnapshotLinjerAsync(int tilbudId)
     {
         var tilbud = await db.Tilbud
@@ -209,6 +255,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 .Where(d => d.ProsjektId == tilbud.ProsjektId && (dorFilter == null || dorFilter.Contains(d.Id)))
                 .Include(d => d.Komponenter).ThenInclude(k => k.Component)
                 .Include(d => d.Funksjoner)
+                .Include(d => d.DorIdMal)
                 .OrderBy(d => d.Dornummer)
                 .ToListAsync();
 

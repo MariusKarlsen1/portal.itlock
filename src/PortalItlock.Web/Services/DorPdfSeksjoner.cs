@@ -37,6 +37,13 @@ public static class DorPdfSeksjoner
             row.RelativeItem().AlignMiddle().Text(t =>
             {
                 t.Span(dor.Dornummer).FontSize(14).Bold().FontColor(hTekst);
+                // Dør ID (malen døren er bygget på) står rett etter dørnummeret.
+                var dorId = dor.DorIdMal?.Kode?.Trim();
+                if (!string.IsNullOrEmpty(dorId))
+                {
+                    t.Span("   Dør ID ").FontSize(8).FontColor(lysHode ? Colors.Grey.Darken1 : Color.FromHex("#E8FFFFFF"));
+                    t.Span(dorId).FontSize(10).Bold().FontColor(hTekst);
+                }
                 if (!string.IsNullOrWhiteSpace(dor.DorTil))
                 {
                     t.Span("   " + dor.DorTil).FontSize(9).FontColor(lysHode ? Colors.Grey.Darken2 : Color.FromHex("#E8FFFFFF"));

@@ -43,6 +43,7 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
                 && (valgteByggetrinn == null || (d.Plantegning != null && valgteByggetrinn.Contains(d.Plantegning.Byggetrinn))))
             .Include(d => d.Komponenter.Where(k => !k.ErOpsjon)).ThenInclude(k => k.Component).ThenInclude(c => c!.Type)
             .Include(d => d.Funksjoner)
+            .Include(d => d.DorIdMal)
             .OrderBy(d => d.Dornummer)
             .ToListAsync();
 

@@ -31,7 +31,8 @@ public class TilbudStorPrisPerDorTests
     [InlineData(64, 6)]
     [InlineData(3, 60)]
     [InlineData(2, 150)]
-    public async Task StortTilbud_MedPrisPerDor_GirPdf(int antallDorer, int beslagPerDor)
+    [InlineData(5, 4, true)]
+    public async Task StortTilbud_MedPrisPerDor_GirPdf(int antallDorer, int beslagPerDor, bool rareTegn = false)
     {
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
         using var conn = new SqliteConnection("Data Source=:memory:");
@@ -41,7 +42,7 @@ public class TilbudStorPrisPerDorTests
 
         var p = new Prosjekt { Navn = "Stort bygg", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Kunde AS" } };
         var varer = Enumerable.Range(1, beslagPerDor).Select(i => new Component { Navn = $"Beslag {i} med et ganske langt navn som tar plass " + new string('X', 120), Overflate = "Rustfritt stål børstet", MontasjeMinutterProsjekt = 15, Type = new ComponentType { Navn = "Typenavnsomervelditlangtutenmellomrom" + i } }).ToList();
-        var dorer = Enumerable.Range(1, antallDorer).Select(i => new Dor { Dornummer = $"1.{i:00}", Prosjekt = p, Etasje = i % 2 == 0 ? "1. etasje" : "2. etasje", DorTil = "Trapperom " + new string('Y', 80), Notater = string.Join(" ", Enumerable.Repeat("Merknad om døren", 60)), Funksjoner = [new DorFunksjon { Navn = "Automatikk med svært langt navn " + new string('Z', 100), Forkortelse = "AKOS" }] }).ToList();
+        var dorer = Enumerable.Range(1, antallDorer).Select(i => new Dor { Dornummer = $"1.{i:00}", Prosjekt = p, Etasje = i % 2 == 0 ? "1. etasje" : "2. etasje", DorTil = rareTegn ? "Trapperom\u0000\uD800\u0007 ￿\u000B" : "Trapperom " + new string('Y', 80), Notater = string.Join(" ", Enumerable.Repeat("Merknad om døren", 60)), Funksjoner = [new DorFunksjon { Navn = "Automatikk med svært langt navn " + new string('Z', 100), Forkortelse = "AKOS" }] }).ToList();
         db.AddRange(varer);
         db.AddRange(dorer);
         await db.SaveChangesAsync();
@@ -69,5 +70,9 @@ public class TilbudStorPrisPerDorTests
 
         var pdf = await svc.GenerateAsync(t.Id);
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+
+        var sjekk = await svc.FinnFeilendeDorerAsync(t.Id);
+        Assert.EndsWith("0 feilet.", sjekk[0]);
+        Assert.Single(sjekk);
     }
 }

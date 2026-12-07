@@ -1532,7 +1532,17 @@ app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, Applicati
     byte[]? pdf;
     try
     {
-        pdf = await pdfService.GenerateAsync(id);
+        try
+        {
+            pdf = await pdfService.GenerateAsync(id);
+        }
+        catch (QuestPDF.Drawing.Exceptions.DocumentDrawingException)
+        {
+            // PDF-motoren kan mangle minne til en ny side i store dokumenter: rydd og prøv én gang til.
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            pdf = await pdfService.GenerateAsync(id);
+        }
     }
     catch (Exception ex)
     {
@@ -1540,8 +1550,23 @@ app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, Applicati
         // så den kan meldes inn og rettes. Andre får en kort melding.
         logger.LogError(ex, "Tilbud-PDF feilet for tilbud {TilbudId}", id);
         var visDetaljer = context.User.IsInRole("Admin") || context.User.IsInRole("Prosjektleder");
+        var info = new List<string>();
+        if (visDetaljer)
+        {
+            var gc = GC.GetGCMemoryInfo();
+            using var prosess = System.Diagnostics.Process.GetCurrentProcess();
+            info.Add($"Minne: prosess {prosess.WorkingSet64 / 1048576} MB, .NET {GC.GetTotalMemory(false) / 1048576} MB, grense {gc.TotalAvailableMemoryBytes / 1048576} MB, maskin i bruk {gc.MemoryLoadBytes / 1048576} MB");
+            try
+            {
+                info.AddRange(await pdfService.FinnFeilendeDorerAsync(id));
+            }
+            catch (Exception sjekkFeil)
+            {
+                info.Add("Dørsjekk feilet: " + sjekkFeil.Message);
+            }
+        }
         var detaljer = visDetaljer
-            ? System.Net.WebUtility.HtmlEncode(string.Join(Environment.NewLine + Environment.NewLine, FeilKjede(ex)))
+            ? System.Net.WebUtility.HtmlEncode(string.Join(Environment.NewLine, info) + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine + Environment.NewLine, FeilKjede(ex)))
             : "Kontakt administrator.";
         return Results.Content(
             "<!DOCTYPE html><html lang=\"no\"><meta charset=\"utf-8\"><body style=\"font-family:system-ui,sans-serif;padding:24px;color:#292927\">" +
