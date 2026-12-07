@@ -36,7 +36,7 @@ public class TilbudStorPrisPerDorTests
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
         using var conn = new SqliteConnection("Data Source=:memory:");
         conn.Open();
-        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn, o => o.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)).Options);
         db.Database.EnsureCreated();
 
         var p = new Prosjekt { Navn = "Stort bygg", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Kunde AS" } };
@@ -49,14 +49,15 @@ public class TilbudStorPrisPerDorTests
         {
             foreach (var v in varer)
             {
-                db.DorKomponenter.Add(new DorKomponent { DorId = d.Id, ComponentId = v.Id, Antall = 2, LevertAv = LevertAv.F });
+                var nr = varer.IndexOf(v);
+                db.DorKomponenter.Add(new DorKomponent { DorId = d.Id, ComponentId = v.Id, Antall = 2, LevertAv = nr % 3 == 1 ? LevertAv.Ld : LevertAv.F, ErOpsjon = nr % 5 == 4 });
             }
         }
-        var t = new Tilbud { Prosjekt = p, Tittel = "Lås & beslag", VisAlleDorerFraBeslagsliste = true, VisPrisPerDor = true, SummerAlleBeslag = true, VisEnhetspris = true, Timepris = 850, Montasjekost = 50000 };
+        var t = new Tilbud { Prosjekt = p, Tittel = "Lås & beslag", VisAlleDorerFraBeslagsliste = true, VisPrisPerDor = true, SummerAlleBeslag = true, VisEnhetspris = true, Timepris = 850, Montasjekost = 50000, VisRabattIPdf = true, PrisType = TilbudPrisType.Rabatt, Prosentsats = 10 };
         var r = 0;
         foreach (var v in varer)
         {
-            t.Linjer.Add(new TilbudLinje { ComponentId = v.Id, Navn = v.Navn, Utpris = 500, Antall = 2 * antallDorer, MontasjeMinutter = 15, Rekkefolge = r++ });
+            t.Linjer.Add(new TilbudLinje { ComponentId = v.Id, Navn = v.Navn, Utpris = 500, PrisVeiledende = 560, Antall = 2 * antallDorer, MontasjeMinutter = 15, Rekkefolge = r++, LevertAv = r % 3 == 1 ? LevertAv.Ld : LevertAv.F });
         }
         db.Tilbud.Add(t);
         await db.SaveChangesAsync();

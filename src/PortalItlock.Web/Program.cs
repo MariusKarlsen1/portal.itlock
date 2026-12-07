@@ -1527,9 +1527,39 @@ app.MapGet("/koblingsbibliotek/{id:int}", async (int id, ApplicationDbContext db
         : Results.File(symbol.BildeData, FilSikkerhet.TryggContentType(symbol.BildeContentType));
 }).RequireAuthorization();
 
-app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, ApplicationDbContext db, TilbudPdfService pdfService) =>
+app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, ApplicationDbContext db, TilbudPdfService pdfService, ILogger<TilbudPdfService> logger) =>
 {
-    var pdf = await pdfService.GenerateAsync(id);
+    byte[]? pdf;
+    try
+    {
+        pdf = await pdfService.GenerateAsync(id);
+    }
+    catch (Exception ex)
+    {
+        // Feilen vises for admin og prosjektleder i stedet for den generelle feilsiden,
+        // så den kan meldes inn og rettes. Andre får en kort melding.
+        logger.LogError(ex, "Tilbud-PDF feilet for tilbud {TilbudId}", id);
+        var visDetaljer = context.User.IsInRole("Admin") || context.User.IsInRole("Prosjektleder");
+        var detaljer = visDetaljer
+            ? System.Net.WebUtility.HtmlEncode(string.Join(Environment.NewLine + Environment.NewLine, FeilKjede(ex)))
+            : "Kontakt administrator.";
+        return Results.Content(
+            "<!DOCTYPE html><html lang=\"no\"><meta charset=\"utf-8\"><body style=\"font-family:system-ui,sans-serif;padding:24px;color:#292927\">" +
+            "<h2 style=\"margin:0 0 8px\">PDF-en kunne ikke lages</h2>" +
+            "<p style=\"color:#5C6270;margin:0 0 14px\">Ta et skjermbilde av teksten under og send det, så kan feilen rettes.</p>" +
+            $"<pre style=\"white-space:pre-wrap;font-size:12px;background:#F4F5F7;border:1px solid #E0E3E8;border-radius:8px;padding:12px\">{detaljer}</pre></body></html>",
+            "text/html; charset=utf-8", statusCode: 500);
+    }
+
+    static IEnumerable<string> FeilKjede(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            var linjer = (e.StackTrace ?? "").Split(Environment.NewLine).Where(l => l.Contains("PortalItlock") || l.Contains("QuestPDF")).Take(8);
+            yield return e.GetType().Name + ": " + e.Message + Environment.NewLine + string.Join(Environment.NewLine, linjer.Select(l => l.Trim()));
+        }
+    }
+
     if (pdf is null)
     {
         return Results.NotFound();
