@@ -285,31 +285,26 @@ else
                         <label>Adresse<AdresseFelt @bind-Value="_form.Adresse" Valgt="VelgProsjektAdresse" Disabled="@_erMobilvisning" /></label>
                         <label>Post nr<input @bind="_form.Postnr" @bind:after="OppdaterStedFraPostnr" disabled="@_erMobilvisning" /></label>
                         <label>Sted<input @bind="_form.Sted" @bind:after="OppdaterPostnrFraSted" disabled="@_erMobilvisning" /></label>
-                        @if (_kontakter.Count > 0 && !_annenKontakt)
-                        {
-                            <label>
-                                Kontaktperson
-                                <select value="@(_form.Kontaktperson ?? "")" @onchange="VelgKontakt" disabled="@_erMobilvisning">
-                                    <option value="">Velg kontaktperson</option>
-                                    @foreach (var k in _kontakter)
+                        @* Kontaktperson: kundens kontakter som forslag, men hvem som helst kan skrives inn. *@
+                        <label class="kp-felt">
+                            Kontaktperson
+                            <input value="@_form.Kontaktperson" @oninput="SkrivKontakt" @onfocus="() => _visKontakter = true" @onblur="() => _visKontakter = false"
+                                   placeholder="@(_kontakter.Count > 0 ? "Velg fra kunden eller skriv navn" : "Skriv navn")" autocomplete="off" disabled="@_erMobilvisning" />
+                            @if (_visKontakter && KontaktForslag.Count > 0)
+                            {
+                                <div class="kp-liste" role="listbox">
+                                    @foreach (var k in KontaktForslag)
                                     {
-                                        <option value="@k.Navn">@k.Navn@(string.IsNullOrWhiteSpace(k.Rolle) ? "" : $" ({k.Rolle})")</option>
+                                        var valg = k;
+                                        <button type="button" role="option" class="kp-valg @(string.Equals(k.Navn, _form.Kontaktperson?.Trim(), StringComparison.OrdinalIgnoreCase) ? "valgt" : "")"
+                                                @onmousedown="() => VelgKontakt(valg)" @onmousedown:preventDefault>
+                                            <b>@k.Navn</b>
+                                            <small>@string.Join(" · ", new[] { k.Rolle, k.Telefon }.Where(x => !string.IsNullOrWhiteSpace(x)))</small>
+                                        </button>
                                     }
-                                    <option value="__annen">Annen person …</option>
-                                </select>
-                            </label>
-                        }
-                        else
-                        {
-                            <label>
-                                Kontaktperson
-                                <input @bind="_form.Kontaktperson" disabled="@_erMobilvisning" />
-                                @if (_kontakter.Count > 0 && !_erMobilvisning)
-                                {
-                                    <button type="button" style="align-self:flex-start;margin-top:4px;padding:0;border:0;background:none;color:var(--accent, #2563eb);font-size:.8rem;cursor:pointer" @onclick="() => _annenKontakt = false">Velg fra kunden</button>
-                                }
-                            </label>
-                        }
+                                </div>
+                            }
+                        </label>
                         <label>Telefon<input @bind="_form.Telefon" disabled="@_erMobilvisning" /></label>
                         <label>E-post<input @bind="_form.Epost" disabled="@_erMobilvisning" /></label>
                     </div>
@@ -3728,9 +3723,9 @@ else
 
     private sealed record KontaktValg(string Navn, string? Rolle, string? Telefon, string? Epost);
     private List<KontaktValg> _kontakter = [];
-    private bool _annenKontakt;
+    private bool _visKontakter;
 
-    // Kundens hovedkontakt + kontaktpersoner, til nedtrekkslisten på prosjektet.
+    // Kundens hovedkontakt + kontaktpersoner, som forslag i kontaktpersonfeltet.
     private async Task LastKontakter()
     {
         _kontakter = [];
@@ -3749,34 +3744,51 @@ else
                 }
             }
         }
-        // Står det en person som ikke finnes på kunden, vises fritekstfeltet så den ikke forsvinner.
-        _annenKontakt = !string.IsNullOrWhiteSpace(_form.Kontaktperson)
-            && !_kontakter.Any(k => string.Equals(k.Navn, _form.Kontaktperson.Trim(), StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task KundeEndret() => await LastKontakter();
 
-    private void VelgKontakt(ChangeEventArgs e)
+    // Hele listen når feltet er tomt eller står på en av kundens kontakter, ellers
+    // bare de som passer med det som er skrevet.
+    private List<KontaktValg> KontaktForslag
     {
-        var verdi = e.Value?.ToString() ?? "";
-        if (verdi == "__annen")
+        get
         {
-            _annenKontakt = true;
-            _form.Kontaktperson = null;
-            return;
+            var tekst = _form.Kontaktperson?.Trim() ?? "";
+            if (tekst.Length == 0 || _kontakter.Any(k => string.Equals(k.Navn, tekst, StringComparison.OrdinalIgnoreCase)))
+            {
+                return _kontakter;
+            }
+            return _kontakter.Where(k => k.Navn.Contains(tekst, StringComparison.OrdinalIgnoreCase)).ToList();
         }
-        if (string.IsNullOrEmpty(verdi))
+    }
+
+    private void SkrivKontakt(ChangeEventArgs e)
+    {
+        var verdi = e.Value?.ToString();
+        // Byttes en valgt kontakt ut med et annet navn, fjernes telefon og e-post som kom fra den.
+        if (_kontakter.FirstOrDefault(k => string.Equals(k.Navn, _form.Kontaktperson?.Trim(), StringComparison.OrdinalIgnoreCase)) is { } forrige
+            && !string.Equals(forrige.Navn, verdi?.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            _form.Kontaktperson = null;
-            return;
+            if (_form.Telefon == forrige.Telefon)
+            {
+                _form.Telefon = null;
+            }
+            if (_form.Epost == forrige.Epost)
+            {
+                _form.Epost = null;
+            }
         }
-        var k = _kontakter.FirstOrDefault(x => x.Navn == verdi);
-        _form.Kontaktperson = verdi;
-        if (k is not null)
-        {
-            _form.Telefon = k.Telefon;
-            _form.Epost = k.Epost;
-        }
+        _form.Kontaktperson = string.IsNullOrWhiteSpace(verdi) ? null : verdi;
+        _visKontakter = true;
+    }
+
+    private void VelgKontakt(KontaktValg k)
+    {
+        _form.Kontaktperson = k.Navn;
+        _form.Telefon = k.Telefon;
+        _form.Epost = k.Epost;
+        _visKontakter = false;
     }
 
     private async Task AutoLagre()
