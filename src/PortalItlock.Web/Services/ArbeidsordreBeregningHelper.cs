@@ -7,7 +7,10 @@ namespace PortalItlock.Web.Services;
 // varer/montasjepris lagt inn direkte på ordren. Summen for et tilbud er den
 // som ble låst da tilbudet ble sendt/godkjent (SendtSum) - samme tall som i
 // Tilbudsreserve - og ellers regnet eks. mva som på tilbudet.
-// Krever at Tilbud og EkstraTilbud.Tilbud (med linjer) er lastet.
+// Uten tilbud regnes ordren likt som på fanen Ordrelinjer: varene + timer og
+// kjøring fra timeføringen med priskodene og overstyringene på ordren.
+// Krever at Tilbud og EkstraTilbud.Tilbud (med linjer), Varer, KodeLinjer og
+// Timeregistreringer er lastet.
 public static class ArbeidsordreBeregningHelper
 {
     public static List<Tilbud> AlleTilbud(Arbeidsordre a) =>
@@ -16,7 +19,7 @@ public static class ArbeidsordreBeregningHelper
             .DistinctBy(t => t.Id)
             .ToList();
 
-    public static decimal BeregnVareSum(Arbeidsordre a)
+    public static decimal BeregnVareSum(Arbeidsordre a, IReadOnlyList<PrisKode> koder)
     {
         var tilbud = AlleTilbud(a);
         if (tilbud.Count > 0)
@@ -24,13 +27,11 @@ public static class ArbeidsordreBeregningHelper
             return tilbud.Sum(t => t.SendtSum ?? TilbudBeregningHelper.BeregnTotaltUtenMva(t));
         }
 
-        var vareSum = a.Varer.Sum(v => v.Utpris * v.Antall);
-        var montasjeSum = (a.Timepris ?? 0) * a.Timeregistreringer.Sum(t => t.TotalTimer);
-        // Kjøring og tillegg montøren har ført på kodene (krever KodeLinjer lastet).
-        return vareSum + montasjeSum + a.KodeLinjer.Sum(k => k.Antall * k.Salgspris);
+        return a.Varer.Sum(v => v.Utpris * v.Antall)
+            + ArbeidsordreOkonomiBeregner.DirekteArbeidLinjer(a, koder).Sum(l => l.Sum);
     }
 
-    public static decimal BeregnVareKost(Arbeidsordre a)
+    public static decimal BeregnVareKost(Arbeidsordre a, IReadOnlyList<PrisKode> koder)
     {
         var tilbud = AlleTilbud(a);
         if (tilbud.Count > 0)
@@ -38,8 +39,7 @@ public static class ArbeidsordreBeregningHelper
             return tilbud.Sum(TilbudBeregningHelper.BeregnTotalKost);
         }
 
-        var vareKost = a.Varer.Sum(v => v.Kostpris * v.Antall);
-        var montasjeKost = (a.KostprisTime ?? 0) * a.Timeregistreringer.Sum(t => t.TotalTimer);
-        return vareKost + montasjeKost + a.KodeLinjer.Sum(k => k.Antall * k.Kostpris);
+        return a.Varer.Sum(v => v.Kostpris * v.Antall)
+            + ArbeidsordreOkonomiBeregner.DirekteArbeidKost(a, koder);
     }
 }

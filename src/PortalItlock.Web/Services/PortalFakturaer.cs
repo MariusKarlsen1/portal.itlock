@@ -28,6 +28,7 @@ public static class PortalFakturaer
             .Include(a => a.Kunde)
             .Include(a => a.Prosjekt).ThenInclude(p => p!.Kunde)
             .Include(a => a.KodeLinjer)
+            .Include(a => a.Timeregistreringer)
             .Include(a => a.Tilbud!).ThenInclude(t => t.Linjer)
             .Include(a => a.Tilbud!).ThenInclude(t => t.KodeLinjer)
             .Include(a => a.EkstraTilbud).ThenInclude(x => x.Tilbud!).ThenInclude(t => t.Linjer)
@@ -36,11 +37,12 @@ public static class PortalFakturaer
             .AsSplitQuery()
             .ToListAsync();
 
+        var koder = await db.PrisKoder.AsNoTracking().OrderBy(k => k.Rekkefolge).ThenBy(k => k.Kode).ToListAsync();
         var liste = ordre.Select(a =>
         {
             var kunde = a.Kunde ?? a.Prosjekt?.Kunde;
             return new TripletexService.TripletexFaktura(a.Id, a.Id, a.FakturertDato, null, kunde?.Id, kunde?.Navn,
-                ArbeidsordreBeregningHelper.BeregnVareSum(a), 0, false, Arbeidsordre);
+                ArbeidsordreBeregningHelper.BeregnVareSum(a, koder), 0, false, Arbeidsordre);
         }).ToList();
 
         var salg = await db.KasseSalg.AsNoTracking()
