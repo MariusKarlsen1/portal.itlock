@@ -365,7 +365,13 @@
                                         <div class="tr-meny">
                                             <a href="@($"/arbeidsordre/{r.ArbeidsordreId}")"><Icon Name="folder" />Åpne arbeidsordre</a>
                                             <span class="tr-meny-status">@r.Status.Visningsnavn()</span>
-                                            <button type="button" disabled="@(r.Status == TimeregistreringStatus.Godkjent)" @onclick="@(() => Slett(r.Id))">
+                                            @if (r.MontorId == _naverendeBrukerId && r.Status != TimeregistreringStatus.Godkjent)
+                                            {
+                                                <button type="button" @onclick="@(() => ApneRediger(r.Id))">
+                                                    <Icon Name="edit" />Rediger linje
+                                                </button>
+                                            }
+                                            <button type="button" disabled="@(r.Status == TimeregistreringStatus.Godkjent)" title="@(r.Status == TimeregistreringStatus.Godkjent ? "Godkjente timer kan ikke endres" : null)" @onclick="@(() => Slett(r.Id))">
                                                 <Icon Name="trash" />Slett linje
                                             </button>
                                         </div>
@@ -598,7 +604,7 @@
             <div class="tr-dialog" role="dialog" aria-modal="true" aria-labelledby="tr-dialog-tittel" @onclick:stopPropagation="true">
                 <div class="tr-dialog-topp">
                     <div>
-                        <h2 id="tr-dialog-tittel">Registrer timer</h2>
+                        <h2 id="tr-dialog-tittel">@(_redigerId is null ? "Registrer timer" : "Rediger timer")</h2>
                         <span class="tr-dialog-dato">@StorForbokstav(_draft.Dato.ToString("dddd d. MMMM yyyy", Kultur))</span>
                     </div>
                     <button type="button" class="tr-dialog-lukk" title="Lukk" @onclick="LukkDialog"><Icon Name="x" /></button>
@@ -838,6 +844,8 @@
     private readonly HashSet<int> _skjulteProsjekter = [];
     private bool _nyRadApen;
     private bool _dialogApen;
+    // Satt når en egen, ikke godkjent føring redigeres i vinduet.
+    private int? _redigerId;
     private int? _apenMenyId;
 
     private DateOnly _mobilValgtDato = DateOnly.FromDateTime(DateTime.Today);
@@ -1241,6 +1249,7 @@
 
     private void ApneRegistrer(int? arbeidsordreId, DateOnly? dag)
     {
+        _redigerId = null;
         _draft.ArbeidsordreId = arbeidsordreId;
         var d = dag ?? (ErIValgtUke(IDag) ? IDag : _ukeMandag);
         _draft.Dato = d.ToDateTime(TimeOnly.MinValue);
@@ -1274,11 +1283,48 @@
         _draft.Slutt = _draft.Start.AddMinutes((double)(t * 60));
     }
 
+    // Montøren kan rette egne føringer så lenge de ikke er godkjent. Avslåtte
+    // føringer sendes til ny godkjenning når de lagres.
+    private async Task ApneRediger(int id)
+    {
+        _apenMenyId = null;
+        var t = await Db.Timeregistreringer.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id && x.MontorId == _naverendeBrukerId);
+        if (t is null || t.Status == TimeregistreringStatus.Godkjent)
+        {
+            return;
+        }
+
+        _draft = new RegistreringDraft
+        {
+            ArbeidsordreId = t.ArbeidsordreId,
+            MontorId = t.MontorId,
+            Dato = t.Dato,
+            Type = t.Type,
+            Aktivitet = t.Aktivitet,
+            Start = TimeOnly.FromTimeSpan(t.Start),
+            Slutt = TimeOnly.FromTimeSpan(t.Slutt),
+            PauseMinutter = t.PauseMinutter,
+            Fakturerbar = t.Fakturerbar,
+            Kommentar = t.Kommentar,
+            Kilometer = t.Kilometer,
+            PrisKodeId = t.PrisKodeId ?? PortalItlock.Web.Services.ArbeidsordreOkonomiBeregner.Montasjekode(_arbeidKoder)?.Id
+        };
+        _redigerId = t.Id;
+        _aoSok = "";
+        _antallTimer = null;
+        _aoListeApen = false;
+        _error = null;
+        _savedMessage = null;
+        _dialogApen = true;
+    }
+
     private static string StorForbokstav(string s) => s.Length == 0 ? s : char.ToUpper(s[0], Kultur) + s[1..];
 
     private void LukkDialog()
     {
         _dialogApen = false;
+        _redigerId = null;
         _error = null;
     }
 
@@ -1414,6 +1460,38 @@
             return;
         }
 
+        var type = _draft.Type != TimeregistreringType.Avspasering && _arbeidKoder.Count > 1 && _arbeidKoder.FirstOrDefault(k => k.Id == _draft.PrisKodeId) is { } kode ? kode.Timetype : _draft.Type;
+        if (_redigerId is { } redId)
+        {
+            var reg = await Db.Timeregistreringer.FirstOrDefaultAsync(t => t.Id == redId && t.MontorId == _draft.MontorId);
+            if (reg is null || reg.Status == TimeregistreringStatus.Godkjent)
+            {
+                _error = "Timene er godkjent og kan ikke endres lenger.";
+                return;
+            }
+            reg.ArbeidsordreId = _draft.ArbeidsordreId.Value;
+            reg.Dato = _draft.Dato;
+            reg.Start = _draft.Start.ToTimeSpan();
+            reg.Slutt = _draft.Slutt.ToTimeSpan();
+            reg.PauseMinutter = _draft.PauseMinutter;
+            reg.Type = type;
+            reg.Aktivitet = _draft.Aktivitet;
+            reg.Fakturerbar = _draft.Fakturerbar;
+            reg.Kommentar = string.IsNullOrWhiteSpace(_draft.Kommentar) ? null : _draft.Kommentar.Trim();
+            reg.Kilometer = _draft.Kilometer;
+            reg.PrisKodeId = _arbeidKoder.Count > 1 ? _draft.PrisKodeId : reg.PrisKodeId;
+            // Avslått og rettet: tilbake til godkjenning.
+            reg.Status = TimeregistreringStatus.Venter;
+            reg.BehandletDato = null;
+            reg.BehandletAvBrukerId = null;
+            await Db.SaveChangesAsync();
+
+            _redigerId = null;
+            _savedMessage = "Timene er endret.";
+            await LoadAsync();
+            return;
+        }
+
         Db.Timeregistreringer.Add(new Models.Timeregistrering
         {
             ArbeidsordreId = _draft.ArbeidsordreId.Value,
@@ -1422,7 +1500,7 @@
             Start = _draft.Start.ToTimeSpan(),
             Slutt = _draft.Slutt.ToTimeSpan(),
             PauseMinutter = _draft.PauseMinutter,
-            Type = _draft.Type != TimeregistreringType.Avspasering && _arbeidKoder.Count > 1 && _arbeidKoder.FirstOrDefault(k => k.Id == _draft.PrisKodeId) is { } tk ? tk.Timetype : _draft.Type,
+            Type = type,
             Aktivitet = _draft.Aktivitet,
             Fakturerbar = _draft.Fakturerbar,
             Kommentar = string.IsNullOrWhiteSpace(_draft.Kommentar) ? null : _draft.Kommentar.Trim(),
