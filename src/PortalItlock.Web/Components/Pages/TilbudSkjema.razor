@@ -504,6 +504,31 @@ else if (_tilbud is not null)
                                     }
                                 </div>
                                 <label class="tk-felt">Leveringstid<input @bind="_tilbud.Leveringstid" @bind:event="oninput" @bind:after="AutoLagreDebounced" placeholder="f.eks. 4–5 uker etter bestilling" /></label>
+                                <div class="tk-felt">
+                                    Prosjektbilde på forsiden
+                                    @if (_forsidebildeVersjon is { } fbv)
+                                    {
+                                        <div class="tk-fbilde">
+                                            <img src="/tilbud/@_tilbud.Id/forsidebilde?v=@fbv" alt="Prosjektbilde på forsiden" />
+                                            <div class="tk-fbilde-knapper">
+                                                <label class="tk-fbilde-bytt">@(_lasterForsidebilde ? "Laster opp …" : "Bytt bilde")<InputFile OnChange="LastOppForsidebilde" accept="image/jpeg,image/png,image/webp" disabled="@_lasterForsidebilde" /></label>
+                                                <button type="button" class="tk-lenkeknapp" @onclick="FjernForsidebilde" disabled="@_lasterForsidebilde">Fjern</button>
+                                            </div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <label class="tk-fbilde-tom">
+                                            <Icon Name="image" />
+                                            <span>@(_lasterForsidebilde ? "Laster opp …" : "Legg til bilde")<small>Valgfritt. Dekker den hvite delen under informasjonen, fra kant til kant.</small></span>
+                                            <InputFile OnChange="LastOppForsidebilde" accept="image/jpeg,image/png,image/webp" disabled="@_lasterForsidebilde" />
+                                        </label>
+                                    }
+                                    @if (_forsidebildeFeil is not null)
+                                    {
+                                        <span class="tk-gyldig-status rod">@_forsidebildeFeil</span>
+                                    }
+                                </div>
                                 @if (_tilbud.SendtDato.HasValue)
                                 {
                                     <p class="tk-sendt"><Icon Name="check" />Sendt til kunden @_tilbud.SendtDato.Value.ToString("d. MMMM yyyy", Kultur)</p>
@@ -1306,6 +1331,80 @@ else if (_tilbud is not null)
     private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
 
     private Tilbud? _tilbud;
+    private long? _forsidebildeVersjon;
+    private bool _lasterForsidebilde;
+    private string? _forsidebildeFeil;
+
+    // Prosjektbilde på forsiden: lagres skalert ned som JPEG i egen tabell.
+    private async Task LastOppForsidebilde(InputFileChangeEventArgs e)
+    {
+        if (_tilbud is null)
+        {
+            return;
+        }
+
+        _forsidebildeFeil = null;
+        if (e.File.Size > TilbudForsidebilde.MaksStorrelse)
+        {
+            _forsidebildeFeil = "Bildet er for stort (maks 25 MB).";
+            return;
+        }
+
+        _lasterForsidebilde = true;
+        try
+        {
+            using var ms = new MemoryStream();
+            await using (var strom = e.File.OpenReadStream(TilbudForsidebilde.MaksStorrelse))
+            {
+                await strom.CopyToAsync(ms);
+            }
+
+            var (data, feil) = await Task.Run(() => TilbudForsidebilde.Forbered(ms.ToArray()));
+            if (data is null)
+            {
+                _forsidebildeFeil = feil;
+                return;
+            }
+
+            var bilde = await Db.TilbudBilder.FirstOrDefaultAsync(b => b.TilbudId == _tilbud.Id);
+            if (bilde is null)
+            {
+                bilde = new TilbudBilde { TilbudId = _tilbud.Id, Filnavn = e.File.Name, ContentType = "image/jpeg", Data = data };
+                Db.TilbudBilder.Add(bilde);
+            }
+            else
+            {
+                bilde.Filnavn = e.File.Name;
+                bilde.ContentType = "image/jpeg";
+                bilde.Data = data;
+                bilde.OpplastetDato = DateTime.UtcNow;
+            }
+
+            await Db.SaveChangesAsync();
+            Db.Entry(bilde).State = EntityState.Detached;
+            _forsidebildeVersjon = bilde.OpplastetDato.Ticks;
+        }
+        catch (IOException)
+        {
+            _forsidebildeFeil = "Opplastingen ble avbrutt. Prøv igjen.";
+        }
+        finally
+        {
+            _lasterForsidebilde = false;
+        }
+    }
+
+    private async Task FjernForsidebilde()
+    {
+        if (_tilbud is null)
+        {
+            return;
+        }
+
+        await Db.TilbudBilder.Where(b => b.TilbudId == _tilbud.Id).ExecuteDeleteAsync();
+        _forsidebildeVersjon = null;
+        _forsidebildeFeil = null;
+    }
     private bool _notFound;
     private string? _savedMessage;
     private string? _syncMessage;
@@ -1487,6 +1586,9 @@ else if (_tilbud is not null)
             .FirstOrDefaultAsync(t => t.Id == Id);
 
         _notFound = _tilbud is null;
+        _forsidebildeFeil = null;
+        _forsidebildeVersjon = await Db.TilbudBilder.AsNoTracking().Where(b => b.TilbudId == Id)
+            .Select(b => (long?)b.OpplastetDato.Ticks).FirstOrDefaultAsync();
         _forsideMaler = await Db.TilbudForsider.OrderBy(f => f.Navn).ToListAsync();
         _oppfolgingBrukere = await Db.Brukere.AsNoTracking()
             .Where(b => b.Aktiv && b.SlettetDato == null && (b.Rolle == BrukerRolle.Admin || b.Rolle == BrukerRolle.Prosjektleder))

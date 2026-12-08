@@ -147,6 +147,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Kunde> Kunder => Set<Kunde>();
     public DbSet<DorIdMal> DorIdMaler => Set<DorIdMal>();
     public DbSet<TilbudForside> TilbudForsider => Set<TilbudForside>();
+    public DbSet<TilbudBilde> TilbudBilder => Set<TilbudBilde>();
     public DbSet<FdvVedlegg> FdvVedlegg => Set<FdvVedlegg>();
     public DbSet<PlukklisteLinje> PlukklisteLinjer => Set<PlukklisteLinje>();
     public DbSet<Nokkel> Nokler => Set<Nokkel>();
@@ -940,6 +941,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .HasForeignKey<PlantegningBrann>(b => b.PlantegningId)
             .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<PlantegningBrann>().HasIndex(b => b.PlantegningId).IsUnique();
+
+        modelBuilder.Entity<TilbudBilde>()
+            .HasOne(b => b.Tilbud)
+            .WithOne()
+            .HasForeignKey<TilbudBilde>(b => b.TilbudId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<TilbudBilde>().HasIndex(b => b.TilbudId).IsUnique();
 
         modelBuilder.Entity<RequirementValue>()
             .HasOne(rv => rv.Dimensjon)

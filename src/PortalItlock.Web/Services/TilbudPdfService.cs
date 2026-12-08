@@ -193,6 +193,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         }
 
         var dorFilter = await DorFilterAsync(tilbud);
+        var forsidebilde = await db.TilbudBilder.AsNoTracking().Where(b => b.TilbudId == tilbudId).Select(b => b.Data).FirstOrDefaultAsync();
 
         var linjer = await BuildLinjerAsync(tilbud);
 
@@ -403,8 +404,11 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         });
                     });
 
-                    // Tittel, kunde, datoer og pris
-                    row.RelativeItem().PaddingVertical(42).PaddingHorizontal(40).Column(kol =>
+                    // Tittel, kunde, datoer og pris. Prosjektbildet fyller resten av siden
+                    // under, fra kant til kant.
+                    row.RelativeItem().Column(hvit =>
+                    {
+                    hvit.Item().PaddingTop(42).PaddingBottom(forsidebilde is null ? 42 : 0).PaddingHorizontal(40).Column(kol =>
                     {
                         kol.Item().Height(150);
                         Etikett(kol, $"{dokumentTittel} {tilbudsnummer}", org.Aksent);
@@ -462,6 +466,12 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         });
 
                         // Forsiden er bare informasjon - prisen står på neste side.
+                    });
+
+                    if (forsidebilde is not null)
+                    {
+                        hvit.Item().ExtendVertical().PaddingTop(16).Image(p => TilbudForsidebilde.Beskjaer(forsidebilde, p.ImageSize.Width, p.ImageSize.Height));
+                    }
                     });
                 });
             });

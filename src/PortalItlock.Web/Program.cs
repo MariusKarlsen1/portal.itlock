@@ -1596,6 +1596,13 @@ app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, Applicati
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
 
+app.MapGet("/tilbud/{id:int}/forsidebilde", async (int id, ApplicationDbContext db) =>
+{
+    var bilde = await db.TilbudBilder.AsNoTracking().Where(b => b.TilbudId == id)
+        .Select(b => new { b.Data, b.ContentType }).FirstOrDefaultAsync();
+    return bilde is null ? Results.NotFound() : Results.File(bilde.Data, bilde.ContentType);
+}).RequireAuthorization();
+
 app.MapGet("/tilbud/{id:int}/tripletex-csv", async (int id, ApplicationDbContext db, TripletexOrdreCsvService csvService) =>
 {
     var (data, feil) = await csvService.GenerateAsync(id);
