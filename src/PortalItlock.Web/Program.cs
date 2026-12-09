@@ -221,10 +221,11 @@ builder.Services.AddHttpClient<GeocodingService>(client =>
     client.BaseAddress = new Uri("https://nominatim.openstreetmap.org/");
     client.Timeout = TimeSpan.FromSeconds(5);
 });
-// Km tur/retur langs vei (OpenRouteService, nøkkel under Plattform → Integrasjoner).
+// Km tur/retur langs vei (OpenRouteService hos HeiGIT, nøkkel under Plattform → Integrasjoner).
+// api.openrouteservice.org er faset ut; ny adresse er api.heigit.org/openrouteservice/.
 builder.Services.AddHttpClient<AvstandService>(client =>
 {
-    client.BaseAddress = new Uri("https://api.openrouteservice.org/");
+    client.BaseAddress = new Uri("https://api.heigit.org/openrouteservice/");
     client.Timeout = TimeSpan.FromSeconds(8);
 });
 // Været på forsiden (Meteorologisk institutt). MET krever en User-Agent som sier hvem som spør.
