@@ -236,32 +236,6 @@ else if (_plantegning is not null)
             </div>
         }
 
-        @if (_visFilter)
-        {
-            <div class="dor-velger-panel">
-                <div class="dor-velger-header">
-                    <strong>Filtrer på dørfunksjon</strong>
-                    <button type="button" class="cancel-button" @onclick="@(() => _visFilter = false)">Lukk</button>
-                </div>
-
-                <ul class="funksjon-chip-list">
-                    @foreach (var f in _alleFunksjoner)
-                    {
-                        <li @key="f.Id">
-                            <label class="filter-option">
-                                <input type="checkbox" checked="@_valgteFilterIds.Contains(f.Id)" @onchange="@(() => ToggleFilter(f.Id))" />
-                                @f.Navn
-                            </label>
-                        </li>
-                    }
-                </ul>
-
-                @if (_valgteFilterIds.Count > 0)
-                {
-                    <button type="button" class="cancel-button" @onclick="@(() => _valgteFilterIds.Clear())">Nullstill filter</button>
-                }
-            </div>
-        }
     }
     else
     {
@@ -294,12 +268,55 @@ else if (_plantegning is not null)
                     @(_markorStil == "dorikon" ? "Vis som kule" : "Vis som dørikon")
                 </button>
 
-                @if (_alleFunksjoner.Count > 0)
-                {
-                    <button type="button" class="@(_valgteFilterIds.Count > 0 ? "edit-button-active" : "add-button")" @onclick="@(() => _visFilter = !_visFilter)">
-                        Filtrer@(_valgteFilterIds.Count > 0 ? $" ({_valgteFilterIds.Count})" : "")
+                @* Filteret er en flytende popup under knappen, som på Prosjekter. *@
+                <div class="plan-filterpopup-anker">
+                    <button type="button" class="@(AntallAktiveFiltre > 0 ? "edit-button-active" : "add-button")" @onclick="@(() => _visFilter = !_visFilter)">
+                        <Icon Name="filter" />Filtrer@(AntallAktiveFiltre > 0 ? $" ({AntallAktiveFiltre})" : "")
                     </button>
-                }
+
+                    @if (_visFilter)
+                    {
+                        <div class="plan-filterpopup">
+                            <div class="plan-filterpopup-header">
+                                <strong>Filtrer dører</strong>
+                                <button type="button" class="plan-filterpopup-lukk" @onclick="@(() => _visFilter = false)" title="Lukk"><Icon Name="x" /></button>
+                            </div>
+
+                            <span class="plan-filterpopup-label">Montasjestatus</span>
+                            <div class="plan-filterpopup-liste">
+                                @foreach (var (st, kl) in new[] { (MontasjeStatus.IkkeStartet, "legend-ikke-startet"), (MontasjeStatus.Montert, "legend-montert"), (MontasjeStatus.FerdigMontert, "legend-ferdig") })
+                                {
+                                    <label class="plan-filterpopup-rad" @key="st">
+                                        <input type="checkbox" checked="@_valgteStatus.Contains(st)" @onchange="@(() => { if (!_valgteStatus.Remove(st)) _valgteStatus.Add(st); })" />
+                                        <span class="legend-dot @kl"></span>
+                                        @st.Visningsnavn()
+                                        <span class="plan-filterpopup-antall">@_dorer.Count(d => d.Status == st)</span>
+                                    </label>
+                                }
+                            </div>
+
+                            @if (_alleFunksjoner.Count > 0)
+                            {
+                                <div class="plan-filterpopup-skille"></div>
+                                <span class="plan-filterpopup-label">Dørfunksjon</span>
+                                <div class="plan-filterpopup-liste plan-filterpopup-rull">
+                                    @foreach (var f in _alleFunksjoner)
+                                    {
+                                        <label class="plan-filterpopup-rad" @key="f.Id">
+                                            <input type="checkbox" checked="@_valgteFilterIds.Contains(f.Id)" @onchange="@(() => ToggleFilter(f.Id))" />
+                                            @f.Navn
+                                        </label>
+                                    }
+                                </div>
+                            }
+
+                            <div class="plan-filterpopup-bunn">
+                                <button type="button" class="plan-filterpopup-nullstill" @onclick="@(() => { _valgteFilterIds.Clear(); _valgteStatus.Clear(); })">Nullstill</button>
+                                <button type="button" class="plan-filterpopup-vis" @onclick="@(() => _visFilter = false)">Vis dører (@SynligeDorer.Count)</button>
+                            </div>
+                        </div>
+                    }
+                </div>
 
                 <button type="button" class="@(_visPdfSkuff ? "edit-button-active" : "add-button")" @onclick="@(() => _visPdfSkuff = !_visPdfSkuff)">
                     PDF (@_lagredePdfer.Count)
@@ -683,9 +700,13 @@ else if (_plantegning is not null)
     private HashSet<int> _valgteFilterIds = [];
     private bool _visFilter;
 
-    private List<Dor> SynligeDorer => _valgteFilterIds.Count == 0
+    private HashSet<MontasjeStatus> _valgteStatus = [];
+    private int AntallAktiveFiltre => _valgteFilterIds.Count + _valgteStatus.Count;
+
+    private List<Dor> SynligeDorer => AntallAktiveFiltre == 0
         ? _dorer
-        : _dorer.Where(d => d.Funksjoner.Any(f => _valgteFilterIds.Contains(f.Id))).ToList();
+        : _dorer.Where(d => (_valgteFilterIds.Count == 0 || d.Funksjoner.Any(f => _valgteFilterIds.Contains(f.Id)))
+            && (_valgteStatus.Count == 0 || _valgteStatus.Contains(d.Status))).ToList();
 
     // «Generer PDF» åpner utskriftsvalget. Filteret på skjermen er valgt fra start.
     private bool _visUtskrift;
@@ -702,7 +723,7 @@ else if (_plantegning is not null)
             Tittel = _utskrift.Tittel,
             Funksjoner = [.. _valgteFilterIds],
             DorIdMaler = [.. _utskrift.DorIdMaler],
-            Status = [.. _utskrift.Status],
+            Status = _valgteStatus.Count > 0 ? [.. _valgteStatus] : [.. _utskrift.Status],
             AndreGra = _utskrift.AndreGra,
             VisNummer = _utskrift.VisNummer,
             VisKoder = _utskrift.VisKoder,
