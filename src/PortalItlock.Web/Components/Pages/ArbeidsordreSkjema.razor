@@ -894,17 +894,35 @@ else if (_ordre is not null)
                 <label class="dt-felt">Referanse
                     <input @bind="_ordre.Referanse" @bind:after="Lagre" maxlength="100" placeholder="Kundens referanse" />
                 </label>
-                <div class="dt-felt" title="Settes automatisk og kan ikke endres">Opprettet av
-                    <span class="dt-last"><Icon Name="lock" />@(string.IsNullOrWhiteSpace(_ordre.OpprettetAvNavn) ? "Ukjent" : _ordre.OpprettetAvNavn) · @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</span>
-                </div>
+                @if (string.IsNullOrWhiteSpace(_ordre.OpprettetAvNavn) && ErAdminEllerPl)
+                {
+                    @* Ordre laget før «Opprettet av» fantes: kan settes én gang. *@
+                    <label class="dt-felt">Opprettet av
+                        <select value="" @onchange="SettOpprettetAv">
+                            <option value="">Ukjent – velg hvem · @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</option>
+                            @foreach (var m in Velgbare(null))
+                            {
+                                <option value="@m.Id">@m.Navn</option>
+                            }
+                        </select>
+                    </label>
+                }
+                else
+                {
+                    <div class="dt-felt" title="Settes automatisk og kan ikke endres">Opprettet av
+                        <span class="dt-last"><Icon Name="lock" />@(string.IsNullOrWhiteSpace(_ordre.OpprettetAvNavn) ? "Ukjent" : _ordre.OpprettetAvNavn) · @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</span>
+                    </div>
+                }
                 <label class="dt-felt dt-hel">Beskrivelse
-                    <textarea rows="3" @bind="_ordre.Beskrivelse" @bind:after="Lagre" placeholder="Info om jobben"></textarea>
+                    <textarea rows="3" @bind="_ordre.Beskrivelse" @bind:after="Lagre" placeholder="@(ErSalgsordre ? "Info" : "Info om jobben")"></textarea>
                 </label>
             </div>
         }
     </section>
 
-    @* Når *@
+    @* Når (ikke på salgsordre: direkte salg har ingen montasje å planlegge) *@
+    @if (!ErSalgsordre)
+    {
     <section class="ordre-section dt">
         <div class="dt-topp"><h2><Icon Name="calendar" />Når</h2></div>
         @if (lesevisning)
@@ -934,23 +952,32 @@ else if (_ordre is not null)
             <p class="dt-varsel"><Icon Name="alert-triangle" />@_dobbeltbookingVarsel</p>
         }
     </section>
+    }
 
     @* Hvem *@
     <section class="ordre-section dt">
         <div class="dt-topp"><h2><Icon Name="users" />Hvem</h2></div>
         @if (lesevisning)
         {
-            <div class="dt-rad"><span>Montør</span><span>@(MontorNavn ?? "Ikke tildelt")</span></div>
-            @if (EkstraMontorNavn.Count > 0)
+            @if (!ErSalgsordre)
             {
-                <div class="dt-rad"><span>Flere montører</span><span>@string.Join(", ", EkstraMontorNavn)</span></div>
+                <div class="dt-rad"><span>Montør</span><span>@(MontorNavn ?? "Ikke tildelt")</span></div>
+                @if (EkstraMontorNavn.Count > 0)
+                {
+                    <div class="dt-rad"><span>Flere montører</span><span>@string.Join(", ", EkstraMontorNavn)</span></div>
+                }
             }
             <div class="dt-rad"><span>Kunde</span><span>@(_ordre.Kunde?.Navn ?? _ordre.Prosjekt?.Kunde?.Navn ?? "Ikke satt")</span></div>
-            <div class="dt-rad"><span>Prosjekt</span><span>@(_ordre.Prosjekt?.Navn ?? "Ikke satt")@(_ordre.Prosjekt?.Prosjektleder is { } dtPl ? $" · PL {dtPl.Navn}" : "")</span></div>
+            @if (!ErSalgsordre)
+            {
+                <div class="dt-rad"><span>Prosjekt</span><span>@(_ordre.Prosjekt?.Navn ?? "Ikke satt")@(_ordre.Prosjekt?.Prosjektleder is { } dtPl ? $" · PL {dtPl.Navn}" : "")</span></div>
+            }
         }
         else
         {
             <div class="dt-felter">
+                @if (!ErSalgsordre)
+                {
                 <label class="dt-felt">Ansvarlig montør
                     <select @bind="_ordre.AnsvarligMontorId" @bind:after="LagreOgSjekk">
                         <option value="">Ikke satt</option>
@@ -979,6 +1006,7 @@ else if (_ordre is not null)
                         }
                     </div>
                 </div>
+                }
                 <label class="dt-felt">Kunde
                     @if (_ordre.TilbudId.HasValue)
                     {
@@ -995,6 +1023,8 @@ else if (_ordre is not null)
                         </select>
                     }
                 </label>
+                @if (!ErSalgsordre)
+                {
                 <label class="dt-felt">Prosjekt
                     <select @bind="_ordre.ProsjektId" @bind:after="ProsjektEndret">
                         <option value="">Ikke satt</option>
@@ -1007,6 +1037,7 @@ else if (_ordre is not null)
                 <label class="dt-felt">Prosjektleder
                     <input value="@(_ordre.Prosjekt?.Prosjektleder?.Navn ?? "Ikke satt")" disabled title="Følger prosjektet" />
                 </label>
+                }
             </div>
         }
     </section>
@@ -2543,6 +2574,19 @@ else if (_ordre is not null)
     // Salgsordre: bare varer som faktureres. Ingen montør, sjekkliste, timer eller
     // sluttrapport. (ErDirektesalg, også brukt av «Fakturer direkte» fra tilbud.)
     private bool ErSalgsordre => _ordre?.ErDirektesalg == true;
+
+    // For ordre laget før «Opprettet av» ble lagret: admin/PL kan sette det én gang.
+    private async Task SettOpprettetAv(ChangeEventArgs e)
+    {
+        if (_ordre is null || !ErAdminEllerPl || !string.IsNullOrWhiteSpace(_ordre.OpprettetAvNavn)
+            || !int.TryParse(e.Value?.ToString(), out var id) || _montorer.FirstOrDefault(m => m.Id == id && m.Valgbar) is not { } m)
+        {
+            return;
+        }
+        _ordre.OpprettetAvBrukerId = m.Id;
+        _ordre.OpprettetAvNavn = m.Navn;
+        await Lagre();
+    }
     private string FerdigmeldTekst => ErSalgsordre ? "Levert" : "Ferdigmeld";
 
     private async Task GjorOmTilArbeidsordre()
