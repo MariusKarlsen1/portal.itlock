@@ -456,6 +456,12 @@ else if (_tilbud is not null)
                                         <button type="button" class="@(BrukProsjekttid ? "pa" : "")" disabled="@Laast" @onclick="@(() => SettTidFraProsjekt(true))">Prosjekt</button>
                                     </span>
                                 </div>
+                                @* Prisøkning: legger prosenten på innpris (og veiledende pris) for alle varene,
+                                   f.eks. for jobber som skal gjøres neste år. *@
+                                <div class="tk-ff tk-ff2">
+                                    <label class="tk-felt">Prisøkning på varer<span class="input-suffix-wrap"><input inputmode="decimal" placeholder="0" disabled="@Laast" value="@(_tilbud.PrisokningProsent is > 0 ? _tilbud.PrisokningProsent.Value.ToString("0.##", CultureInfo.InvariantCulture) : "")" @onchange="SettPrisokning" aria-label="Prisøkning på varer i prosent" /><span class="input-suffix">%</span></span></label>
+                                    <small class="tk-okning-hint">@(_tilbud.PrisokningProsent is > 0 ? $"Innpris og veiledende pris på alle varer er økt med {_tilbud.PrisokningProsent.Value.ToString("0.##", Kultur)} %. Sett 0 for å ta det bort." : "F.eks. 5 % for jobber som skal gjøres neste år. Gjelder innpris og veiledende pris på alle varer.")</small>
+                                </div>
                                 @if (_tilbud.BrukerKodelinjer)
                                 {
                                     @* R2: montasje, prosjektledelse og rigg/drift som egne bokser med sum. Rigg/drift
@@ -2069,8 +2075,8 @@ else if (_tilbud is not null)
                 TilbudId = _tilbud.Id,
                 ComponentId = c?.Id,
                 Navn = c?.Navn ?? $"{l.Navn} ({l.Kode})",
-                Innpris = c?.PrisNetto ?? l.Netto,
-                PrisVeiledende = c?.PrisVeiledende ?? l.Veiledende,
+                Innpris = MedOkning(c?.PrisNetto ?? l.Netto),
+                PrisVeiledende = MedOkning(c?.PrisVeiledende ?? l.Veiledende),
                 Antall = l.Antall,
                 Enhet = c?.Enhet,
                 MontasjeMinutter = c is null ? null : EffektivMontasjeMinutter(c),
@@ -2550,6 +2556,46 @@ else if (_tilbud is not null)
     // «Vis rabatt» i PDF-en tilbys når en vare har rabatt på veiledende eller kunderabatt.
     private bool HarRabatt => _tilbud?.Linjer.Any(l => !l.ErGruppering && (EffektivPrisType(l) == TilbudPrisType.Rabatt || l.RabattProsent > 0)) == true;
 
+    // Prisøkning (%) på tilbudet legges på innpris og veiledende pris fra varene.
+    private decimal Okningsfaktor => 1 + (_tilbud?.PrisokningProsent ?? 0) / 100m;
+    private decimal MedOkning(decimal pris) => Math.Round(pris * Okningsfaktor, 2);
+    private decimal? MedOkning(decimal? pris) => pris is { } p ? MedOkning(p) : null;
+
+    private async Task SettPrisokning(ChangeEventArgs e)
+    {
+        if (_tilbud is null || Laast)
+        {
+            return;
+        }
+        var tekst = (e.Value?.ToString() ?? "").Replace(" ", "").Replace("%", "").Replace(',', '.');
+        decimal ny = 0;
+        if (tekst.Length > 0 && (!decimal.TryParse(tekst, NumberStyles.Number, CultureInfo.InvariantCulture, out ny) || ny < 0 || ny > 100))
+        {
+            return;
+        }
+        var gammel = _tilbud.PrisokningProsent ?? 0;
+        if (ny == gammel)
+        {
+            return;
+        }
+        // Regn om fra gammel til ny sats, så den kan endres og tas bort igjen.
+        var faktor = (1 + ny / 100m) / (1 + gammel / 100m);
+        foreach (var l in _tilbud.Linjer.Where(l => !l.ErGruppering))
+        {
+            l.Innpris = Math.Round(l.Innpris * faktor, 2);
+            if (l.PrisVeiledende is { } v)
+            {
+                l.PrisVeiledende = Math.Round(v * faktor, 2);
+            }
+            OppdaterLinjePris(l);
+        }
+        _tilbud.PrisokningProsent = ny == 0 ? null : ny;
+        OppdaterMontasjekostAutomatisk();
+        Db.TilbudHendelser.Add(NyHendelse(ny == 0 ? "Prisøkning på varer tatt bort." : $"Prisøkning på varer satt til {ny.ToString("0.##", Kultur)} %."));
+        await Db.SaveChangesAsync();
+        await OppdaterHendelser();
+    }
+
     private int? EffektivMontasjeMinutter(Component c) =>
         BrukProsjekttid ? c.MontasjeMinutterProsjekt : c.MontasjeMinutterArbeidsordre;
 
@@ -2653,7 +2699,7 @@ else if (_tilbud is not null)
 
         foreach (var g in gruppert)
         {
-            var innpris = g.Component.PrisNetto ?? 0;
+            var innpris = MedOkning(g.Component.PrisNetto ?? 0);
             var linje = _tilbud!.Linjer.FirstOrDefault(l => l.ComponentId == g.ComponentId);
 
             if (linje is null)
@@ -2664,7 +2710,7 @@ else if (_tilbud is not null)
                     ComponentId = g.ComponentId,
                     Navn = g.Component.Navn,
                     Innpris = innpris,
-                    PrisVeiledende = g.Component.PrisVeiledende,
+                    PrisVeiledende = MedOkning(g.Component.PrisVeiledende),
                     Antall = g.Antall,
                     Enhet = g.Component.Enhet,
                     MontasjeMinutter = EffektivMontasjeMinutter(g.Component),
@@ -2680,10 +2726,10 @@ else if (_tilbud is not null)
             {
                 linje.Antall = g.Antall;
                 linje.Innpris = innpris;
-                linje.PrisVeiledende = g.Component.PrisVeiledende;
+                linje.PrisVeiledende = MedOkning(g.Component.PrisVeiledende);
                 linje.Enhet = g.Component.Enhet;
                 linje.MontasjeMinutter = EffektivMontasjeMinutter(g.Component);
-                linje.Utpris = FastVeiledende(g.Component, null) ?? BeregnUtpris(innpris, g.Component.PrisVeiledende);
+                linje.Utpris = FastVeiledende(g.Component, null) ?? BeregnUtpris(innpris, linje.PrisVeiledende);
                 linje.LevertAv = g.LevertAv;
             }
         }
@@ -3247,7 +3293,7 @@ else if (_tilbud is not null)
 
     private async Task<TilbudLinje> OpsjonLinje(TilbudLinje? linje, Component c, int antall, int? dorId)
     {
-        var innpris = c.PrisNetto ?? 0;
+        var innpris = MedOkning(c.PrisNetto ?? 0);
         if (linje is null)
         {
             linje = new TilbudLinje
@@ -3257,7 +3303,7 @@ else if (_tilbud is not null)
                 DorId = dorId,
                 Navn = c.Navn,
                 Innpris = innpris,
-                PrisVeiledende = c.PrisVeiledende,
+                PrisVeiledende = MedOkning(c.PrisVeiledende),
                 Antall = antall,
                 Enhet = c.Enhet,
                 MontasjeMinutter = EffektivMontasjeMinutter(c),
@@ -3273,7 +3319,7 @@ else if (_tilbud is not null)
 
         linje.Antall = antall;
         linje.Innpris = innpris;
-        linje.PrisVeiledende = c.PrisVeiledende;
+        linje.PrisVeiledende = MedOkning(c.PrisVeiledende);
         linje.Enhet = c.Enhet;
         linje.MontasjeMinutter = EffektivMontasjeMinutter(c);
         linje.Utpris = FastVeiledende(c, null) ?? BeregnUtpris(innpris, c.PrisVeiledende);
@@ -3537,14 +3583,14 @@ else if (_tilbud is not null)
                 return;
             }
 
-            var innpris = component.PrisNetto ?? 0;
+            var innpris = MedOkning(component.PrisNetto ?? 0);
             var linje = new TilbudLinje
             {
                 TilbudId = _tilbud.Id,
                 ComponentId = component.Id,
                 Navn = component.Navn,
                 Innpris = innpris,
-                PrisVeiledende = component.PrisVeiledende,
+                PrisVeiledende = MedOkning(component.PrisVeiledende),
                 Antall = 1,
                 Enhet = component.Enhet,
                 MontasjeMinutter = EffektivMontasjeMinutter(component),
@@ -4004,8 +4050,8 @@ else if (_tilbud is not null)
         linje.ComponentId = component.Id;
         linje.Component = component;
         linje.Navn = component.Navn;
-        linje.Innpris = component.PrisNetto ?? 0;
-        linje.PrisVeiledende = component.PrisVeiledende;
+        linje.Innpris = MedOkning(component.PrisNetto ?? 0);
+        linje.PrisVeiledende = MedOkning(component.PrisVeiledende);
         linje.Enhet = component.Enhet;
         linje.MontasjeMinutter = EffektivMontasjeMinutter(component);
         linje.RabattProsent = await HentKundeRabattProsent(component);

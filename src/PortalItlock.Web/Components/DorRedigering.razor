@@ -540,6 +540,46 @@ else
             {
                 <p class="list-empty">Ingen dørfunksjoner lagt til.</p>
             }
+
+            @if (VisOpsjon)
+            {
+                @* Dørfunksjonene opsjonen gir. De legges på døren når opsjonsvarene flyttes til beslag. *@
+                <p class="skjema-seksjon-tittel funksjon-opsjon-tittel">Dørfunksjoner med opsjon</p>
+                @if (!KunLes)
+                {
+                    <div class="funksjon-legg-til">
+                        <select @bind="_valgtOpsjonFunksjonId">
+                            <option value="">Velg dørfunksjon for opsjonen...</option>
+                            @foreach (var f in _alleFunksjoner.Where(f => !OpsjonFunksjonIder.Contains(f.Id)))
+                            {
+                                <option value="@f.Id">@f.Navn</option>
+                            }
+                        </select>
+                        <button type="button" class="add-button" @onclick="LeggTilOpsjonFunksjon" disabled="@(_valgtOpsjonFunksjonId is null)"><Icon Name="plus" />Legg til</button>
+                    </div>
+                }
+                @if (OpsjonFunksjonIder.Count > 0)
+                {
+                    <ul class="funksjon-chip-list">
+                        @foreach (var id in OpsjonFunksjonIder)
+                        {
+                            var fid = id;
+                            <li @key="fid" class="funksjon-chip funksjon-chip-opsjon">
+                                @(_alleFunksjoner.FirstOrDefault(f => f.Id == fid)?.Navn ?? $"#{fid}")
+                                @if (!KunLes)
+                                {
+                                    <button type="button" aria-label="Fjern" @onclick="@(() => FjernOpsjonFunksjon(fid))"><Icon Name="x" /></button>
+                                }
+                            </li>
+                        }
+                    </ul>
+                    <p class="funksjon-opsjon-hint">Legges på døren når opsjonsvarene flyttes til beslag.</p>
+                }
+                else
+                {
+                    <p class="list-empty">Ingen dørfunksjoner for opsjonen.</p>
+                }
+            }
         </div>
     </div>
     }
@@ -1281,6 +1321,7 @@ else
             dk.ErOpsjon = false;
         }
         LoggHendelse($"Flyttet {alle.Count} opsjonsvarer til beslag");
+        await TaInnOpsjonFunksjoner();
         OppdaterStatusFraBeslag();
         await Db.SaveChangesAsync();
         foreach (var dk in alle)
@@ -1302,6 +1343,7 @@ else
         BrytPakkeVedFlytting();
         dk.ErOpsjon = false;
         LoggHendelse($"Flyttet {dk.Component?.Navn} fra opsjon til beslag");
+        await TaInnOpsjonFunksjoner();
         OppdaterStatusFraBeslag();
         await Db.SaveChangesAsync();
         await TilbudSync.SyncSylinderAsync(Dor.ProsjektId, dk.ComponentId);
@@ -1344,6 +1386,10 @@ else
             _valgteBeslagComponentIds.Remove(dk.ComponentId);
         }
         LoggHendelse($"Flyttet {valgte.Count} {(valgte.Count == 1 ? "vare" : "varer")} {(tilOpsjon ? "fra beslag til opsjon" : "fra opsjon til beslag")}");
+        if (!tilOpsjon)
+        {
+            await TaInnOpsjonFunksjoner();
+        }
         OppdaterStatusFraBeslag();
         await Db.SaveChangesAsync();
         foreach (var dk in valgte)
@@ -1396,6 +1442,63 @@ else
     private int? _valgtFunksjonId;
     private List<DorIdMal> _alleDorIdMaler = [];
     private int? _valgtDorIdMalId;
+
+    private int? _valgtOpsjonFunksjonId;
+
+    private List<int> OpsjonFunksjonIder => (Dor.OpsjonFunksjonIder ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries)
+        .Select(x => int.TryParse(x, out var i) ? i : 0).Where(i => i > 0).Distinct().ToList();
+
+    private void SettOpsjonFunksjoner(List<int> ider) =>
+        Dor.OpsjonFunksjonIder = ider.Count == 0 ? null : string.Join(",", ider);
+
+    private async Task LeggTilOpsjonFunksjon()
+    {
+        if (KunLes || _valgtOpsjonFunksjonId is not { } id)
+        {
+            return;
+        }
+        var ider = OpsjonFunksjonIder;
+        if (!ider.Contains(id))
+        {
+            ider.Add(id);
+            SettOpsjonFunksjoner(ider);
+            await Db.SaveChangesAsync();
+        }
+        _valgtOpsjonFunksjonId = null;
+        await OnSaved.InvokeAsync();
+    }
+
+    private async Task FjernOpsjonFunksjon(int id)
+    {
+        if (KunLes)
+        {
+            return;
+        }
+        var ider = OpsjonFunksjonIder;
+        ider.Remove(id);
+        SettOpsjonFunksjoner(ider);
+        await Db.SaveChangesAsync();
+        await OnSaved.InvokeAsync();
+    }
+
+    // Når siste opsjonsvare er flyttet til beslag, er opsjonen tatt inn: dørfunksjonene
+    // for opsjonen legges på døren.
+    private async Task TaInnOpsjonFunksjoner()
+    {
+        var ider = OpsjonFunksjonIder;
+        if (ider.Count == 0 || HarOpsjon)
+        {
+            return;
+        }
+        var nye = await Db.DorFunksjoner.Where(f => ider.Contains(f.Id)).ToListAsync();
+        foreach (var f in nye.Where(f => Dor.Funksjoner.All(df => df.Id != f.Id)))
+        {
+            Dor.Funksjoner.Add(f);
+        }
+        Dor.OpsjonFunksjonIder = null;
+        LoggHendelse($"Dørfunksjoner fra opsjonen lagt på døren: {string.Join(", ", nye.Select(f => f.Navn))}");
+    }
 
     private List<FunksjonOption> _ledigeFunksjoner =>
         _alleFunksjoner.Where(f => Dor.Funksjoner.All(df => df.Id != f.Id)).ToList();

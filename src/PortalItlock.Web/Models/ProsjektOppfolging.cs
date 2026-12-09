@@ -44,6 +44,8 @@ public class ProsjektAkonto
     // Salgsordren i PowerOffice Go. Nummer og feil står i feltene over.
     public Guid? PowerOfficeOrdreId { get; set; }
     public DateTime? BetaltDato { get; set; }
+    // Når e-posten «Akonto er klar» ble sendt. Sendes bare én gang per akonto.
+    public DateTime? KlarVarslet { get; set; }
 }
 
 public enum BudsjettPost

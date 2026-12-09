@@ -11,6 +11,9 @@ namespace PortalItlock.Web.Services;
 // etterkalkyle. Sendes bare når det er noe å følge opp.
 public class ProsjektokonomiVarselService(
     ProsjektOkonomiService okonomi,
+    ProsjektOppfolgingService oppfolging,
+    ApplicationDbContext db,
+    PlattformOppsettService oppsett,
     VarselMottakerService mottakere,
     EmailService epost,
     PlatformDbContext platformDb,
@@ -24,6 +27,15 @@ public class ProsjektokonomiVarselService(
         if (tenantContext.Current is not { } tenant)
         {
             return;
+        }
+
+        try
+        {
+            await SjekkAkontoerAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Feil under akonto-varsel i {Organisasjon}.", tenant.Navn);
         }
 
         // Mandag fra kl. 06, én gang per uke.
@@ -62,6 +74,68 @@ public class ProsjektokonomiVarselService(
 
         inn.SistOkonomiVarsel = na;
         await platformDb.SaveChangesAsync();
+    }
+
+    // E-post samme dag som en akonto blir klar til fakturering (milepælen er nådd
+    // eller datoen passert). Går til prosjektlederen og dem som får
+    // prosjektøkonomi-varsler, én gang per akonto.
+    private async Task SjekkAkontoerAsync()
+    {
+        var ider = await db.ProsjektAkontoer.AsNoTracking()
+            .Where(a => a.Status == AkontoStatus.Planlagt && a.KlarVarslet == null)
+            .Select(a => a.ProsjektId).Distinct().ToListAsync();
+        if (ider.Count == 0)
+        {
+            return;
+        }
+
+        var alle = await oppfolging.HentFlereAsync(ider);
+        var klare = alle.Values
+            .SelectMany(f => f.Akontoer.Where(a => a.Klar && a.Akonto.KlarVarslet == null).Select(a => (f.ProsjektId, Rad: a)))
+            .ToList();
+        if (klare.Count == 0)
+        {
+            return;
+        }
+
+        var prosjekter = await db.Prosjekter.AsNoTracking().Include(p => p.Prosjektleder)
+            .Where(p => klare.Select(k => k.ProsjektId).Contains(p.Id)).ToDictionaryAsync(p => p.Id);
+        var faste = await mottakere.HentAsync(VarselType.Prosjektokonomi);
+        var portal = (await oppsett.HentAsync()).PortalAdresse.TrimEnd('/');
+        static string Kr(decimal v) => v.ToString("#,##0", Kultur) + " kr";
+
+        foreach (var (prosjektId, rad) in klare)
+        {
+            if (!prosjekter.TryGetValue(prosjektId, out var p))
+            {
+                continue;
+            }
+            var til = faste.ToList();
+            if (p.Prosjektleder?.Epost is { Length: > 0 } pl && !til.Contains(pl, StringComparer.OrdinalIgnoreCase))
+            {
+                til.Add(pl);
+            }
+
+            var a = rad.Akonto;
+            var navn = WebUtility.HtmlEncode(p.Navn);
+            var hvorfor = a.FremdriftProsent is { } fp && a.PlanlagtDato is null ? $"fremdriften har nådd {fp} %"
+                : a.PlanlagtDato is { } d ? $"datoen {d:dd.MM.yyyy} er nådd" : "milepælen er nådd";
+            var emne = $"{p.Navn}: Akonto {a.Nr} er klar, {Kr(rad.Netto)}";
+            var html = $"<p><b>Akonto {a.Nr} på {navn} er klar til fakturering.</b></p>"
+                + $"<p>«{WebUtility.HtmlEncode(a.Milepael)}»: {hvorfor}.</p>"
+                + $"<p>Beløp: <b>{Kr(rad.Netto)}</b> eks. mva{(rad.Innestaaende > 0 ? $" ({Kr(rad.Innestaaende)} holdes tilbake som innestående)" : "")}.</p>"
+                + $"<p><a href=\"{portal}/prosjektokonomi\">Åpne Prosjektøkonomi</a> og velg prosjektet, fanen Fakturering.</p>";
+
+            var sendt = false;
+            foreach (var m in til)
+            {
+                sendt |= await epost.SendAsync(m, emne, html);
+            }
+            if (sendt || til.Count == 0)
+            {
+                await db.ProsjektAkontoer.Where(x => x.Id == a.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.KlarVarslet, DateTime.UtcNow));
+            }
+        }
     }
 
     private async Task<string> LagHtmlAsync(List<ProsjektOkonomiService.Okonomi> varsel, List<Prosjekt> tilGjennomgang)

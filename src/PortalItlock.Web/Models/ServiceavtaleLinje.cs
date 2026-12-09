@@ -8,6 +8,8 @@ public class ServicePrisKategori
     public required string Navn { get; set; }
     public string? Beskrivelse { get; set; }
     public decimal Pris { get; set; }
+    // Estimert tid per stk. per servicerunde, i minutter. Gir hvor lang tid servicen tar.
+    public int? Minutter { get; set; }
     public int Rekkefolge { get; set; }
 
     // Hvilke dører kategorien teller når et prosjekt gjøres om til serviceavtale
@@ -55,4 +57,6 @@ public class ServiceavtaleLinje
     public decimal Antall { get; set; }
     public string? TilleggType { get; set; }
     public int Rekkefolge { get; set; }
+    // Kategori: estimert tid per stk. per runde (minutter), kopiert fra Oppsett.
+    public int? Minutter { get; set; }
 }

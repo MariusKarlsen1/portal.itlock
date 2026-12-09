@@ -81,4 +81,8 @@ public class Dor
     public int? PakkeId { get; set; }
     public string? PakkeKomponentIder { get; set; }
     public string? PakkeFunksjonIder { get; set; }
+
+    // Dørfunksjonene døren får hvis opsjonen tas inn (kommaliste med id-er).
+    // Når opsjonsvarene flyttes til beslag, blir de dørens funksjoner.
+    public string? OpsjonFunksjonIder { get; set; }
 }

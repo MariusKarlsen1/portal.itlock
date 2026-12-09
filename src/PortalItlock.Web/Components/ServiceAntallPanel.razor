@@ -66,7 +66,7 @@
                     {
                         var n = k.Antall;
                         <div class="sp-rad sp-kat @(n > 0 ? "aktiv" : "tom")" @key="k.Id">
-                            <span class="sp-katnavn"><b>@k.Navn</b>@if (!string.IsNullOrWhiteSpace(k.Beskrivelse)) {<small>@k.Beskrivelse</small>}</span>
+                            <span class="sp-katnavn"><b>@k.Navn</b>@if (!string.IsNullOrWhiteSpace(k.Beskrivelse) || MinFor(k) is not null) {<small>@(string.Join(" · ", new[] { k.Beskrivelse, MinFor(k) is { } km ? $"{km} min per stk." : null }.Where(s => !string.IsNullOrWhiteSpace(s))))</small>}</span>
                             <span class="sp-teller">
                                 <button type="button" class="m" aria-label="@($"Færre {k.Navn}")" disabled="@(n <= 0)" @onclick="@(() => Steg(k, -1))">−</button>
                                 <input inputmode="numeric" aria-label="@($"Antall {k.Navn}")" value="@Tall(n)" @onchange="@(e => SettAntall(k, e.Value))" />
@@ -88,6 +88,15 @@
                         <p class="sp-tom">Ingen kategorier. Legg dem inn under Oppsett → Priser.</p>
                     }
                 </div>
+                @if (MinPerRunde > 0)
+                {
+                    @* Estimert tid ut fra antall × tid per stk. fra Oppsett → Priser. *@
+                    <div class="sp-tid">
+                        <Icon Name="clock" />
+                        <span>Estimert tid per servicerunde: <b>@TidTekst(MinPerRunde)</b></span>
+                        <span class="sp-tid-ar">Per år (@RunderTekst(b.Runder).ToLowerInvariant()): <b>@TidTekst(MinPerRunde * b.Runder)</b></span>
+                    </div>
+                }
                 @if (Kategorier.Any(k => k.Antall > 0))
                 {
                     <div class="sp-under">
@@ -166,6 +175,12 @@
     private bool _visMeny;
 
     private List<ServiceavtaleLinje> Kategorier => _linjer.Where(l => !l.ErTillegg).OrderBy(l => l.Rekkefolge).ThenBy(l => l.Id).ToList();
+    // Tid per stk.: på linjen, ellers fra kategorien med samme navn i Oppsett.
+    private Dictionary<string, int?> _malMinutter = [];
+    private int? MinFor(ServiceavtaleLinje k) => k.Minutter ?? _malMinutter.GetValueOrDefault(k.Navn.Trim());
+    private int MinPerRunde => (int)Math.Round(Kategorier.Sum(k => k.Antall * (MinFor(k) ?? 0)));
+    private static string TidTekst(int min) => min < 60 ? $"{min} min" : min % 60 == 0 ? $"{min / 60} t" : $"{min / 60} t {min % 60} min";
+
     private List<ServiceavtaleLinje> Tillegg => _linjer.Where(l => l.ErTillegg).OrderBy(l => l.Rekkefolge).ThenBy(l => l.Id).ToList();
     private ServiceavtaleAntall.Beregning Beregning => ServiceavtaleAntall.Beregn(_prosjekt!, _linjer);
 
@@ -178,6 +193,8 @@
         _lastet = ProsjektId;
         _prosjekt = await Db.Prosjekter.FirstOrDefaultAsync(p => p.Id == ProsjektId);
         _linjer = await Db.ServiceavtaleLinjer.Where(l => l.ProsjektId == ProsjektId).ToListAsync();
+        _malMinutter = (await Db.ServicePrisKategorier.AsNoTracking().Select(k => new { k.Navn, k.Minutter }).ToListAsync())
+            .GroupBy(k => k.Navn.Trim()).ToDictionary(g => g.Key, g => g.First().Minutter);
         _tilleggMaler = await Db.ServiceTilleggMaler.AsNoTracking().OrderBy(m => m.Rekkefolge).ThenBy(m => m.Id).ToListAsync();
         if (_prosjekt is not null && _linjer.Count == 0)
         {

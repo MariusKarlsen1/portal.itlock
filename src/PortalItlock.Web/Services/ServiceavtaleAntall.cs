@@ -196,7 +196,7 @@ public static class ServiceavtaleAntall
         foreach (var k in kat)
         {
             var ant = antall is not null && KategoriType(k.Type, k.Navn) is { } kt ? antall.GetValueOrDefault(kt) : 0;
-            linjer.Add(new ServiceavtaleLinje { ProsjektId = prosjektId, Navn = k.Navn, Beskrivelse = k.Beskrivelse, Pris = k.Pris, StandardPris = k.Pris, Antall = ant, Rekkefolge = r++ });
+            linjer.Add(new ServiceavtaleLinje { ProsjektId = prosjektId, Navn = k.Navn, Beskrivelse = k.Beskrivelse, Pris = k.Pris, StandardPris = k.Pris, Minutter = k.Minutter, Antall = ant, Rekkefolge = r++ });
         }
         return linjer;
     }

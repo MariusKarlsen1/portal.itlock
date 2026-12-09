@@ -15,6 +15,21 @@ public static class Oppdateringer
 
     public static readonly IReadOnlyList<Versjon> Alle =
     [
+        new("1.39", new DateOnly(2026, 12, 9),
+        [
+            new(Type.Nytt, "receipt", "Ordren på arbeidsordren", "Oversikten viser Jobben og Ordren side om side, med tilbud, sum og DB, ordrebekreftelse og alle montørene samlet."),
+            new(Type.Nytt, "calendar", "Legg i kalender fra ordren", "Uten dato: «Legg i kalender». Med dato: «Åpne i kalender» rett på riktig dag."),
+            new(Type.Nytt, "trend-up", "Prisøkning på varer i tilbud", "Legg f.eks. 5 % på innpris og veiledende pris for jobber som skal gjøres neste år."),
+            new(Type.Nytt, "clock", "Tidsestimat fra arbeidsordre/prosjekt", "Velg på tilbudet hvilken montasjetid varene skal gi. Tilbud fra Tilbud service bruker arbeidsordre-tiden."),
+            new(Type.Nytt, "map-pin", "Adresse på tilbudet", "Fyll inn adressen, så foreslås km tur/retur til kjøringen."),
+            new(Type.Nytt, "mail", "E-post når en akonto er klar", "Prosjektlederen får beskjed når milepælen er nådd eller datoen passert."),
+            new(Type.Nytt, "clock", "Tid per servicekategori", "Legg inn minutter per stk. under Oppsett, så ser du hvor lang tid servicen tar per runde og per år."),
+            new(Type.Nytt, "lock", "Rediger nøkler i låsplanen", "Trykk på nøkkelen for å endre K-nummer, navn, materiale og antall."),
+            new(Type.Nytt, "door", "Dørfunksjoner på opsjon", "Velg hvilke dørfunksjoner døren får med opsjonen. De legges på døren når opsjonen tas inn."),
+            new(Type.Bedre, "printer", "Skriv ut plantegning", "Alle dører er med, eller velg egendefinerte dører. Dørene som ikke er valgt, vises ikke."),
+            new(Type.Bedre, "edit", "Opprettet av på ordrer", "Ordren viser hvem som laget den, som på tilbud."),
+            new(Type.Fikset, "receipt", "Riktig organisasjon på PDF-er", "Firmanavn, bunntekst og logo kommer fra organisasjonen du er inne på. Lagret tilbuds-PDF kan slettes og lages på nytt."),
+        ]),
         new("1.38", new DateOnly(2026, 12, 9),
         [
             new(Type.Nytt, "receipt", "Salgsordre og arbeidsordre", "Velg ved «Ny ordre». Salgsordre er bare varer som leveres eller hentes, uten montør, timer og sluttrapport."),

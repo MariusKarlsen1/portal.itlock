@@ -2525,6 +2525,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<DateTime>("OpprettetDato")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("OpsjonFunksjonIder")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PakkeFunksjonIder")
                         .HasColumnType("TEXT");
 
@@ -6281,6 +6284,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<decimal?>("InnestaaendeProsent")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("KlarVarslet")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Milepael")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -7191,6 +7197,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Beskrivelse")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("Minutter")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Navn")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -7384,6 +7393,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("ErTillegg")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Minutter")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Navn")
@@ -8291,6 +8303,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<int>("PrisType")
                         .HasColumnType("INTEGER");
+
+                    b.Property<decimal?>("PrisokningProsent")
+                        .HasColumnType("TEXT");
 
                     b.Property<decimal>("Prosentsats")
                         .HasColumnType("TEXT");

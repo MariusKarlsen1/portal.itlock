@@ -46,6 +46,10 @@ public class Tilbud
     // Montasjetid fra varene: true = prosjekt-tiden, false = arbeidsordre-tiden.
     // Null = som før: arbeidsordre på servicetilbud, prosjekt ellers.
     public bool? TidFraProsjekt { get; set; }
+
+    // Prisøkning i prosent lagt på innpris og veiledende pris for alle varene
+    // (f.eks. for jobber neste år). Null = ingen.
+    public decimal? PrisokningProsent { get; set; }
     public string? ByggetrinnFilter { get; set; }
 
     // Egendefinerte dører: kommaliste med dør-id-er tilbudet gjelder. null = alle
