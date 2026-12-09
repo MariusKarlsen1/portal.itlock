@@ -37,10 +37,10 @@ public sealed class OkonomiOverforing(
 
     public Task<(bool Ok, string? Feilmelding)> SendArbeidsordreAsync(int arbeidsordreId,
         TripletexOverforingsType type = TripletexOverforingsType.AlleLinjer, decimal? akontoBelop = null,
-        string? akontoKommentar = null, CancellationToken ct = default) =>
+        string? akontoKommentar = null, CancellationToken ct = default, decimal akontoInnestaaende = 0) =>
         BrukerPowerOffice()
-            ? PowerOffice().SendArbeidsordreAsync(arbeidsordreId, type, akontoBelop, akontoKommentar, ct)
-            : Tripletex().PushArbeidsordreTilTripletexAsync(arbeidsordreId, type, akontoBelop, akontoKommentar, ct);
+            ? PowerOffice().SendArbeidsordreAsync(arbeidsordreId, type, akontoBelop, akontoKommentar, ct, akontoInnestaaende)
+            : Tripletex().PushArbeidsordreTilTripletexAsync(arbeidsordreId, type, akontoBelop, akontoKommentar, ct, akontoInnestaaende);
 
     public Task<(bool Ok, string? Feilmelding)> SendAkontoAsync(int akontoId, decimal belop, decimal innestaaende = 0, CancellationToken ct = default) =>
         BrukerPowerOffice()

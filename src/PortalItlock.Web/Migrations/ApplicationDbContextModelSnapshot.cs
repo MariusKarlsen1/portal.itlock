@@ -224,6 +224,18 @@ namespace PortalItlock.Web.Migrations
                     b.Property<DateTime>("OpprettetDato")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("OrdreimportDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("OverfortBelop")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("OverfortInnestaaende")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("OverfortSomAkonto")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("PlanlagtDato")
                         .HasColumnType("TEXT");
 

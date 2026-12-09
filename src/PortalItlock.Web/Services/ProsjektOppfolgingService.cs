@@ -137,7 +137,8 @@ public class ProsjektOppfolgingService(ApplicationDbContext db, ProsjektOkonomiS
             var pAo = fakturerteAo.Where(a => a.ProsjektId == pid).Select(a => new
             {
                 Dato = a.FakturertDato ?? a.TripletexOrdreSendtDato,
-                Belop = ArbeidsordreOkonomiBeregner.BeregnLinjer(a, koder).Sum(l => l.Belop)
+                // Det som faktisk ble overført (akonto/sluttfaktura), ellers hele ordren.
+                Belop = a.OverfortBelop ?? ArbeidsordreOkonomiBeregner.BeregnLinjer(a, koder).Sum(l => l.Belop)
             }).ToList();
 
             // Akontoer: beløp fra prosent av kontrakten. Klar når milepælen er

@@ -228,6 +228,18 @@ public static class ArbeidsordreOkonomiBeregner
     // prosjektlederen, den som laget prosjektet, eller den som ferdigmeldte.
     // «Referanse» på ordren i regnskapssystemet: kundens bestillingsnummer og
     // referanse når de er fylt inn, ellers kontaktpersonen som før.
+    // «Kommentar til kunde» på ordren: det som står i Bestillingsnr. (AO-nr.)
+    // under Rediger. Eldre ordre kan ha en egen kommentar lagret.
+    public static string? KommentarTilKunde(Arbeidsordre ordre)
+    {
+        static string? Tom(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+        return Tom(ordre.Bestillingsnummer) ?? Tom(ordre.KommentarTilKunde);
+    }
+
+    // Kundens referanse slik den står under Rediger, ellers kontaktpersonen.
+    public static string? KundensReferanse(Arbeidsordre ordre) =>
+        string.IsNullOrWhiteSpace(ordre.Referanse) ? TripletexReferanse(ordre) : ordre.Referanse.Trim();
+
     public static string? OrdreReferanse(Arbeidsordre ordre)
     {
         static string? Tom(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

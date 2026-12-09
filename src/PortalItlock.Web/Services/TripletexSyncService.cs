@@ -18,7 +18,9 @@ public enum TripletexOverforingsType
 {
     AlleLinjer,
     KunSum,
-    Akonto
+    Akonto,
+    // Resten av ordren, med fradrag for akontoer som er fakturert på prosjektet.
+    Sluttfaktura
 }
 
 public sealed class TripletexSyncService(ApplicationDbContext db, TripletexService tripletex)
@@ -362,7 +364,8 @@ public sealed class TripletexSyncService(ApplicationDbContext db, TripletexServi
         TripletexOverforingsType type = TripletexOverforingsType.AlleLinjer,
         decimal? akontoBelop = null,
         string? akontoKommentar = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        decimal akontoInnestaaende = 0)
     {
         var ordre = await db.Arbeidsordre
             .Include(a => a.Kunde)
@@ -413,50 +416,19 @@ public sealed class TripletexSyncService(ApplicationDbContext db, TripletexServi
         // skal med, om kun totalsummen skal overføres som én linje, eller om
         // dette er en akontofakturering med et manuelt beløp/kommentar.
         var koder = await db.PrisKoder.AsNoTracking().ToListAsync(ct);
-        List<TripletexService.OrdreLinjeInput> linjer;
-        if (type == TripletexOverforingsType.Akonto)
+        var tidligere = type == TripletexOverforingsType.Sluttfaktura
+            ? await OverforingBeregner.TidligereAkontoerAsync(db, ordre, ct)
+            : [];
+        var (linjer, linjeFeil) = ByggOrdrelinjer(ordre, koder, type, akontoBelop, akontoKommentar, akontoInnestaaende, tidligere);
+        if (linjeFeil is not null)
         {
-            if (akontoBelop is null or <= 0)
-            {
-                ordre.TripletexOrdreFeil = "Akonto krever et beløp større enn 0.";
-                await db.SaveChangesAsync(ct);
-                return (false, ordre.TripletexOrdreFeil);
-            }
-
-            var navn = string.IsNullOrWhiteSpace(akontoKommentar) ? "Akonto" : $"Akonto - {akontoKommentar}";
-            linjer = [new TripletexService.OrdreLinjeInput(navn, 1, akontoBelop.Value)];
-        }
-        else if (type == TripletexOverforingsType.KunSum)
-        {
-            // Iht. tilbud: én linje med summen, som viser til tilbudet.
-            var sum = ArbeidsordreOkonomiBeregner.BeregnLinjer(ordre, koder).Sum(l => l.Belop);
-            var navn = ordre.Tilbud is { } tb
-                ? $"Iht. tilbud #{tb.Id} - {tb.Tittel}"
-                : ordre.Prosjekt?.Navn ?? ordre.Tittel;
-            linjer = [new TripletexService.OrdreLinjeInput(navn, 1, sum)];
-        }
-        else
-        {
-            linjer = ArbeidsordreOkonomiBeregner.BeregnLinjer(ordre, koder)
-                .Select(l =>
-                {
-                    if (l.Varenummer is not null)
-                    {
-                        return new TripletexService.OrdreLinjeInput(l.Navn, l.Antall, l.Antall == 0 ? 0 : l.Belop / l.Antall, l.Varenummer);
-                    }
-                    var t = ArbeidsordreOkonomiBeregner.TripletexLinje(l);
-                    // Varer med produktkode kobles til (eller opprettes som) varen i Tripletex.
-                    if (!string.IsNullOrWhiteSpace(l.Produktkode))
-                    {
-                        return new TripletexService.OrdreLinjeInput(ArbeidsordreOkonomiBeregner.NavnUtenKode(l), l.Antall, t.Enhetspris, l.Produktkode.Trim(), t.Innpris, t.RabattProsent);
-                    }
-                    return new TripletexService.OrdreLinjeInput(t.Beskrivelse, l.Antall, t.Enhetspris, null, t.Innpris, t.RabattProsent);
-                })
-                .ToList();
+            ordre.TripletexOrdreFeil = linjeFeil;
+            await db.SaveChangesAsync(ct);
+            return (false, linjeFeil);
         }
 
         var (ordreId, ordreNummer, ordreFeil) = await tripletex.OpprettOrdreAsync(
-            tripletexKundeId, ArbeidsordreOkonomiBeregner.OrdreReferanse(ordre), linjer, ct, ordre.KommentarTilKunde,
+            tripletexKundeId, ArbeidsordreOkonomiBeregner.OrdreReferanse(ordre), linjer, ct, ArbeidsordreOkonomiBeregner.KommentarTilKunde(ordre),
             kundeKontakt: ArbeidsordreOkonomiBeregner.TripletexReferanse(ordre),
             varKontakt: ArbeidsordreOkonomiBeregner.TripletexVarKontakt(ordre));
 
@@ -471,8 +443,77 @@ public sealed class TripletexSyncService(ApplicationDbContext db, TripletexServi
         ordre.TripletexOrdreNummer = ordreNummer;
         ordre.TripletexOrdreSendtDato = DateTime.Now;
         ordre.TripletexOrdreFeil = null;
+        MerkOverfort(ordre, type, linjer.Sum(l => l.Antall * l.EnhetsprisEksMva * (1 - l.RabattProsent / 100m)), akontoInnestaaende);
         await db.SaveChangesAsync(ct);
         return (true, null);
+    }
+
+    // Husker hva som ble overført, så senere sluttfakturaer og prosjektøkonomien
+    // regner med riktig beløp.
+    public static void MerkOverfort(Arbeidsordre ordre, TripletexOverforingsType type, decimal netto, decimal innestaaende)
+    {
+        ordre.OverfortSomAkonto = type == TripletexOverforingsType.Akonto;
+        ordre.OverfortBelop = Math.Round(netto, 2);
+        ordre.OverfortInnestaaende = type == TripletexOverforingsType.Akonto && innestaaende > 0 ? innestaaende : null;
+    }
+
+    // Ordrelinjene slik de sendes til Tripletex. Brukes også av importfilen
+    // (TripletexOrdreCsvService), så fil og sending alltid blir like.
+    // akontoBelop er akontoen før innestående; linjen får beløpet etter.
+    public static (List<TripletexService.OrdreLinjeInput> Linjer, string? Feil) ByggOrdrelinjer(
+        Arbeidsordre ordre, IReadOnlyList<PrisKode> koder, TripletexOverforingsType type,
+        decimal? akontoBelop, string? akontoKommentar, decimal akontoInnestaaende, IReadOnlyList<TidligereAkonto> tidligere)
+    {
+        if (type == TripletexOverforingsType.Akonto)
+        {
+            if (akontoBelop is null or <= 0 || akontoBelop.Value - akontoInnestaaende <= 0)
+            {
+                return ([], "Akonto krever et beløp større enn 0.");
+            }
+
+            var navn = OverforingBeregner.AkontoTekst(akontoKommentar, akontoBelop.Value, akontoInnestaaende);
+            return ([new TripletexService.OrdreLinjeInput(navn, 1, akontoBelop.Value - akontoInnestaaende)], null);
+        }
+
+        if (type == TripletexOverforingsType.KunSum)
+        {
+            // Iht. tilbud: én linje med summen, som viser til tilbudet.
+            var sum = ArbeidsordreOkonomiBeregner.BeregnLinjer(ordre, koder).Sum(l => l.Belop);
+            return ([new TripletexService.OrdreLinjeInput(OverforingBeregner.SumTekst(ordre), 1, sum)], null);
+        }
+
+        if (type == TripletexOverforingsType.Sluttfaktura)
+        {
+            if (tidligere.Count == 0)
+            {
+                return ([], "Ingen akonto er fakturert på prosjektet, så det er ingenting å trekke fra. Velg «Iht. tilbud» eller «Alle linjer».");
+            }
+            var sum = ArbeidsordreOkonomiBeregner.BeregnLinjer(ordre, koder).Sum(l => l.Belop);
+            if (sum - tidligere.Sum(a => a.Fakturert) <= 0)
+            {
+                return ([], "Akontoene som er fakturert er like store som eller større enn ordren. Det er ingenting igjen å fakturere.");
+            }
+            return (OverforingBeregner.SluttfakturaLinjer(ordre, sum, tidligere)
+                .Select(l => new TripletexService.OrdreLinjeInput(l.Tekst, 1, l.Belop)).ToList(), null);
+        }
+
+        var linjer = ArbeidsordreOkonomiBeregner.BeregnLinjer(ordre, koder)
+            .Select(l =>
+            {
+                if (l.Varenummer is not null)
+                {
+                    return new TripletexService.OrdreLinjeInput(l.Navn, l.Antall, l.Antall == 0 ? 0 : l.Belop / l.Antall, l.Varenummer);
+                }
+                var t = ArbeidsordreOkonomiBeregner.TripletexLinje(l);
+                // Varer med produktkode kobles til (eller opprettes som) varen i Tripletex.
+                if (!string.IsNullOrWhiteSpace(l.Produktkode))
+                {
+                    return new TripletexService.OrdreLinjeInput(ArbeidsordreOkonomiBeregner.NavnUtenKode(l), l.Antall, t.Enhetspris, l.Produktkode.Trim(), t.Innpris, t.RabattProsent);
+                }
+                return new TripletexService.OrdreLinjeInput(t.Beskrivelse, l.Antall, t.Enhetspris, null, t.Innpris, t.RabattProsent);
+            })
+            .ToList();
+        return (linjer, null);
     }
 
     public sealed record FakturertResultat(int ArbeidsordreFakturert, int AkontoerBetalt, string? Feil);

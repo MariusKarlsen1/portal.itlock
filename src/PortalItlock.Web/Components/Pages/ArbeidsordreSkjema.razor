@@ -21,6 +21,7 @@
 @inject OkonomiOverforing Overforing
 @inject OrdrebekreftelsePdfService OrdrebekreftelsePdf
 @inject TripletexService Tripletex
+@inject TripletexOrdreCsvService OrdreCsv
 @inject PortalItlock.Web.Services.OkonomisystemService Okonomi
 @inject TilleggsmodulService Tilleggsmoduler
 @inject PlukkService PlukkSvc
@@ -1587,6 +1588,7 @@ else if (_ordre is not null)
                 {
                     _ordre.FullfortDato is { } fd ? $"Ferdigmeldt {fd:dd.MM.yyyy}{(_ordre.FullfortAvBruker is null ? "" : $" av {_ordre.FullfortAvBruker.Navn}")}" : null,
                     _ordre.TripletexOrdreId is not null ? $"Tripletex #{_ordre.TripletexOrdreNummer}" : _ordre.PowerOfficeOrdreId is not null ? $"PowerOffice ordre {_ordre.TripletexOrdreNummer}" : null,
+                    _ordre.OrdreimportDato is { } oi ? $"importfil lastet ned {oi:dd.MM.yyyy}" : null,
                     _ordre.DokumentasjonEpostSendtDato.HasValue ? "rapport sendt til kunden" : null,
                     _ordre.Status == ArbeidsordreStatus.Fakturert ? $"fakturert {_ordre.FakturertDato:dd.MM.yyyy}" : null
                 }.Where(s => s is not null))
@@ -1614,54 +1616,129 @@ else if (_ordre is not null)
         @if (_visFerdigmeldModal)
         {
             <div class="ferdigmeld-modal-overlay" @onclick="@(() => _visFerdigmeldModal = false)">
-                <div class="ferdigmeld-modal" @onclick:stopPropagation="true">
-                    <h3>Overføring til @Okonomi.Navn</h3>
-                    <p class="section-hint">Velg hvordan arbeidsordren skal overføres til @Okonomi.Navn som ordre klar for fakturering.</p>
-
-                    <label class="ferdigmeld-valg">
-                        <input type="radio" name="overforingstype" checked="@(_valgtOverforingsType == TripletexOverforingsType.AlleLinjer)"
-                               @onchange="@(() => _valgtOverforingsType = TripletexOverforingsType.AlleLinjer)" />
-                        <span>Alle varelinjer<br /><small>Hver vare med varenummer, antall, innkjøpspris og pris, pluss montasje og timer. Linjer priset med rabatt på veiledende viser rabatt %, de andre bare prisen.</small></span>
-                    </label>
-                    <label class="ferdigmeld-valg">
-                        <input type="radio" name="overforingstype" checked="@(_valgtOverforingsType == TripletexOverforingsType.KunSum)"
-                               @onchange="@(() => _valgtOverforingsType = TripletexOverforingsType.KunSum)" />
-                        <span>Iht. tilbud, kun sum<br /><small>@(_ordre?.TilbudId is int tid && _tilbudTittel is { } tt ? $"Én linje «Iht. tilbud #{tid} - {tt}» med totalsummen." : "Én linje med prosjektnavn og totalsum.")</small></span>
-                    </label>
-                    <label class="ferdigmeld-valg">
-                        <input type="radio" name="overforingstype" checked="@(_valgtOverforingsType == TripletexOverforingsType.Akonto)"
-                               @onchange="@(() => _valgtOverforingsType = TripletexOverforingsType.Akonto)" />
-                        <span>Akonto<br /><small>Manuelt beløp og kommentar.</small></span>
-                    </label>
-
-                    <div class="ferdigmeld-akonto-felt">
-                        <label>
-                            Referanse
-                            <input value="@(ArbeidsordreOkonomiBeregner.TripletexReferanse(_ordre!) ?? "")" placeholder="Ingen kontaktperson valgt" readonly />
-                        </label>
-                        <label>
-                            Kommentar til kunde
-                            <input @bind="_ordre!.KommentarTilKunde" maxlength="500" placeholder="F.eks. bestillingsnummer fakturaen skal merkes med" />
-                        </label>
+                <div class="ferdigmeld-modal fm" @onclick:stopPropagation="true">
+                    <div class="fm-hode">
+                        <div>
+                            <h3>@(Overforing.KanSende ? $"Send til {Okonomi.Navn}" : "Ferdigmeld ordren")</h3>
+                            <div class="fm-under">@_ordre!.Tittel · @(_ordre.Kunde?.Navn ?? _ordre.Prosjekt?.Kunde?.Navn ?? "Ingen kunde")</div>
+                        </div>
+                        <button type="button" class="fm-x" aria-label="Lukk" @onclick="@(() => _visFerdigmeldModal = false)">×</button>
                     </div>
 
-                    @if (_valgtOverforingsType == TripletexOverforingsType.Akonto)
+                    @if (!Overforing.KanSende)
                     {
-                        <div class="ferdigmeld-akonto-felt">
-                            <label>
-                                Beløp (eks. mva)
-                                <input type="number" step="0.01" @bind="_akontoBelop" />
-                            </label>
-                            <label>
-                                Kommentar
-                                <input @bind="_akontoKommentar" placeholder="F.eks. Akonto nr. 1" />
-                            </label>
+                        <p class="fm-info">Økonomisystemet er ikke koblet til ennå. Velg hvordan ordren skal faktureres, og bruk <b>Ordreimport</b> for å lage en fil du importerer i Tripletex.</p>
+                    }
+
+                    <div class="fm-liste">
+                        @foreach (var v in FmValgListe())
+                        {
+                            var valgt = _valgtOverforingsType == v.Type;
+                            <button type="button" class="fm-valg @(valgt ? "pa" : "")" @onclick="@(() => FmVelg(v.Type))">
+                                <span class="fm-r"></span>
+                                <span class="fm-tekst">
+                                    <b>@v.Tittel</b>@if (v.Type == _fmAnbefalt) {<span class="fm-merke">Anbefalt</span>}
+                                    <small>@v.Tekst</small>
+                                </span>
+                                <span class="fm-sum">@(v.Sum is { } vs ? FmKr(vs) : "")</span>
+                            </button>
+                            @if (valgt && v.Type == TripletexOverforingsType.Akonto)
+                            {
+                                <div class="fm-inn">
+                                    <div class="fm-to">
+                                        <label>
+                                            <span class="fm-felthode">Akonto
+                                                <span class="fm-enhet">
+                                                    <button type="button" class="@(_fmProsent ? "pa" : "")" @onclick="@(() => FmSettEnhet(true))">%</button>
+                                                    <button type="button" class="@(_fmProsent ? "" : "pa")" @onclick="@(() => FmSettEnhet(false))">kr</button>
+                                                </span>
+                                            </span>
+                                            <input type="number" min="0" step="@(_fmProsent ? "1" : "100")" @bind="_fmAkontoVerdi" @bind:event="oninput"
+                                                   placeholder="@(_fmProsent ? "F.eks. 40" : "Beløp eks. mva")" />
+                                        </label>
+                                        <label>
+                                            Innestående %
+                                            <input type="number" min="0" max="100" step="1" @bind="_fmInnProsent" @bind:event="oninput" />
+                                        </label>
+                                    </div>
+                                    <label class="fm-hel">
+                                        Tekst på linjen
+                                        <input @bind="_akontoKommentar" maxlength="200" placeholder="F.eks. Akonto 2 – montasje blokk B" />
+                                    </label>
+                                    @if (FmBrutto > 0)
+                                    {
+                                        <div class="fm-reg">
+                                            <div><span>Akonto@(_fmOrdreSum > 0 ? $" · {FmBrutto / _fmOrdreSum * 100:0.#} % av ordren" : "")</span><b>@FmKr(FmBrutto)</b></div>
+                                            @if (FmInn > 0)
+                                            {
+                                                <div class="fm-minus"><span>Innestående @(_fmInnProsent.ToString("0.#")) % holdes tilbake</span><b>− @FmKr(FmInn)</b></div>
+                                            }
+                                            <div class="fm-tot"><span>Til fakturering nå</span><b>@FmKr(FmBrutto - FmInn)</b></div>
+                                            @if (FmInn > 0 || _fmTidligere.Any(a => a.Innestaaende > 0))
+                                            {
+                                                <div><span>Samlet innestående etter denne</span><b>@FmKr(_fmTidligere.Sum(a => a.Innestaaende) + FmInn)</b></div>
+                                            }
+                                            @if (_fmInnProsent > 20)
+                                            {
+                                                <div class="fm-adv"><span>Innestående over 20 % er uvanlig høyt. Sjekk avtalen.</span></div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            else if (valgt && v.Type == TripletexOverforingsType.Sluttfaktura)
+                            {
+                                <div class="fm-inn">
+                                    <div class="fm-reg">
+                                        <div><span>@(_ordre.TilbudId is int tid ? $"Iht. tilbud #{tid}" : "Ordresum")</span><b>@FmKr(_fmOrdreSum)</b></div>
+                                        @foreach (var a in _fmTidligere)
+                                        {
+                                            <div class="fm-minus"><span>Fratrekk @a.Tekst@(a.Dato is { } d ? $" ({d:dd.MM.yyyy})" : "")</span><b>− @FmKr(a.Fakturert)</b></div>
+                                        }
+                                        <div class="fm-tot"><span>Sluttfaktura</span><b>@FmKr(_fmOrdreSum - FmTidligereFakturert)</b></div>
+                                        @if (_fmTidligere.Sum(a => a.Innestaaende) is > 0m and var frigis)
+                                        {
+                                            <div class="fm-pluss"><span>Herav innestående som frigis</span><b>@FmKr(frigis)</b></div>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
+
+                    @if (_fmTidligere.Count > 0 && _valgtOverforingsType is TripletexOverforingsType.AlleLinjer or TripletexOverforingsType.KunSum)
+                    {
+                        <div class="fm-varsel">
+                            Akonto på @FmKr(FmTidligereFakturert) er allerede fakturert på prosjektet. Dette valget sender hele beløpet på nytt.
+                            @if (FmKanSluttfaktura)
+                            {
+                                <button type="button" @onclick="@(() => FmVelg(TripletexOverforingsType.Sluttfaktura))">Bytt til sluttfaktura</button>
+                            }
                         </div>
                     }
 
-                    <div class="ferdigmeld-modal-actions">
+                    <div class="fm-fakta">
+                        <div><span>Referanse</span><b>@(ArbeidsordreOkonomiBeregner.KundensReferanse(_ordre) ?? "Ikke satt")</b></div>
+                        <div><span>Kommentar til kunde</span><b>@(ArbeidsordreOkonomiBeregner.KommentarTilKunde(_ordre) ?? "Ikke satt")</b></div>
+                        <small>Fylles inn under Rediger (Referanse og Bestillingsnr.).</small>
+                    </div>
+
+                    @if (_ordre.OrdreimportDato is { } imp)
+                    {
+                        <p class="fm-info">Importfil ble lastet ned @imp.ToString("dd.MM.yyyy 'kl.' HH:mm"). Importer bare én av filene i Tripletex.</p>
+                    }
+                    @if (!string.IsNullOrEmpty(_fmFeil))
+                    {
+                        <p class="form-error">@_fmFeil</p>
+                    }
+
+                    <div class="ferdigmeld-modal-actions fm-fot">
+                        <button type="button" class="cancel-button fm-imp" title="Last ned en fil du importerer i Tripletex under Ordre" @onclick="Ordreimport"><Icon Name="download" />Ordreimport</button>
+                        <span class="fm-luft"></span>
                         <button type="button" class="cancel-button" @onclick="@(() => _visFerdigmeldModal = false)">Avbryt</button>
-                        <button type="button" class="save-button" @onclick="BekreftFerdigmeld">Bekreft og ferdigmeld</button>
+                        <button type="button" class="save-button" @onclick="BekreftFerdigmeld">
+                            @(Overforing.KanSende ? $"Send til {Okonomi.Navn} · {FmKr(FmSendBelop)}" : "Ferdigmeld")
+                        </button>
                     </div>
                 </div>
             </div>
@@ -2268,8 +2345,141 @@ else if (_ordre is not null)
     private bool _visFerdigmeldModal;
     private bool _erRetryModus;
     private TripletexOverforingsType _valgtOverforingsType = TripletexOverforingsType.AlleLinjer;
-    private decimal? _akontoBelop;
     private string _akontoKommentar = "";
+
+    // ---------- Dialogen «Send til økonomisystemet» ----------
+    private bool _fmProsent = true;
+    private decimal? _fmAkontoVerdi;
+    private decimal _fmInnProsent;
+    private decimal _fmOrdreSum;
+    private List<TidligereAkonto> _fmTidligere = [];
+    private TripletexOverforingsType _fmAnbefalt;
+    private string? _fmFeil;
+    private static readonly CultureInfo FmNb = CultureInfo.GetCultureInfo("nb-NO");
+
+    private static string FmKr(decimal v) => v.ToString("N0", FmNb) + " kr";
+    private decimal FmBrutto => _fmAkontoVerdi is not { } v || v <= 0 ? 0 : _fmProsent ? Math.Round(_fmOrdreSum * v / 100m, 0) : v;
+    private decimal FmInn => OverforingBeregner.Innestaaende(FmBrutto, _fmInnProsent);
+    private decimal FmTidligereFakturert => _fmTidligere.Sum(a => a.Fakturert);
+    // Sluttfaktura gir bare mening når akonto er fakturert og noe gjenstår.
+    private bool FmKanSluttfaktura => _fmTidligere.Count > 0 && _fmOrdreSum - FmTidligereFakturert > 0;
+    private decimal FmSendBelop => _valgtOverforingsType switch
+    {
+        TripletexOverforingsType.Akonto => FmBrutto - FmInn,
+        TripletexOverforingsType.Sluttfaktura => _fmOrdreSum - FmTidligereFakturert,
+        _ => _fmOrdreSum,
+    };
+    private decimal? FmAkontoBelop => _valgtOverforingsType == TripletexOverforingsType.Akonto ? FmBrutto : null;
+    private decimal FmAkontoInn => _valgtOverforingsType == TripletexOverforingsType.Akonto ? FmInn : 0;
+
+    private IEnumerable<(TripletexOverforingsType Type, string Tittel, string Tekst, decimal? Sum)> FmValgListe()
+    {
+        yield return (TripletexOverforingsType.AlleLinjer, "Alle linjer", "Hver vare, timer og kjøring", _fmOrdreSum);
+        yield return (TripletexOverforingsType.KunSum, _ordre?.TilbudId is null ? "Én linje med sum" : "Iht. tilbud",
+            _ordre?.TilbudId is int tid && _tilbudTittel is { } tt ? $"Én linje: «Iht. tilbud #{tid} - {tt}»" : "Én linje med totalsummen", _fmOrdreSum);
+        yield return (TripletexOverforingsType.Akonto, _fmTidligere.Count > 0 ? $"Akonto {_fmTidligere.Count + 1}" : "Akonto",
+            _fmTidligere.Count > 0 ? $"{_fmTidligere.Count} akonto er fakturert før" : "Del av beløpet nå, med innestående",
+            FmBrutto > 0 ? FmBrutto - FmInn : null);
+        if (FmKanSluttfaktura)
+        {
+            yield return (TripletexOverforingsType.Sluttfaktura, "Sluttfaktura", "Resten av ordren, akonto trekkes fra", _fmOrdreSum - FmTidligereFakturert);
+        }
+    }
+
+    private void FmVelg(TripletexOverforingsType type)
+    {
+        _valgtOverforingsType = type;
+        _fmFeil = null;
+    }
+
+    // Bytter mellom prosent og kroner uten å endre beløpet.
+    private void FmSettEnhet(bool prosent)
+    {
+        if (prosent == _fmProsent)
+        {
+            return;
+        }
+        var brutto = FmBrutto;
+        _fmProsent = prosent;
+        _fmAkontoVerdi = brutto <= 0 ? null : prosent ? (_fmOrdreSum > 0 ? Math.Round(brutto / _fmOrdreSum * 100m, 1) : null) : brutto;
+    }
+
+    private async Task FmForbered()
+    {
+        if (_prisKoder.Count == 0)
+        {
+            _prisKoder = await Db.PrisKoder.AsNoTracking().OrderBy(k => k.Rekkefolge).ThenBy(k => k.Kode).ToListAsync();
+        }
+        _fmOrdreSum = ArbeidsordreOkonomiBeregner.BeregnLinjer(_ordre!, _prisKoder).Sum(l => l.Belop);
+        _fmTidligere = await OverforingBeregner.TidligereAkontoerAsync(Db, _ordre!);
+        _fmInnProsent = await OverforingBeregner.InnestaaendeProsentAsync(Db, _ordre!.ProsjektId);
+        _fmAnbefalt = OverforingBeregner.Anbefalt(_ordre.TilbudId is not null, FmKanSluttfaktura);
+        _valgtOverforingsType = _fmAnbefalt;
+        _fmProsent = true;
+        _fmAkontoVerdi = null;
+        _akontoKommentar = "";
+        _fmFeil = null;
+    }
+
+    private string? FmValider()
+    {
+        if (_valgtOverforingsType == TripletexOverforingsType.Akonto && FmBrutto - FmInn <= 0)
+        {
+            return "Fyll inn hvor mye som skal faktureres som akonto.";
+        }
+        if (_valgtOverforingsType == TripletexOverforingsType.Akonto && _fmOrdreSum > 0 && FmBrutto > _fmOrdreSum - FmTidligereFakturert + 1)
+        {
+            return "Akontoen er større enn det som er igjen å fakturere på ordren.";
+        }
+        if (_valgtOverforingsType == TripletexOverforingsType.Sluttfaktura && _fmOrdreSum - FmTidligereFakturert <= 0)
+        {
+            return "Det er ingenting igjen å fakturere etter fradrag for akonto.";
+        }
+        return null;
+    }
+
+    // Lager importfilen til Tripletex med de samme linjene som Send ville sendt,
+    // ferdigmelder ordren og husker hva som ble overført.
+    private async Task Ordreimport()
+    {
+        if (!KanFerdigmelde || _ordre is null)
+        {
+            return;
+        }
+        if (FmValider() is { } ugyldig)
+        {
+            _fmFeil = ugyldig;
+            return;
+        }
+
+        await Db.SaveChangesAsync();
+        var (csv, feil) = await OrdreCsv.ArbeidsordreAsync(_ordre.Id, _valgtOverforingsType, FmAkontoBelop, _akontoKommentar, FmAkontoInn);
+        if (csv is null)
+        {
+            _fmFeil = feil;
+            return;
+        }
+
+        if (!_erRetryModus && _ordre.Status is not (ArbeidsordreStatus.Ferdig or ArbeidsordreStatus.Fakturert))
+        {
+            _ordre.Status = ArbeidsordreStatus.Ferdig;
+            _ordre.FullfortAvBrukerId = _naverendeBrukerId;
+            _ordre.FullfortAvBruker = _naverendeBruker;
+            _ordre.FullfortDato = DateTime.Now;
+        }
+        _ordre.OrdreimportDato = DateTime.Now;
+        TripletexSyncService.MerkOverfort(_ordre, _valgtOverforingsType, FmSendBelop, FmAkontoInn);
+        await Db.SaveChangesAsync();
+
+        var filnavn = $"Ordreimport {_ordre.Id} - {_ordre.Tittel} - {DateTime.Now:dd.MM.yyyy}.csv";
+        foreach (var ugyldigTegn in Path.GetInvalidFileNameChars())
+        {
+            filnavn = filnavn.Replace(ugyldigTegn, '-');
+        }
+        await JS.InvokeVoidAsync("rapport.lastNedCsv", filnavn, csv);
+        _visFerdigmeldModal = false;
+        _ferdigmeldtMelding = "Ordren er ferdigmeldt, og importfilen er lastet ned. Importer den i Tripletex under Ordre.";
+    }
     private string? _sjekklistePdfPreviewUrl;
     private string? _sjekklistePdfSavedMessage;
     private List<SjekklistePdf> _lagredeSjekklistePdfer = [];
@@ -3322,28 +3532,24 @@ else if (_ordre is not null)
     private async Task VisFerdigmeldValg()
     {
         _erRetryModus = false;
-        // Uten økonomisystem er det ingenting å velge: ferdigmeld med en gang.
-        if (!Overforing.KanSende)
+        // Montøren ferdigmelder til kontroll, uten priser og uten valg.
+        if (_naverendeRolle == BrukerRolle.Montor)
         {
             await BekreftFerdigmeld();
             return;
         }
 
-        _valgtOverforingsType = TripletexOverforingsType.AlleLinjer;
-        _akontoBelop = null;
-        _akontoKommentar = "";
+        await FmForbered();
         _visFerdigmeldModal = true;
     }
 
     // Vises når en tidligere overføring feilet (TripletexOrdreFeil er satt) -
     // ordren er allerede ferdigmeldt, så her prøves KUN selve Tripletex-
     // overføringen på nytt, uten å røre ferdigmeld-status/e-post igjen.
-    private void VisTripletexRetry()
+    private async Task VisTripletexRetry()
     {
         _erRetryModus = true;
-        _valgtOverforingsType = TripletexOverforingsType.AlleLinjer;
-        _akontoBelop = null;
-        _akontoKommentar = "";
+        await FmForbered();
         _visFerdigmeldModal = true;
     }
 
@@ -3351,6 +3557,12 @@ else if (_ordre is not null)
     {
         if (!KanFerdigmelde)
         {
+            return;
+        }
+
+        if (_visFerdigmeldModal && FmValider() is { } ugyldig)
+        {
+            _fmFeil = ugyldig;
             return;
         }
 
@@ -3378,7 +3590,7 @@ else if (_ordre is not null)
             {
                 await Db.SaveChangesAsync();
                 var (retryOk, retryFeil) = await Overforing.SendArbeidsordreAsync(
-                    _ordre!.Id, _valgtOverforingsType, _akontoBelop, _akontoKommentar);
+                    _ordre!.Id, _valgtOverforingsType, FmAkontoBelop, _akontoKommentar, default, FmAkontoInn);
                 // Feilen vises allerede i linjen over (TripletexOrdreFeil) med «Prøv på nytt».
                 _ferdigmeldtMelding = retryOk ? $"Sendt til {Okonomi.Navn}." : null;
             }
@@ -3407,7 +3619,7 @@ else if (_ordre is not null)
             try
             {
                 var (ok, feil) = await Overforing.SendArbeidsordreAsync(
-                    _ordre.Id, _valgtOverforingsType, _akontoBelop, _akontoKommentar);
+                    _ordre.Id, _valgtOverforingsType, FmAkontoBelop, _akontoKommentar, default, FmAkontoInn);
                 // Ved feil står årsaken i linjen over (TripletexOrdreFeil) med «Prøv på nytt».
                 _ferdigmeldtMelding = ok
                     ? _ferdigmeldtMelding + $" Sendt til {Okonomi.Navn}."

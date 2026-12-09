@@ -35,7 +35,8 @@ public sealed class PowerOfficeSyncService(ApplicationDbContext db, PowerOfficeS
         TripletexOverforingsType type = TripletexOverforingsType.AlleLinjer,
         decimal? akontoBelop = null,
         string? akontoKommentar = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        decimal akontoInnestaaende = 0)
     {
         if (!po.ErKonfigurert)
         {
@@ -47,7 +48,7 @@ public sealed class PowerOfficeSyncService(ApplicationDbContext db, PowerOfficeS
         await las.WaitAsync(ct);
         try
         {
-            return await SendArbeidsordreInternAsync(arbeidsordreId, type, akontoBelop, akontoKommentar, ct);
+            return await SendArbeidsordreInternAsync(arbeidsordreId, type, akontoBelop, akontoKommentar, akontoInnestaaende, ct);
         }
         finally
         {
@@ -56,7 +57,7 @@ public sealed class PowerOfficeSyncService(ApplicationDbContext db, PowerOfficeS
     }
 
     private async Task<(bool Ok, string? Feilmelding)> SendArbeidsordreInternAsync(
-        int arbeidsordreId, TripletexOverforingsType type, decimal? akontoBelop, string? akontoKommentar, CancellationToken ct)
+        int arbeidsordreId, TripletexOverforingsType type, decimal? akontoBelop, string? akontoKommentar, decimal akontoInnestaaende, CancellationToken ct)
     {
         var ordre = await db.Arbeidsordre
             .Include(a => a.Kunde)
@@ -92,25 +93,35 @@ public sealed class PowerOfficeSyncService(ApplicationDbContext db, PowerOfficeS
         var linjer = new List<PowerOfficeService.OrdreLinje>();
         var nyeVarer = new Dictionary<string, PowerOfficeService.VareInput>(StringComparer.OrdinalIgnoreCase);
 
-        if (!string.IsNullOrWhiteSpace(ordre.KommentarTilKunde))
+        if (!string.IsNullOrWhiteSpace(ordre.KommentarTilKunde)
+            && !string.Equals(ordre.KommentarTilKunde.Trim(), ordre.Bestillingsnummer?.Trim(), StringComparison.Ordinal))
         {
             linjer.Add(new(ordre.KommentarTilKunde.Trim(), 0, 0, Tekst: true));
         }
 
         if (type == TripletexOverforingsType.Akonto)
         {
-            if (akontoBelop is null or <= 0)
+            if (akontoBelop is null or <= 0 || akontoBelop.Value - akontoInnestaaende <= 0)
             {
                 return await FeilAsync(ordre, "Akonto krever et beløp større enn 0.", ct);
             }
-            var navn = string.IsNullOrWhiteSpace(akontoKommentar) ? "Akonto" : $"Akonto - {akontoKommentar}";
-            linjer.Add(new(navn, 1, akontoBelop.Value, DiverseKode));
+            linjer.Add(new(OverforingBeregner.AkontoTekst(akontoKommentar, akontoBelop.Value, akontoInnestaaende), 1,
+                akontoBelop.Value - akontoInnestaaende, DiverseKode));
         }
         else if (type == TripletexOverforingsType.KunSum)
         {
             var sum = ArbeidsordreOkonomiBeregner.BeregnLinjer(ordre, koder).Sum(l => l.Belop);
-            var navn = ordre.Tilbud is { } tb ? $"Iht. tilbud #{tb.Id} - {tb.Tittel}" : ordre.Prosjekt?.Navn ?? ordre.Tittel;
-            linjer.Add(new(navn, 1, sum, DiverseKode));
+            linjer.Add(new(OverforingBeregner.SumTekst(ordre), 1, sum, DiverseKode));
+        }
+        else if (type == TripletexOverforingsType.Sluttfaktura)
+        {
+            var tidligere = await OverforingBeregner.TidligereAkontoerAsync(db, ordre, ct);
+            var (tlinjer, tfeil) = TripletexSyncService.ByggOrdrelinjer(ordre, koder, type, null, null, 0, tidligere);
+            if (tfeil is not null)
+            {
+                return await FeilAsync(ordre, tfeil, ct);
+            }
+            linjer.AddRange(tlinjer.Select(l => new PowerOfficeService.OrdreLinje(l.Beskrivelse, l.Antall, l.EnhetsprisEksMva, DiverseKode)));
         }
         else
         {
@@ -169,6 +180,8 @@ public sealed class PowerOfficeSyncService(ApplicationDbContext db, PowerOfficeS
         ordre.TripletexOrdreNummer = opprettet.Nummer?.ToString();
         ordre.TripletexOrdreSendtDato = DateTime.Now;
         ordre.TripletexOrdreFeil = null;
+        TripletexSyncService.MerkOverfort(ordre, type,
+            linjer.Where(l => !l.Tekst).Sum(l => l.Antall * l.Enhetspris * (1 - l.RabattProsent / 100m)), akontoInnestaaende);
         await db.SaveChangesAsync(ct);
         return (true, null);
     }

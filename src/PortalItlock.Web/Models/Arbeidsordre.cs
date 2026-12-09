@@ -113,6 +113,16 @@ public class Arbeidsordre
     // organisasjonen bruker (se PowerOfficeSyncService).
     public Guid? PowerOfficeOrdreId { get; set; }
 
+    // Det som faktisk ble overført (sendt eller lagt i importfil): netto beløp
+    // eks. mva, og om det var en akonto med innestående. Brukes til å trekke
+    // fra tidligere akontoer når sluttfakturaen lages, og i prosjektøkonomien.
+    public bool OverfortSomAkonto { get; set; }
+    public decimal? OverfortBelop { get; set; }
+    public decimal? OverfortInnestaaende { get; set; }
+
+    // Når ordren sist ble lastet ned som importfil til Tripletex (Ordreimport).
+    public DateTime? OrdreimportDato { get; set; }
+
     // Kun i bruk når arbeidsordren ikke er koblet til et tilbud - da har man ingen
     // Tilbud-linjer å hente montasjepris/DG fra, så det settes manuelt her.
     public decimal? Timepris { get; set; }

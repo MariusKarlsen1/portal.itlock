@@ -102,6 +102,87 @@ public class TripletexOrdreCsvService(ApplicationDbContext db)
         return ([.. bom, .. tekst], null);
     }
 
+    // Importfil for en arbeidsordre: nøyaktig de samme linjene som
+    // «Send til Tripletex» ville sendt (TripletexSyncService.ByggOrdrelinjer),
+    // til bruk før API-nøkkelen er på plass. Importeres i Tripletex under Ordre.
+    public async Task<(string? Csv, string? Feil)> ArbeidsordreAsync(int arbeidsordreId, TripletexOverforingsType type,
+        decimal? akontoBelop, string? akontoKommentar, decimal akontoInnestaaende, CancellationToken ct = default)
+    {
+        var ordre = await db.Arbeidsordre.AsNoTracking()
+            .Include(a => a.Kunde)
+            .Include(a => a.FullfortAvBruker)
+            .Include(a => a.Prosjekt).ThenInclude(p => p!.Prosjektleder)
+            .Include(a => a.Prosjekt).ThenInclude(p => p!.Kunde)
+            .Include(a => a.Tilbud).ThenInclude(t => t!.Linjer).ThenInclude(l => l.Component)
+            .Include(a => a.Varer).ThenInclude(v => v.Component)
+            .Include(a => a.Tilbud!).ThenInclude(t => t.KodeLinjer).Include(a => a.KodeLinjer).Include(a => a.Timeregistreringer)
+            .FirstOrDefaultAsync(a => a.Id == arbeidsordreId, ct);
+        if (ordre is null)
+        {
+            return (null, "Fant ikke arbeidsordren.");
+        }
+
+        var kunde = ordre.Kunde ?? ordre.Prosjekt?.Kunde;
+        if (kunde is null)
+        {
+            return (null, "Arbeidsordren har ingen kunde. Velg kunde under Rediger først.");
+        }
+
+        var koder = await db.PrisKoder.AsNoTracking().ToListAsync(ct);
+        var tidligere = type == TripletexOverforingsType.Sluttfaktura
+            ? await OverforingBeregner.TidligereAkontoerAsync(db, ordre, ct)
+            : [];
+        var (linjer, feil) = TripletexSyncService.ByggOrdrelinjer(ordre, koder, type, akontoBelop, akontoKommentar, akontoInnestaaende, tidligere);
+        if (feil is not null)
+        {
+            return (null, feil);
+        }
+        if (linjer.Count == 0)
+        {
+            return (null, "Ingen ordrelinjer å eksportere - ordren har ingen varer eller timer.");
+        }
+
+        return (Lag(ordre, kunde, linjer), null);
+    }
+
+    public static string Lag(Arbeidsordre ordre, Kunde kunde, IReadOnlyList<TripletexService.OrdreLinjeInput> linjer)
+    {
+        var sb = new StringBuilder();
+        sb.Append(string.Join(';',
+            "ORDER NO", "ORDER DATE", "DELIVERY DATE", "CUSTOMER NO", "CUSTOMER NAME", "CUSTOMER EMAIL", "CUSTOMER PHONE",
+            "POSTAL ADDR - LINE 1", "POSTAL ADDR - POSTAL NO", "POSTAL ADDR - CITY",
+            "ORDER LINE - DESCRIPTION", "ORDER LINE - UNIT PRICE", "ORDER LINE - COUNT", "ORDER LINE - VAT CODE"));
+        sb.Append("\r\n");
+
+        var orderNo = ordre.Id.ToString(CultureInfo.InvariantCulture);
+        var dato = (ordre.FullfortDato ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var forste = true;
+        foreach (var l in linjer)
+        {
+            // Importen har ingen egen rabattkolonne, så rabatten ligger i prisen.
+            // Varenummeret står først i teksten.
+            var pris = Math.Round(l.EnhetsprisEksMva * (1 - l.RabattProsent / 100m), 2);
+            var tekst = string.IsNullOrWhiteSpace(l.Varenummer) ? l.Beskrivelse : $"{l.Varenummer} {l.Beskrivelse}";
+            string[] felter = forste
+                ?
+                [
+                    orderNo, dato, dato, kunde.TripletexKundenummer ?? "", kunde.Navn, kunde.Epost ?? "", kunde.Telefon ?? "",
+                    kunde.Adresse ?? "", kunde.Postnr ?? "", kunde.Sted ?? "",
+                    tekst, pris.ToString("0.##", NorskKultur), l.Antall.ToString("0.##", NorskKultur), MvaKode25Prosent
+                ]
+                :
+                [
+                    orderNo, "", "", "", "", "", "", "", "", "",
+                    tekst, pris.ToString("0.##", NorskKultur), l.Antall.ToString("0.##", NorskKultur), MvaKode25Prosent
+                ];
+            sb.Append(string.Join(';', felter.Select(CsvFelt)));
+            sb.Append("\r\n");
+            forste = false;
+        }
+
+        return sb.ToString();
+    }
+
     private static string CsvFelt(string verdi)
     {
         if (verdi.Contains(';') || verdi.Contains('"') || verdi.Contains('\n'))
