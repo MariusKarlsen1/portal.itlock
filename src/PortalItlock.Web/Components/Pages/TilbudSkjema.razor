@@ -325,6 +325,42 @@ else if (_tilbud is not null)
                                 <h3>Tilbudet</h3>
                                 <label class="tk-felt">Tittel<input @bind="_tilbud.Tittel" @bind:event="oninput" @bind:after="AutoLagreDebounced" /></label>
                                 <label class="tk-felt">Forespørsel / beskrivelse<textarea rows="4" @bind="_tilbud.ForesporselBeskrivelse" @bind:event="oninput" @bind:after="AutoLagreDebounced"></textarea></label>
+                                @if (_tilbud.Prosjekt is { } adrP)
+                                {
+                                    @* Adressen der jobben skal gjøres. Lagres på prosjektet og brukes til km tur/retur. *@
+                                    <div class="tk-ff tk-adr">
+                                        <label class="tk-felt">Adresse<input value="@adrP.Adresse" placeholder="Gate og nummer" @onchange="@(e => SettAdresse(e, "adresse"))" /></label>
+                                        <label class="tk-felt">Postnr.<input value="@adrP.Postnr" inputmode="numeric" maxlength="4" @onchange="@(e => SettAdresse(e, "postnr"))" /></label>
+                                        <label class="tk-felt">Sted<input value="@adrP.Sted" @onchange="@(e => SettAdresse(e, "sted"))" /></label>
+                                    </div>
+                                    <p class="tk-adr-km">
+                                        <Icon Name="map-pin" />
+                                        @if (_kmBeregner)
+                                        {
+                                            <span>Beregner km …</span>
+                                        }
+                                        else if (_kmSvar is { } adrKm)
+                                        {
+                                            <span>Forslag kjøring: <b>@adrKm.KmTurRetur.ToString("0", Kultur) km tur/retur</b> @(adrKm.LangsVei ? "langs vei" : "(anslag)")</span>
+                                            @if (TransportLinje is { } adrTl && adrTl.Enhet == PrisKodeEnhet.Km && adrTl.KmPerTur != adrKm.KmTurRetur)
+                                            {
+                                                <button type="button" class="tk-lenkeknapp" @onclick="BrukBeregnetKm">Bruk på kjøringen</button>
+                                            }
+                                            else if (TransportLinje is null)
+                                            {
+                                                <small>Legg til «Kjøring» under Pris for å bruke det.</small>
+                                            }
+                                        }
+                                        else if (_kmFeil is not null && (!string.IsNullOrWhiteSpace(adrP.Adresse) || !string.IsNullOrWhiteSpace(adrP.Postnr)))
+                                        {
+                                            <span>@_kmFeil</span>
+                                        }
+                                        else
+                                        {
+                                            <span>Fyll inn adressen, så foreslås km tur/retur fra kontoret.</span>
+                                        }
+                                    </p>
+                                }
                             </div>
 
                             <div class="tk-boks">
@@ -413,6 +449,12 @@ else if (_tilbud is not null)
                                     {
                                         <label class="tk-felt">@(_tilbud.PrisType switch { TilbudPrisType.Paslag => "Påslag", TilbudPrisType.Rabatt => "Rabatt", _ => "Sats" })<span class="input-suffix-wrap"><input @bind="_tilbud.Prosentsats" @bind:after="PrisEndret" /><span class="input-suffix">%</span></span></label>
                                     }
+                                </div>
+                                <div class="tk-felt tk-tidvalg">Tidsestimat fra varene
+                                    <span class="tk-seg" role="group" aria-label="Tidsestimat fra varene">
+                                        <button type="button" class="@(!BrukProsjekttid ? "pa" : "")" disabled="@Laast" @onclick="@(() => SettTidFraProsjekt(false))">Arbeidsordre</button>
+                                        <button type="button" class="@(BrukProsjekttid ? "pa" : "")" disabled="@Laast" @onclick="@(() => SettTidFraProsjekt(true))">Prosjekt</button>
+                                    </span>
                                 </div>
                                 @if (_tilbud.BrukerKodelinjer)
                                 {
@@ -520,32 +562,6 @@ else if (_tilbud is not null)
                                         <label class="tk-felt">Timepris<span class="input-suffix-wrap"><input @bind="_tilbud.Timepris" @bind:after="MontasjeEndret" /><span class="input-suffix">kr/t</span></span></label>
                                     </div>
                                     <p class="tk-mont-hint"><span>Estimert fra varer: @FormatTimer(BeregnetMontasjetimer)</span>@if (TimeprisKilde(_tilbud.Timepris) is { } kilde2) {<span class="tk-tp-kilde">· @kilde2</span>}</p>
-                                }
-                                @{ var andre = KodeLinjer.Where(k => k != MontasjeLinje && k != ProsjektledelseLinje && k != RiggLinje && k != FestemateriellLinje && !k.ErTransport).ToList(); }
-                                @if (_tilbud.BrukerKodelinjer && andre.Count > 0)
-                                {
-                                    <div class="tk-tillegg">
-                                        <span class="tk-lbl">Andre tillegg</span>
-                                        @foreach (var k in andre)
-                                        {
-                                            var linje = k;
-                                            var prosent = k.Enhet.ErProsent();
-                                            <div class="tk-tillegg-rad">
-                                                <span class="tk-tillegg-navn">@k.Navn</span>
-                                                @if (!prosent)
-                                                {
-                                                    <span class="input-suffix-wrap"><input inputmode="decimal" aria-label="Antall @k.Navn" value="@k.Antall.ToString("0.##", CultureInfo.InvariantCulture)" @onchange="@(e => EndreKodelinje(linje, e, "antall"))" /><span class="input-suffix">@k.Enhet.Navn()</span></span>
-                                                }
-                                                else
-                                                {
-                                                    <span></span>
-                                                }
-                                                <span class="input-suffix-wrap"><input inputmode="decimal" aria-label="Pris @k.Navn" value="@k.Salgspris.ToString("0.##", CultureInfo.InvariantCulture)" @onchange="@(e => EndreKodelinje(linje, e, "salg"))" /><span class="input-suffix">@(prosent ? "%" : "kr")</span></span>
-                                                <b>@FormatKrHel(KodeLinjeBeregner.Sum(k, _tilbud.KodeLinjer, UtprisVarer).Salg)</b>
-                                                <button type="button" class="tk-tillegg-fjern" title="Fjern @k.Navn" aria-label="Fjern @k.Navn" @onclick="@(() => FjernKodelinje(linje))"><Icon Name="x" /></button>
-                                            </div>
-                                        }
-                                    </div>
                                 }
                                 @if (!_tilbud.BrukerKodelinjer && !ErServiceTilbud)
                                 {
@@ -1690,7 +1706,7 @@ else if (_tilbud is not null)
                 await Db.Entry(_tilbud).ReloadAsync();
                 await Db.Entry(_tilbud).Collection(t => t.KodeLinjer).LoadAsync();
             }
-            if (KonverterTilKodelinjerAutomatisk())
+            if (KonverterTilKodelinjerAutomatisk() | FjernDobbelMontasje())
             {
                 OppdaterKodelinjer();
                 await Db.SaveChangesAsync();
@@ -1793,7 +1809,7 @@ else if (_tilbud is not null)
 
             _prisKoder = (await PrisKodeSvc.SikreStandardAsync()).Where(k => k.Aktiv).OrderBy(k => k.Rekkefolge).ThenBy(k => k.Kode).ToList();
             SettStandardTimepris();
-            if (KonverterTilKodelinjerAutomatisk())
+            if (KonverterTilKodelinjerAutomatisk() | FjernDobbelMontasje())
             {
                 await Db.SaveChangesAsync();
             }
@@ -2535,9 +2551,54 @@ else if (_tilbud is not null)
     private bool HarRabatt => _tilbud?.Linjer.Any(l => !l.ErGruppering && (EffektivPrisType(l) == TilbudPrisType.Rabatt || l.RabattProsent > 0)) == true;
 
     private int? EffektivMontasjeMinutter(Component c) =>
-        _tilbud?.Prosjekt?.Status == ProsjektStatus.Serviceavtale
-            ? c.MontasjeMinutterArbeidsordre
-            : c.MontasjeMinutterProsjekt;
+        BrukProsjekttid ? c.MontasjeMinutterProsjekt : c.MontasjeMinutterArbeidsordre;
+
+    // Hvilken montasjetid varene gir: valgt på tilbudet, ellers arbeidsordre-tid på
+    // servicetilbud og prosjekt-tid på prosjekttilbud.
+    private bool BrukProsjekttid => _tilbud?.TidFraProsjekt ?? _tilbud?.Prosjekt?.Status != ProsjektStatus.Serviceavtale;
+
+    private async Task SettTidFraProsjekt(bool prosjekt)
+    {
+        if (_tilbud is null || Laast || BrukProsjekttid == prosjekt)
+        {
+            return;
+        }
+        _tilbud.TidFraProsjekt = prosjekt;
+        foreach (var l in _tilbud.Linjer.Where(l => l.Component is not null))
+        {
+            l.MontasjeMinutter = EffektivMontasjeMinutter(l.Component!);
+        }
+        OppdaterMontasjekostAutomatisk();
+        Db.TilbudHendelser.Add(NyHendelse($"Tidsestimat fra varene satt til {(prosjekt ? "prosjekt" : "arbeidsordre")}."));
+        await Db.SaveChangesAsync();
+        await OppdaterHendelser();
+    }
+
+    // Adressen på tilbudet lagres på prosjektet. Ny adresse gir nytt km-forslag.
+    private async Task SettAdresse(ChangeEventArgs e, string felt)
+    {
+        if (_tilbud?.Prosjekt is not { } p)
+        {
+            return;
+        }
+        var v = (e.Value?.ToString() ?? "").Trim();
+        var verdi = v.Length == 0 ? null : v;
+        switch (felt)
+        {
+            case "adresse": p.Adresse = verdi; break;
+            case "postnr": p.Postnr = verdi; break;
+            case "sted": p.Sted = verdi; break;
+        }
+        p.Latitude = null;
+        p.Longitude = null;
+        await Db.SaveChangesAsync();
+        _kmSvar = null;
+        _kmFeil = null;
+        if (!string.IsNullOrWhiteSpace(p.Adresse) && (!string.IsNullOrWhiteSpace(p.Postnr) || !string.IsNullOrWhiteSpace(p.Sted)))
+        {
+            await BeregnKm(true);
+        }
+    }
 
     private async Task<decimal> HentKundeRabattProsent(Component component)
     {
@@ -4312,6 +4373,24 @@ else if (_tilbud is not null)
     // (etter første render), ellers kunne den bli lagt inn to ganger.
     private bool _interaktiv;
     private bool _konverterEtterRender;
+
+    // En ekstra, tom montasjelinje (0 timer, samme kode som montasjen) kunne bli
+    // liggende på tilbud under arbeid. Den fjernes, så det bare er én montasje.
+    private bool FjernDobbelMontasje()
+    {
+        if (_tilbud is not { BrukerKodelinjer: true, Status: EndringsmeldingStatus.Utkast } t || MontasjeLinje is not { } mont)
+        {
+            return false;
+        }
+        var montasjeKodeId = _prisKoder.FirstOrDefault(k => k.ErMontasje)?.Id;
+        var doble = t.KodeLinjer.Where(l => l != mont && l.Type == PrisKodeType.Arbeid && l.Enhet == PrisKodeEnhet.Time && l.Antall == 0
+            && (l.ErMontasje || (l.PrisKodeId is not null && (l.PrisKodeId == mont.PrisKodeId || l.PrisKodeId == montasjeKodeId)))).ToList();
+        foreach (var l in doble)
+        {
+            t.KodeLinjer.Remove(l);
+        }
+        return doble.Count > 0;
+    }
 
     private bool KonverterTilKodelinjerAutomatisk()
     {

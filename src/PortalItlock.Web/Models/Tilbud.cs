@@ -42,6 +42,10 @@ public class Tilbud
     public int? PdfMottakerKundeId { get; set; }
     public string? PdfMottakerNavn { get; set; }
     public string? PdfMottakerAdresse { get; set; }
+
+    // Montasjetid fra varene: true = prosjekt-tiden, false = arbeidsordre-tiden.
+    // Null = som før: arbeidsordre på servicetilbud, prosjekt ellers.
+    public bool? TidFraProsjekt { get; set; }
     public string? ByggetrinnFilter { get; set; }
 
     // Egendefinerte dører: kommaliste med dør-id-er tilbudet gjelder. null = alle

@@ -8316,6 +8316,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<bool>("SummerAlleBeslag")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("TidFraProsjekt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<decimal>("Timepris")
                         .HasColumnType("TEXT");
 
