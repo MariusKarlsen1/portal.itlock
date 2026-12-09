@@ -519,11 +519,18 @@
                             <button type="button" class="@(_panelFilter == "ikke" ? "aktiv" : "")" @onclick='@(() => _panelFilter = "ikke")'>Ikke planlagt @_ordreValg.Count(o => o.AntallDeler == 0)</button>
                             <button type="button" class="@(_panelFilter == "alle" ? "aktiv" : "")" @onclick='@(() => _panelFilter = "alle")'>Alle</button>
                         </div>
-                        <p class="kal-ordrepanel-hjelp">Dra en ordre til en person og en dag. Samme ordre kan legges inn flere ganger.</p>
+                        @if (_fremhevOrdreId is { } fid && _ordreValg.FirstOrDefault(o => o.Id == fid) is { } fo)
+                        {
+                            <p class="kal-ordrepanel-fremhev">Dra <b>#@fo.Id @fo.Tittel</b> til en montør og en dag.</p>
+                        }
+                        else
+                        {
+                            <p class="kal-ordrepanel-hjelp">Dra en ordre til en person og en dag. Samme ordre kan legges inn flere ganger.</p>
+                        }
                         <div class="kal-ordrepanel-liste">
                             @foreach (var o in ordreListe)
                             {
-                                <div class="kal-ordrekort" @key="o.Id" draggable="true" @ondragstart="@(() => StartDraOrdre(o))" @ondragend="AvsluttDra">
+                                <div class="kal-ordrekort @(o.Id == _fremhevOrdreId ? "fremhevet" : "")" @key="o.Id" draggable="true" @ondragstart="@(() => StartDraOrdre(o))" @ondragend="AvsluttDra">
                                     <span class="kal-ordrekort-tak" aria-hidden="true">⋮⋮</span>
                                     <span class="kal-ordrekort-tekst">
                                         <b>#@o.Id @o.Tittel</b>
@@ -1006,6 +1013,12 @@
         tekst.Length == 0 ? tekst : char.ToUpper(tekst[0], Kultur) + tekst[1..];
 
     [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    // Fra arbeidsordren: ?dato=yyyy-MM-dd går til dagen, ?ordre=id åpner arbeidsordre-panelet
+    // med ordren øverst og markert, klar til å dras til en montør og en dag.
+    [SupplyParameterFromQuery(Name = "dato")] public string? DatoFraLenke { get; set; }
+    [SupplyParameterFromQuery(Name = "ordre")] public int? OrdreFraLenke { get; set; }
+    private int? _fremhevOrdreId;
     private int? _naverendeBrukerId;
     private BrukerRolle? _naverendeRolle;
 
@@ -1048,7 +1061,8 @@
     private List<OrdreValg> VisteOrdre => _ordreValg
         .Where(o => _panelFilter != "ikke" || o.AntallDeler == 0 || _dradeOrdre.Contains(o.Id))
         .Where(o => TrefferOrdre(o, _panelSok))
-        .OrderBy(o => o.AntallDeler == 0 || _dradeOrdre.Contains(o.Id) ? 0 : 1)
+        .OrderBy(o => o.Id == _fremhevOrdreId ? 0 : 1)
+        .ThenBy(o => o.AntallDeler == 0 || _dradeOrdre.Contains(o.Id) ? 0 : 1)
         .ThenByDescending(o => o.Id)
         .ToList();
 
@@ -1213,6 +1227,19 @@
         _visning = await VisningPref.HentAsync("kalender", _visning);
         _full = await VisningPref.HentAsync("kalender-bredde", "normal") == "full";
         _visOrdrePanel = KanPlanlegge && await VisningPref.HentAsync("kalender-ordrepanel", "skjult") == "vist";
+
+        if (DateTime.TryParseExact(DatoFraLenke, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fraLenke))
+        {
+            _valgtDato = fraLenke.Date;
+            _visningsManed = new DateTime(fraLenke.Year, fraLenke.Month, 1);
+            _minikalManed = _visningsManed;
+        }
+        if (OrdreFraLenke is { } ordreId && KanPlanlegge)
+        {
+            _fremhevOrdreId = ordreId;
+            _visOrdrePanel = true;
+            _panelFilter = "alle";
+        }
 
         await LastDagerMedAktivitetAsync();
         await LastAsync();
