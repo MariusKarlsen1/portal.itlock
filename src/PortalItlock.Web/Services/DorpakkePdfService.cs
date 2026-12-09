@@ -6,7 +6,7 @@ using QuestPDF.Infrastructure;
 
 namespace PortalItlock.Web.Services;
 
-public class DorpakkePdfService(ApplicationDbContext db, PdfLogo pdfLogo)
+public class DorpakkePdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext)
 {
     public async Task<byte[]?> GenerateAsync(int pakkeId)
     {
@@ -22,6 +22,7 @@ public class DorpakkePdfService(ApplicationDbContext db, PdfLogo pdfLogo)
 
         var grunndata = PakkeVisningHjelper.Grunndata(pakke);
 
+        var org = RapportProfil.Fra(tenantContext.Current);
         var document = Document.Create(doc =>
         {
             doc.Page(page =>
@@ -30,7 +31,7 @@ public class DorpakkePdfService(ApplicationDbContext db, PdfLogo pdfLogo)
                 page.Margin(1.8f, Unit.Centimetre);
                 page.DefaultTextStyle(x => x.FontSize(9).FontColor(PdfStil.Ink));
 
-                page.Header().Column(col => PdfStil.Header(col, pdfLogo, pakke.Navn, "Dørpakke"));
+                page.Header().Column(col => PdfStil.Header(col, org, pdfLogo, pakke.Navn, "Dørpakke"));
 
                 page.Content().PaddingTop(14).Column(col =>
                 {
@@ -94,7 +95,7 @@ public class DorpakkePdfService(ApplicationDbContext db, PdfLogo pdfLogo)
                     }
                 });
 
-                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row));
+                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row, org));
             });
         });
 

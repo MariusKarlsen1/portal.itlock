@@ -9,7 +9,7 @@ namespace PortalItlock.Web.Services;
 
 // Sjekkliste for utskiftning av lås: målene til venstre og målskissen til høyre,
 // slik at punktnumrene i tabellene kan leses mot tegningen.
-public class LasUtskiftingPdfService(ApplicationDbContext db, PdfLogo pdfLogo, IWebHostEnvironment env)
+public class LasUtskiftingPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext, IWebHostEnvironment env)
 {
     public async Task<byte[]?> GenerateAsync(int id)
     {
@@ -24,6 +24,7 @@ public class LasUtskiftingPdfService(ApplicationDbContext db, PdfLogo pdfLogo, I
             ? liste.OverflatebehandlingAnnet
             : liste.Overflatebehandling;
 
+        var org = RapportProfil.Fra(tenantContext.Current);
         var document = Document.Create(doc =>
         {
             doc.Page(page =>
@@ -32,7 +33,7 @@ public class LasUtskiftingPdfService(ApplicationDbContext db, PdfLogo pdfLogo, I
                 page.Margin(1.8f, Unit.Centimetre);
                 page.DefaultTextStyle(x => x.FontSize(9).FontColor(PdfStil.Ink));
 
-                page.Header().Column(col => PdfStil.Header(col, pdfLogo, "Utskiftning av lås", liste.Navn));
+                page.Header().Column(col => PdfStil.Header(col, org, pdfLogo, "Utskiftning av lås", liste.Navn));
 
                 page.Content().PaddingTop(14).Column(col =>
                 {
@@ -78,7 +79,7 @@ public class LasUtskiftingPdfService(ApplicationDbContext db, PdfLogo pdfLogo, I
                     PdfStil.FriSeksjon(col, "Merknad", liste.Merknad);
                 });
 
-                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row));
+                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row, org));
             });
         });
 

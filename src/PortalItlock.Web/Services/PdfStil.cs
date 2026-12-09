@@ -15,7 +15,7 @@ public static class PdfStil
     public static readonly Color Accent = Color.FromHex("#2F3A45");
     public static readonly Color Ink = Color.FromHex("#292927");
 
-    public static void Header(ColumnDescriptor col, PdfLogo logo, string tittel, string? undertittel = null)
+    public static void Header(ColumnDescriptor col, RapportProfil org, PdfLogo logo, string tittel, string? undertittel = null)
     {
         col.Item().Row(row =>
         {
@@ -27,14 +27,19 @@ public static class PdfStil
                     c.Item().PaddingTop(2).Text(undertittel).FontSize(9).FontColor(Colors.Grey.Darken1);
                 }
             });
-            row.ConstantItem(120).AlignRight().Element(e => logo.Render(e, 22));
+            row.ConstantItem(120).AlignRight().Element(e => org.TegnLogo(e, logo, 27.5f, hoyrestilt: true));
         });
         col.Item().PaddingTop(6).BorderBottom(2).BorderColor(Accent);
     }
 
-    public static void FooterRad(RowDescriptor row)
+    // Standard-organisasjonen beholder den opprinnelige bunnteksten; andre
+    // organisasjoner får sin egen (navn, org.nr, adresse, telefon, e-post).
+    public static string Bunntekst(RapportProfil org) =>
+        org.ErStandard ? $"{FirmaInfo.Navn} - {FirmaInfo.AdresseFull} - Tlf {FirmaInfo.Telefon}" : org.Bunntekst;
+
+    public static void FooterRad(RowDescriptor row, RapportProfil org)
     {
-        row.RelativeItem().Text($"{FirmaInfo.Navn} - {FirmaInfo.AdresseFull} - Tlf {FirmaInfo.Telefon}").FontSize(7.5f).FontColor(Colors.Grey.Darken1);
+        row.RelativeItem().Text(Bunntekst(org)).FontSize(7.5f).FontColor(Colors.Grey.Darken1);
         row.RelativeItem().AlignRight().Text(t =>
         {
             t.CurrentPageNumber().FontSize(7.5f).FontColor(Colors.Grey.Darken1);

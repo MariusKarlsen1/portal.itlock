@@ -10,7 +10,7 @@ using QuestPDF.Infrastructure;
 
 namespace PortalItlock.Web.Services;
 
-public class KoblingsSkjemaPdfService(ApplicationDbContext db, PdfLogo pdfLogo, IWebHostEnvironment env)
+public class KoblingsSkjemaPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext, IWebHostEnvironment env)
 {
     // Komponenttegninger (wwwroot/img/kobling) legges inn som innebygd SVG.
     // PNG-illustrasjoner pakkes inn i en SVG med bildet som data-URI.
@@ -76,6 +76,7 @@ public class KoblingsSkjemaPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         var svg = BuildSvg(symboler, streker, bibliotek, LesTegning);
         var navngitte = symboler.Where(s => !string.IsNullOrWhiteSpace(s.Navn)).ToList();
 
+        var org = RapportProfil.Fra(tenantContext.Current);
         var document = Document.Create(doc =>
         {
             doc.Page(page =>
@@ -84,7 +85,7 @@ public class KoblingsSkjemaPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
                 page.Margin(1.5f, Unit.Centimetre);
                 page.DefaultTextStyle(x => x.FontSize(9).FontColor(PdfStil.Ink));
 
-                page.Header().Column(col => PdfStil.Header(col, pdfLogo, "Koblingsskjema", skjema.Navn));
+                page.Header().Column(col => PdfStil.Header(col, org, pdfLogo, "Koblingsskjema", skjema.Navn));
 
                 page.Content().PaddingTop(10).Column(col =>
                 {
@@ -115,7 +116,7 @@ public class KoblingsSkjemaPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
                     });
                 });
 
-                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row));
+                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row, org));
             });
 
             var kabler = streker.Where(s => s.ErKabel).OrderBy(s => s.Navn).ThenBy(s => s.Id).ToList();
@@ -126,9 +127,9 @@ public class KoblingsSkjemaPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
                     page.Size(PageSizes.A4.Landscape());
                     page.Margin(1.5f, Unit.Centimetre);
                     page.DefaultTextStyle(x => x.FontSize(9).FontColor(PdfStil.Ink));
-                    page.Header().Column(col => PdfStil.Header(col, pdfLogo, "Kabeljournal", skjema.Navn));
+                    page.Header().Column(col => PdfStil.Header(col, org, pdfLogo, "Kabeljournal", skjema.Navn));
                     page.Content().PaddingTop(10).Column(col => Kabeljournal(col, kabler));
-                    page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row));
+                    page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row, org));
                 });
             }
         });

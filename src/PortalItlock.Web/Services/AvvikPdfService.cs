@@ -8,7 +8,7 @@ using QuestPDF.Infrastructure;
 
 namespace PortalItlock.Web.Services;
 
-public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
+public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext)
 {
     private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
 
@@ -31,6 +31,7 @@ public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
         var prosjektNavn = dor?.Prosjekt?.Navn ?? "";
         var bilder = avvik.Media.Where(m => m.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)).OrderBy(m => m.Id).ToList();
 
+        var org = RapportProfil.Fra(tenantContext.Current);
         var document = Document.Create(doc =>
         {
             doc.Page(page =>
@@ -39,7 +40,7 @@ public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
                 page.Margin(1.8f, Unit.Centimetre);
                 page.DefaultTextStyle(x => x.FontSize(9).FontColor(PdfStil.Ink));
 
-                page.Header().Column(col => PdfStil.Header(col, pdfLogo, "Avviksmelding", $"{prosjektNavn} · Dør {dor?.Dornummer}"));
+                page.Header().Column(col => PdfStil.Header(col, org, pdfLogo, "Avviksmelding", $"{prosjektNavn} · Dør {dor?.Dornummer}"));
 
                 page.Content().PaddingTop(14).Column(col =>
                 {
@@ -118,7 +119,7 @@ public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
                     });
                 });
 
-                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row));
+                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row, org));
             });
         });
 
@@ -147,6 +148,7 @@ public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
 
         var hodeBak = Color.FromHex("#E9ECF0");
 
+        var org = RapportProfil.Fra(tenantContext.Current);
         var document = Document.Create(doc =>
         {
             doc.Page(page =>
@@ -155,7 +157,7 @@ public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
                 page.Margin(1.8f, Unit.Centimetre);
                 page.DefaultTextStyle(x => x.FontSize(9).FontColor(PdfStil.Ink));
 
-                page.Header().Column(col => PdfStil.Header(col, pdfLogo, "Avviksrapport", prosjekt.Navn));
+                page.Header().Column(col => PdfStil.Header(col, org, pdfLogo, "Avviksrapport", prosjekt.Navn));
 
                 page.Content().PaddingTop(14).Column(col =>
                 {
@@ -257,7 +259,7 @@ public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
                     }
                 });
 
-                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row));
+                page.Footer().PaddingTop(8).BorderTop(1).BorderColor(PdfStil.SandBorder).PaddingTop(6).Row(row => PdfStil.FooterRad(row, org));
             });
         });
 

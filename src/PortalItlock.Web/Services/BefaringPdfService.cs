@@ -6,7 +6,7 @@ using QuestPDF.Infrastructure;
 
 namespace PortalItlock.Web.Services;
 
-public class BefaringPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
+public class BefaringPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext)
 {
     private static readonly Color Sand = PdfStil.Sand;
     private static readonly Color SandBorder = PdfStil.SandBorder;
@@ -25,6 +25,7 @@ public class BefaringPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
             return null;
         }
 
+        var org = RapportProfil.Fra(tenantContext.Current);
         var document = Document.Create(doc =>
         {
             doc.Page(page =>
@@ -51,7 +52,7 @@ public class BefaringPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
                                 }
                             });
                         });
-                        row.ConstantItem(120).AlignRight().Element(e => pdfLogo.Render(e, 26));
+                        row.ConstantItem(120).AlignRight().Element(e => org.TegnLogo(e, pdfLogo, 32.5f, hoyrestilt: true));
                     });
                     col.Item().PaddingTop(8).BorderBottom(2.5f).BorderColor(Accent);
                 });
@@ -84,7 +85,7 @@ public class BefaringPdfService(ApplicationDbContext db, PdfLogo pdfLogo)
 
                 page.Footer().PaddingTop(8).BorderTop(1).BorderColor(SandBorder).PaddingTop(6).Row(row =>
                 {
-                    row.RelativeItem().Text($"{FirmaInfo.Navn} - {FirmaInfo.AdresseFull} - Tlf {FirmaInfo.Telefon}").FontSize(7.5f).FontColor(Colors.Grey.Darken1);
+                    row.RelativeItem().Text(PdfStil.Bunntekst(org)).FontSize(7.5f).FontColor(Colors.Grey.Darken1);
                     row.RelativeItem().AlignRight().Text(t =>
                     {
                         t.CurrentPageNumber().FontSize(7.5f).FontColor(Colors.Grey.Darken1);

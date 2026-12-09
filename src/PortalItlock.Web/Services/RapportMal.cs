@@ -422,11 +422,11 @@ public sealed class RapportProfil
         };
     }
 
-    public void TegnLogo(IContainer container, PdfLogo standardLogo, float hoyde = 30)
+    public void TegnLogo(IContainer container, PdfLogo standardLogo, float hoyde = 30, bool hoyrestilt = false)
     {
         if (Tenant?.LogoData is { Length: > 0 } data)
         {
-            var boks = container.Height(hoyde).AlignLeft();
+            var boks = hoyrestilt ? container.Height(hoyde).AlignRight() : container.Height(hoyde).AlignLeft();
             if ((Tenant.LogoContentType ?? "").Contains("svg", StringComparison.OrdinalIgnoreCase))
             {
                 boks.Svg(System.Text.Encoding.UTF8.GetString(data)).FitHeight();
@@ -440,11 +440,11 @@ public sealed class RapportProfil
 
         if (Tenant is null || Tenant.ErStandard)
         {
-            container.AlignLeft().Element(e => standardLogo.Render(e, hoyde * 0.8f));
+            (hoyrestilt ? container.AlignRight() : container.AlignLeft()).Element(e => standardLogo.Render(e, hoyde * 0.8f));
             return;
         }
 
         // Ingen opplastet logo: firmanavnet i organisasjonens farge.
-        container.Text(Navn).FontSize(hoyde * 0.47f).Bold().FontColor(Aksent);
+        (hoyrestilt ? container.AlignRight() : container).Text(Navn).FontSize(hoyde * 0.47f).Bold().FontColor(Aksent);
     }
 }
