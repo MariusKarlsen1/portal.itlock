@@ -10,7 +10,8 @@ public static class Oppdateringer
 
     public sealed record Punkt(Type Type, string Ikon, string Tittel, string Tekst);
 
-    public sealed record Versjon(string Nummer, DateOnly Dato, IReadOnlyList<Punkt> Punkter);
+    // Vindu = false: står på historikksiden, men «Hva er nytt»-vinduet vises ikke.
+    public sealed record Versjon(string Nummer, DateOnly Dato, IReadOnlyList<Punkt> Punkter, bool Vindu = true);
 
     public static readonly IReadOnlyList<Versjon> Alle =
     [
@@ -22,7 +23,7 @@ public static class Oppdateringer
             new(Type.Bedre, "plus", "Tillegg på tilbud etter behov", "Den blå plussen legger til prosjektledelse, rigg/drift, festemateriell og kjøring bare når du trenger dem."),
             new(Type.Bedre, "clock", "Montører kan rette egne timer", "Timer som ikke er godkjent kan redigeres. Godkjente timer er låst."),
             new(Type.Bedre, "image", "Prosjektbilde på tilbudet", "Velg et bilde til forsiden av tilbuds-PDF-en."),
-        ]),
+        ], Vindu: false),
         new("1.37", new DateOnly(2026, 11, 26),
         [
             new(Type.Fikset, "receipt", "Riktig sum og ryddige linjer i Tripletex", "Summen på ordren blir lik tilbudet også med rabatt, varenavnet står bare én gang, og linjene kommer i samme rekkefølge som i portalen."),
@@ -276,6 +277,15 @@ public static class Oppdateringer
     ];
 
     public static Versjon Siste => Alle[0];
+
+    // Nyeste versjon som skal vises i vinduet.
+    public static Versjon SisteMedVindu => Alle.FirstOrDefault(v => v.Vindu) ?? Alle[0];
+
+    // Har brukeren sett vinduet? Lagret versjon lik eller nyere enn siste med vindu.
+    public static bool ErSett(string? lagret) =>
+        !string.IsNullOrWhiteSpace(lagret) && Version.TryParse(lagret, out var l) && Version.TryParse(SisteMedVindu.Nummer, out var s)
+            ? l >= s
+            : lagret == SisteMedVindu.Nummer;
 
     public static string Navn(Type t) => t switch
     {
