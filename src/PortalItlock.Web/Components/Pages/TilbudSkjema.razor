@@ -326,10 +326,44 @@ else if (_tilbud is not null)
                             </div>
 
                             <div class="tk-boks">
-                                <h3>Kunden</h3>
-                                @if (_tilbud.Prosjekt?.Kunde is { } kunde)
+                                <h3>Kunden
+                                    @if (_tilbud.Prosjekt?.Kunde is not null && !_byttKunde)
+                                    {
+                                        <button type="button" class="tk-lenkeknapp" @onclick="ApneKundeValg">Bytt kunde</button>
+                                    }
+                                </h3>
+                                @if (_tilbud.Prosjekt?.Kunde is { } kunde && !_byttKunde)
                                 {
                                     <div class="tk-kunde-linje"><b>@kunde.Navn</b><small>fra prosjektet @_tilbud.Prosjekt.Navn</small></div>
+                                }
+                                else
+                                {
+                                    @* Tilbud uten kunde, eller «Bytt kunde»: søk og velg. Kunden settes på prosjektet. *@
+                                    <div class="tk-kundevalg">
+                                        <input placeholder="Søk etter kunde …" value="@_kundeSok" @oninput="SokKunde" @onfocus="LastKunderAsync" />
+                                        @if (KundeTreff.Count > 0)
+                                        {
+                                            <div class="tk-kundevalg-liste">
+                                                @foreach (var k in KundeTreff)
+                                                {
+                                                    <button type="button" @key="k.Id" @onclick="@(() => VelgKunde(k.Id))">
+                                                        <b>@k.Navn</b>@if (!string.IsNullOrWhiteSpace(k.Sted)) {<small>@k.Sted</small>}
+                                                    </button>
+                                                }
+                                            </div>
+                                        }
+                                        else if (_kundeSok.Trim().Length > 0 && _alleKunder.Count > 0)
+                                        {
+                                            <p class="tk-kundevalg-tom">Fant ingen kunde. Opprett kunden under Brukere og kunder først.</p>
+                                        }
+                                        <small class="tk-kundevalg-hint">
+                                            Kunden settes på prosjektet @_tilbud.Prosjekt?.Navn@(_andreIProsjektet > 0 ? $" og gjelder også {_andreIProsjektet} andre tilbud/ordre der" : "").
+                                            @if (_byttKunde)
+                                            {
+                                                <button type="button" class="tk-lenkeknapp" @onclick="@(() => _byttKunde = false)">Avbryt</button>
+                                            }
+                                        </small>
+                                    </div>
                                 }
                                 @if (_kontakter.Count > 0)
                                 {
@@ -373,7 +407,7 @@ else if (_tilbud is not null)
                                             }
                                         </select>
                                     </label>
-                                    @if (_tilbud.PrisType != TilbudPrisType.Veiledende && !(_tilbud.PrisType == TilbudPrisType.Rabatt && ErServiceTilbud))
+                                    @if (_tilbud.PrisType != TilbudPrisType.Veiledende)
                                     {
                                         <label class="tk-felt">@(_tilbud.PrisType switch { TilbudPrisType.Paslag => "Påslag", TilbudPrisType.Rabatt => "Rabatt", _ => "Sats" })<span class="input-suffix-wrap"><input @bind="_tilbud.Prosentsats" @bind:after="PrisEndret" /><span class="input-suffix">%</span></span></label>
                                     }
@@ -1066,7 +1100,7 @@ else if (_tilbud is not null)
                                 @if (EffektivPrisType(l) == TilbudPrisType.Rabatt)
                                 {
                                     <span class="input-suffix-wrap" title="@(l.Component?.IngenRabattTilgjengelig == true ? "Denne varen er merket \"ingen rabatt tilgjengelig\"" : null)">
-                                        <input class="antall-input" @bind="l.RabattProsent" @bind:after="@(() => OppdaterLinjePris(l))" disabled="@(l.Component?.IngenRabattTilgjengelig == true)" placeholder="@(ErServiceTilbud ? null : _tilbud.Prosentsats.ToString("0.##", Kultur))" />
+                                        <input class="antall-input" @bind="l.RabattProsent" @bind:after="@(() => OppdaterLinjePris(l))" disabled="@(l.Component?.IngenRabattTilgjengelig == true)" placeholder="@(_tilbud.Prosentsats.ToString("0.##", Kultur))" />
                                         <span class="input-suffix">%</span>
                                     </span>
                                 }
@@ -1226,6 +1260,84 @@ else if (_tilbud is not null)
     private sealed record KontaktValgRad(string Navn, string? Rolle, string? Telefon, string? Epost);
     private List<KontaktValgRad> _kontakter = [];
     private bool _kontaktAnnen;
+
+    // Kunde på tilbudet = kunden på prosjektet. Kan legges til eller byttes her.
+    private sealed record KundeValgRad(int Id, string Navn, string? Sted);
+    private bool _byttKunde;
+    private string _kundeSok = "";
+    private List<KundeValgRad> _alleKunder = [];
+    private int _andreIProsjektet;
+
+    private List<KundeValgRad> KundeTreff
+    {
+        get
+        {
+            var sok = _kundeSok.Trim();
+            if (sok.Length == 0)
+            {
+                return [];
+            }
+            return _alleKunder
+                .Where(k => k.Navn.Contains(sok, StringComparison.OrdinalIgnoreCase)
+                    || (k.Sted?.Contains(sok, StringComparison.OrdinalIgnoreCase) ?? false))
+                .OrderBy(k => !k.Navn.StartsWith(sok, StringComparison.OrdinalIgnoreCase)).ThenBy(k => k.Navn)
+                .Take(8).ToList();
+        }
+    }
+
+    private async Task ApneKundeValg()
+    {
+        _byttKunde = true;
+        _kundeSok = "";
+        await LastKunderAsync();
+    }
+
+    private async Task LastKunderAsync()
+    {
+        if (_tilbud is null)
+        {
+            return;
+        }
+        if (_alleKunder.Count == 0)
+        {
+            _alleKunder = await Db.Kunder.AsNoTracking().OrderBy(k => k.Navn)
+                .Select(k => new KundeValgRad(k.Id, k.Navn, k.Sted)).ToListAsync();
+        }
+        _andreIProsjektet = await Db.Tilbud.CountAsync(t => t.ProsjektId == _tilbud.ProsjektId && t.Id != _tilbud.Id)
+            + await Db.Arbeidsordre.CountAsync(a => a.ProsjektId == _tilbud.ProsjektId);
+    }
+
+    private async Task SokKunde(ChangeEventArgs e)
+    {
+        _kundeSok = e.Value?.ToString() ?? "";
+        await LastKunderAsync();
+    }
+
+    private async Task VelgKunde(int kundeId)
+    {
+        if (_tilbud?.Prosjekt is not { } prosjekt)
+        {
+            return;
+        }
+
+        var kunde = await Db.Kunder.FirstOrDefaultAsync(k => k.Id == kundeId);
+        if (kunde is null)
+        {
+            return;
+        }
+
+        var forrige = prosjekt.Kunde?.Navn;
+        prosjekt.KundeId = kunde.Id;
+        prosjekt.Kunde = kunde;
+        Db.TilbudHendelser.Add(NyHendelse(forrige is null ? $"Kunde lagt til: {kunde.Navn}" : $"Kunde byttet fra {forrige} til {kunde.Navn}"));
+        await Db.SaveChangesAsync();
+
+        _byttKunde = false;
+        _kundeSok = "";
+        await LastKontakterAsync();
+        await OppdaterHendelser();
+        _savedMessage = $"Kunden er satt til {kunde.Navn}.";
+    }
 
     private async Task LastKontakterAsync()
     {
@@ -1527,8 +1639,26 @@ else if (_tilbud is not null)
     {
         if (firstRender)
         {
+            _interaktiv = true;
             _dotNetRef ??= DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("hoverBildeVakt.koble", _dotNetRef);
+        }
+        if (_konverterEtterRender && _interaktiv && _tilbud is not null)
+        {
+            _konverterEtterRender = false;
+            // Har en annen fane lagt inn linjene i mellomtiden, lastes de i stedet.
+            if (await Db.TilbudKodeLinjer.AnyAsync(l => l.TilbudId == _tilbud.Id))
+            {
+                await Db.Entry(_tilbud).ReloadAsync();
+                await Db.Entry(_tilbud).Collection(t => t.KodeLinjer).LoadAsync();
+            }
+            if (KonverterTilKodelinjerAutomatisk())
+            {
+                OppdaterKodelinjer();
+                await Db.SaveChangesAsync();
+                await OppdaterHendelser();
+            }
+            StateHasChanged();
         }
         if (_aktivFane == Fane.Varelinjer && _tilbud is not null && (_tilbud.Linjer.Count > 0 || _tilbud.KodeLinjer.Count > 0))
         {
@@ -1596,8 +1726,9 @@ else if (_tilbud is not null)
 
         if (_tilbud is not null)
         {
-            // Nytt tilbud (ingen linjer ennå): start på Info.
-            if (_tilbud.Linjer.Count == 0 && _tilbud.KodeLinjer.Count == 0)
+            // Nytt tilbud (ingen varer og ingen arbeid med beløp ennå): start på Info.
+            // Montasjelinjen som legges inn automatisk teller ikke.
+            if (_tilbud.Linjer.Count == 0 && !_tilbud.KodeLinjer.Any(l => l.Antall * l.Salgspris != 0))
             {
                 _aktivFane = Fane.Info;
             }
@@ -1629,6 +1760,7 @@ else if (_tilbud is not null)
                 await Db.SaveChangesAsync();
             }
             OppdaterMontasjekostAutomatisk();
+            _konverterEtterRender = _tilbud is { BrukerKodelinjer: false, Status: EndringsmeldingStatus.Utkast };
         }
 
         _lenketArbeidsordreId = _tilbud is null
@@ -2142,7 +2274,7 @@ else if (_tilbud is not null)
     }
 
     private decimal BeregnUtpris(decimal innpris, decimal? veiledende = null) =>
-        BeregnUtpris(innpris, veiledende, _tilbud!.PrisType, _tilbud.PrisType == TilbudPrisType.Rabatt && ErServiceTilbud ? 0 : _tilbud.Prosentsats);
+        BeregnUtpris(innpris, veiledende, _tilbud!.PrisType, _tilbud.Prosentsats);
 
     private static decimal BeregnUtpris(decimal innpris, decimal? veiledende, TilbudPrisType prisType, decimal prosentsats) => prisType switch
     {
@@ -2338,7 +2470,9 @@ else if (_tilbud is not null)
             return 0;
         }
 
-        if (l.RabattProsent != 0 || ErServiceTilbud)
+        // Kunderabatt (servicetilbud) eller egen rabatt på linjen går foran
+        // rabatten under Info.
+        if (l.RabattProsent != 0)
         {
             return l.RabattProsent;
         }
@@ -4119,9 +4253,19 @@ else if (_tilbud is not null)
         return montasje is not null && montasje.Salgspris == pris ? "Standard fra admin" : null;
     }
 
+    // Siden forhåndsvises før den blir interaktiv, og begge rundene laster
+    // tilbudet. Montasjelinjen legges derfor bare inn når siden er interaktiv
+    // (etter første render), ellers kunne den bli lagt inn to ganger.
+    private bool _interaktiv;
+    private bool _konverterEtterRender;
+
     private bool KonverterTilKodelinjerAutomatisk()
     {
         var t = _tilbud!;
+        if (!_interaktiv)
+        {
+            return false;
+        }
         // Alle tilbud under arbeid får Montasje, Prosjektledelse, Rigg/drift og Kjøring
         // som egne bokser - også tilbud fra prosjekt der varene ikke har montasjetid ennå.
         if (t.BrukerKodelinjer || t.Status != EndringsmeldingStatus.Utkast || _prisKoder.Count == 0)

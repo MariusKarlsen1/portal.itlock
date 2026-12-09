@@ -207,8 +207,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             .ToDictionary(g => g.Key, g => g.First().Minutter);
 
         // Rabatten vises bare når «Vis rabatt» er huket av. Rabatt på veiledende uten egen
-        // rabatt på linjen bruker satsen på tilbudet (prosjekttilbud), som i tilbudet.
-        var erService = tilbud.Prosjekt?.Status == ProsjektStatus.Serviceavtale;
+        // rabatt på linjen bruker satsen på tilbudet, som i tilbudet.
         decimal RabattFor(TilbudLinje l)
         {
             if (l.Component?.IngenRabattTilgjengelig == true)
@@ -216,7 +215,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 return 0;
             }
 
-            if ((l.PrisType ?? tilbud.PrisType) == TilbudPrisType.Rabatt && l.RabattProsent == 0 && !erService)
+            if ((l.PrisType ?? tilbud.PrisType) == TilbudPrisType.Rabatt && l.RabattProsent == 0)
             {
                 return l.Prosentsats ?? tilbud.Prosentsats;
             }
