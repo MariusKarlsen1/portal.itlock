@@ -29,7 +29,7 @@ public static class Oppdateringer
             new(Type.Bedre, "printer", "Skriv ut plantegning", "Alle dører er med, eller velg egendefinerte dører. Dørene som ikke er valgt, vises ikke."),
             new(Type.Bedre, "edit", "Opprettet av på ordrer", "Ordren viser hvem som laget den, som på tilbud."),
             new(Type.Fikset, "receipt", "Riktig organisasjon på PDF-er", "Firmanavn, bunntekst og logo kommer fra organisasjonen du er inne på. Lagret tilbuds-PDF kan slettes og lages på nytt."),
-        ]),
+        ], Vindu: false),
         new("1.38", new DateOnly(2026, 12, 9),
         [
             new(Type.Nytt, "receipt", "Salgsordre og arbeidsordre", "Velg ved «Ny ordre». Salgsordre er bare varer som leveres eller hentes, uten montør, timer og sluttrapport."),
