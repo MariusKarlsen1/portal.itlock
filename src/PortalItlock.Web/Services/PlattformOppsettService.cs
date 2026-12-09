@@ -192,6 +192,12 @@ public class PlattformOppsettService(IServiceScopeFactory scopeFactory, IMemoryC
         return hemmelig.Dekrypter(inn.ResendApiKeyKryptert) is { Length: > 0 } nokkel ? nokkel : config["Resend:ApiKey"];
     }
 
+    public async Task<string?> RuteNokkelAsync()
+    {
+        var inn = await HentAsync();
+        return hemmelig.Dekrypter(inn.RuteNokkelKryptert) is { Length: > 0 } nokkel ? nokkel : config["OpenRouteService:ApiKey"];
+    }
+
     public async Task<string> StandardAvsenderAsync()
     {
         var inn = await HentAsync();

@@ -39,6 +39,9 @@ public class PlattformInnstillinger
     public string? PowerOfficeTestAppKeyKryptert { get; set; }
     public string? PowerOfficeTestAbonnementKryptert { get; set; }
 
+    // Kjørerute (km tur/retur) via OpenRouteService. Én nøkkel for hele plattformen.
+    public string? RuteNokkelKryptert { get; set; }
+
     // E-post via Resend.
     public string? ResendApiKeyKryptert { get; set; }
     public string? StandardAvsender { get; set; }

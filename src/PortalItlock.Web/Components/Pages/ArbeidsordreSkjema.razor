@@ -27,6 +27,8 @@
 @inject ReservasjonService ResSvc
 @inject LagerService LagerSvc
 @inject VisningPreferanseService VisningPref
+@inject AvstandService Avstand
+@inject ITenantContext TenantCtx
 
 <PageTitle>@(_ordre?.Tittel ?? "Arbeidsordre")</PageTitle>
 
@@ -1742,7 +1744,7 @@ else if (_ordre is not null)
                 <div class="tf-chips">
                     @foreach (var k in TilleggKoder())
                     {
-                        <button type="button" class="tf-chip @(_kj.KodeId == k.Id ? "paa" : "")" @onclick="@(() => _kj.KodeId = k.Id)">@k.Navn (@k.Enhet.Navn())</button>
+                        <button type="button" class="tf-chip @(_kj.KodeId == k.Id ? "paa" : "")" @onclick="@(() => VelgKjoringKode(k.Id))">@k.Navn (@k.Enhet.Navn())</button>
                     }
                 </div>
             </div>
@@ -1751,6 +1753,28 @@ else if (_ordre is not null)
                 <label class="tf-felt"><span>Antall @(kjKode?.Enhet.Navn())</span><input id="kj-antall" type="number" min="0" step="any" inputmode="decimal" @bind="_kj.Antall" /></label>
                 <label class="tf-felt"><span>Dato</span><input id="kj-dato" type="date" @bind="_kj.Dato" /></label>
             </div>
+            @if (kjKode?.Enhet == PrisKodeEnhet.Km)
+            {
+                <div class="kj-km">
+                    <Icon Name="map-pin" />
+                    @if (_kj.KmBeregner)
+                    {
+                        <span>Beregner km …</span>
+                    }
+                    else if (_kj.Km is { } km)
+                    {
+                        <span><b>@km.KmTurRetur.ToString("0", Kultur) km tur/retur</b> @(km.LangsVei ? "langs vei" : "(anslag: luftlinje × 1,3)")<small>@km.Fra → @km.Til</small></span>
+                        @if (_kj.Antall != km.KmTurRetur)
+                        {
+                            <button type="button" class="kj-km-kn" @onclick="@(() => _kj.Antall = km.KmTurRetur)">Bruk</button>
+                        }
+                    }
+                    else
+                    {
+                        <span>@(_kj.KmFeil ?? "Km tur/retur fra organisasjonen til jobben.")</span>
+                    }
+                </div>
+            }
             <div class="tf-rad">
                 <label class="tf-felt"><span>Montør</span>
                     <select id="kj-montor" @bind="_kj.MontorId">
@@ -3675,6 +3699,9 @@ else if (_ordre is not null)
         public DateTime Dato { get; set; } = DateTime.Today;
         public int MontorId { get; set; }
         public string? Feil { get; set; }
+        public AvstandService.Svar? Km { get; set; }
+        public string? KmFeil { get; set; }
+        public bool KmBeregner { get; set; }
     }
 
     private KjoringSkjema? _kj;
@@ -3692,6 +3719,65 @@ else if (_ordre is not null)
             KodeId = koder[0].Id,
             MontorId = _naverendeBrukerId ?? _montorer.FirstOrDefault()?.Id ?? 0
         };
+        _ = BeregnKjoringKmAsync();
+    }
+
+    private void VelgKjoringKode(int kodeId)
+    {
+        if (_kj is null)
+        {
+            return;
+        }
+        _kj.KodeId = kodeId;
+        _ = BeregnKjoringKmAsync();
+    }
+
+    // Km tur/retur fra organisasjonens adresse til ordrens adresse (eller prosjektets).
+    // Fylles inn i antall når en kjøringskode per km er valgt og antallet er tomt.
+    private async Task BeregnKjoringKmAsync()
+    {
+        var kj = _kj;
+        if (kj is null || kj.Km is not null || kj.KmBeregner
+            || TilleggKoder().FirstOrDefault(k => k.Id == kj.KodeId)?.Enhet != PrisKodeEnhet.Km || _ordre is null)
+        {
+            return;
+        }
+        var org = TenantCtx.Current;
+        if (org is null || string.IsNullOrWhiteSpace(org.Adresse) && string.IsNullOrWhiteSpace(org.Postnr))
+        {
+            kj.KmFeil = "Organisasjonen mangler adresse, så km kan ikke regnes ut.";
+            return;
+        }
+        var harEgen = !string.IsNullOrWhiteSpace(_ordre.Adresse) || !string.IsNullOrWhiteSpace(_ordre.Postnr);
+        var p = _ordre.Prosjekt;
+        var til = harEgen
+            ? new AvstandService.Sted(_ordre.Adresse, _ordre.Postnr, _ordre.Sted, _ordre.Latitude, _ordre.Longitude)
+            : p is not null ? new AvstandService.Sted(p.Adresse, p.Postnr, p.Sted, p.Latitude, p.Longitude) : null;
+        if (til is null || !til.HarAdresse && !til.HarPunkt)
+        {
+            kj.KmFeil = "Ordren mangler adresse. Legg den inn under Hvor, så regnes km ut.";
+            return;
+        }
+
+        kj.KmBeregner = true;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            kj.Km = await Avstand.KmTurReturAsync(new AvstandService.Sted(org.Adresse, org.Postnr, org.Sted), til);
+            if (kj.Km is null)
+            {
+                kj.KmFeil = "Fant ikke adressene på kartet. Skriv inn km selv.";
+            }
+            else if (kj.Antall == 0)
+            {
+                kj.Antall = kj.Km.KmTurRetur;
+            }
+        }
+        finally
+        {
+            kj.KmBeregner = false;
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     private void LukkKjoring() => _kj = null;

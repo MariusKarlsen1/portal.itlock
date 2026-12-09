@@ -268,6 +268,9 @@ namespace PortalItlock.Web.Migrations.Platform
                     b.Property<string>("ResendApiKeyKryptert")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("RuteNokkelKryptert")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("SistEndret")
                         .HasColumnType("TEXT");
 

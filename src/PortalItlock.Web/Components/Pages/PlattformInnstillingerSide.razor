@@ -13,6 +13,7 @@
 @inject HemmelighetService Hemmelig
 @inject TripletexNokkelOppslag TripletexOppslag
 @inject PowerOfficeNokkelOppslag PoOppslag
+@inject AvstandService Avstand
 @inject EmailService Epost
 @inject OrganisasjonBackupService BackupSvc
 @inject IConfiguration Config
@@ -307,6 +308,35 @@
                     </div>
                 }
 
+                @if (_del == "kart")
+                {
+                    <section class="pa-kort pin-kort">
+                        <div class="pin-kobling">
+                            <span class="pin-logo" style="background:#194783">ORS</span>
+                            <span class="pin-kobling-tekst"><b>OpenRouteService</b><small>@(_ruteOk ? "Nøkkelen er lagret. Km tur/retur regnes langs vei." : "Mangler API-nøkkel. Km regnes som luftlinje × 1,3 til den er lagt inn.")</small></span>
+                            <span class="pa-chip @(_ruteOk ? "pa-chip-ok" : "pa-chip-gul")">@(_ruteOk ? "Klar" : "Mangler")</span>
+                        </div>
+                        @Nokkelfelt("kart", "API-nøkkel", _inn.RuteNokkelKryptert, "Lagres kryptert og vises aldri igjen")
+                        @if (_byttNokkel == "kart")
+                        {
+                            <div class="pa-knapper">
+                                <button type="button" class="pa-knapp pa-knapp-p" disabled="@_tester" @onclick="LagreRuteNokkel">Test og lagre</button>
+                                <button type="button" class="pa-knapp" @onclick="AvbrytBytt">Avbryt</button>
+                            </div>
+                        }
+                        @Melding("kart")
+                    </section>
+                    <section class="pa-kort pin-kort">
+                        <div class="pin-kort-topp"><h2 class="pa-h2">Slik virker det</h2></div>
+                        <ol class="pin-steg">
+                            <li>Lag en gratis konto på openrouteservice.org og kopier API-nøkkelen (Standard-planen gir ca. 2000 ruteoppslag per døgn).</li>
+                            <li>Lim den inn over og trykk «Test og lagre».</li>
+                            <li>På tilbud og arbeidsordre fylles km tur/retur inn fra organisasjonens adresse til adressen på arbeidsordren, eller prosjektets adresse.</li>
+                            <li>Samme strekning huskes i 30 dager, så den samme adressen bruker ikke opp kvoten.</li>
+                        </ol>
+                    </section>
+                }
+
                 @if (_del == "rabatt")
                 {
                     <section class="pa-kort pin-kort">
@@ -440,6 +470,7 @@
         new("tripletex", "Tripletex", "link-ikon"),
         new("poweroffice", "PowerOffice", "link-ikon"),
         new("epost", "E-post", "mail"),
+        new("kart", "Kart og avstand", "map"),
         new("rabatt", "Rabatt", "tag"),
         new("dok", "Dokumenter", "file-text"),
         new("sikkerhet", "Sikkerhet", "shield"),
@@ -447,7 +478,7 @@
 
     // /plattform/integrasjoner viser bare koblingene; /plattform/innstillinger resten.
     private bool ErIntegrasjoner => Nav.ToBaseRelativePath(Nav.Uri).StartsWith("plattform/integrasjoner", StringComparison.OrdinalIgnoreCase);
-    private static bool ErIntegrasjonsdel(string nokkel) => nokkel is "tripletex" or "poweroffice" or "epost";
+    private static bool ErIntegrasjonsdel(string nokkel) => nokkel is "tripletex" or "poweroffice" or "epost" or "kart";
     private Del[] Deler => AlleDeler.Where(d => ErIntegrasjonsdel(d.Nokkel) == ErIntegrasjoner).ToArray();
 
     private PlattformInnstillinger? _inn;
@@ -464,6 +495,7 @@
     private bool _tripletexFraOppsett;
     private bool _resendOk;
     private bool _resendFraOppsett;
+    private bool _ruteOk;
     private string? _meldingFor;
     private string? _melding;
     private bool _meldingErFeil;
@@ -505,6 +537,7 @@
         "tripletex" => _tripletexOk && !_tripletexFraOppsett,
         "poweroffice" => HarPo(false) || HarPo(true),
         "epost" => _resendOk && !_resendFraOppsett,
+        "kart" => _ruteOk,
         "dok" => !string.IsNullOrWhiteSpace(_inn.VilkarTekst) && !string.IsNullOrWhiteSpace(_inn.DatabehandlerTekst),
         "sikkerhet" => Hemmelig.NokkelFraOppsett && BackupSvc.NokkelFraOppsett && BackupSvc.Lagring.Type == BackupLagringType.Azure,
         _ => true
@@ -516,6 +549,7 @@
         "tripletex" => _tripletexFraOppsett ? "Tripletex-nøkler fra serveren" : "Tripletex",
         "epost" => _resendFraOppsett ? "Resend-nøkkel fra serveren" : Klar(del) ? "E-post" : "Resend-nøkkel",
         "poweroffice" => Klar(del) ? "PowerOffice" : "PowerOffice-nøkler",
+        "kart" => Klar(del) ? "Kart og avstand" : "Nøkkel for kjørerute",
         "rabatt" => "Rabatt",
         "dok" => "Vilkår",
         "sikkerhet" => Klar(del) ? "Sikkerhet" : "Nøkler og backup",
@@ -580,6 +614,7 @@
         };
         _resendFraOppsett = string.IsNullOrWhiteSpace(Hemmelig.Dekrypter(_inn?.ResendApiKeyKryptert)) && !string.IsNullOrWhiteSpace(Config["Resend:ApiKey"]);
         _resendOk = !string.IsNullOrWhiteSpace(await Oppsett.ResendNokkelAsync());
+        _ruteOk = !string.IsNullOrWhiteSpace(await Oppsett.RuteNokkelAsync());
         await LastTxOrganisasjonerAsync();
     }
 
@@ -933,6 +968,36 @@
         _lagret = Bilde();
         await OppdaterStatusAsync();
         Vis("epost", "Nøkkelen er lagret. Send en test-e-post for å sjekke at den virker.");
+    }
+
+    private async Task LagreRuteNokkel()
+    {
+        if (_inn is null || string.IsNullOrWhiteSpace(_nyNokkel))
+        {
+            return;
+        }
+
+        _tester = true;
+        StateHasChanged();
+        try
+        {
+            var feil = await Avstand.TestNokkelAsync(_nyNokkel.Trim());
+            if (feil is not null)
+            {
+                Vis("kart", feil + " Nøkkelen er ikke lagret.", true);
+                return;
+            }
+            _inn.RuteNokkelKryptert = Hemmelig.Krypter(_nyNokkel.Trim());
+            AvbrytBytt();
+            await LagreAsync();
+            _lagret = Bilde();
+            await OppdaterStatusAsync();
+            Vis("kart", "Nøkkelen virker og er lagret. Km tur/retur regnes nå langs vei.");
+        }
+        finally
+        {
+            _tester = false;
+        }
     }
 
     private async Task SendTest()

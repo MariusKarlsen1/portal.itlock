@@ -22,6 +22,8 @@
 @inject PrisKodeService PrisKodeSvc
 @inject TilleggsmodulService Tilleggsmoduler
 @inject LagerService LagerSvc
+@inject AvstandService Avstand
+@inject ITenantContext TenantCtx
 
 <PageTitle>@(_tilbud?.Tittel ?? "Tilbud")</PageTitle>
 
@@ -499,7 +501,7 @@ else if (_tilbud is not null)
                                                     @foreach (var v in TilleggValg)
                                                     {
                                                         var med = VisTillegg(v.Kode);
-                                                        <button type="button" role="menuitem" @key="v.Kode" class="tk-pluss-valg @(med ? "med" : "")" disabled="@med" @onclick="@(() => { _visTillegg.Add(v.Kode); _tilleggMenyApen = false; })">
+                                                        <button type="button" role="menuitem" @key="v.Kode" class="tk-pluss-valg @(med ? "med" : "")" disabled="@med" @onclick="@(() => LeggTilTillegg(v.Kode))">
                                                             <span class="tk-pluss-ik"><Icon Name="@v.Ikon" /></span>
                                                             <span><b>@v.Navn</b><small>@(med ? "Allerede med" : v.Tekst)</small></span>
                                                             <em>@TilleggPris(v.Kode)</em>
@@ -4706,6 +4708,82 @@ else if (_tilbud is not null)
         linje.Salgspris = ny.Salgspris;
         SettTransportTurer(linje, turer);
         await LagreKodelinjer();
+        if (perKm && linje.KmPerTur is null or 0)
+        {
+            await BeregnKm(true);
+        }
+    }
+
+    // Tillegg fra den blå plussen. Kjøring legges på tilbudet med en gang, med
+    // anbefalt antall, og følger montasjetimene til antallet endres for hånd.
+    private async Task LeggTilTillegg(string kode)
+    {
+        _visTillegg.Add(kode);
+        _tilleggMenyApen = false;
+        if (kode == "kjoring" && TransportLinje is null)
+        {
+            var linje = NyTransport(false);
+            linje.Rekkefolge = NesteRekkefolge();
+            SettTransportTurer(linje, AnbefaltTransport);
+            _tilbud!.KodeLinjer.Add(linje);
+            await LagreKodelinjer();
+        }
+    }
+
+    // ---- Km tur/retur fra organisasjonen til prosjektet (AvstandService) ----
+    private AvstandService.Svar? _kmSvar;
+    private string? _kmFeil;
+    private bool _kmBeregner;
+
+    // fyllInn = true: legg km inn på linjen med en gang (når den er tom).
+    private async Task BeregnKm(bool fyllInn)
+    {
+        var org = TenantCtx.Current;
+        var p = _tilbud?.Prosjekt;
+        _kmFeil = null;
+        if (org is null || string.IsNullOrWhiteSpace(org.Adresse) && string.IsNullOrWhiteSpace(org.Postnr))
+        {
+            _kmFeil = "Organisasjonen mangler adresse (Oppsett → Organisasjon).";
+            return;
+        }
+        if (p is null || string.IsNullOrWhiteSpace(p.Adresse) && string.IsNullOrWhiteSpace(p.Postnr) && p.Latitude is null)
+        {
+            _kmFeil = "Prosjektet mangler adresse. Legg den inn på prosjektet, så kan km regnes ut.";
+            return;
+        }
+
+        _kmBeregner = true;
+        StateHasChanged();
+        try
+        {
+            _kmSvar = await Avstand.KmTurReturAsync(
+                new AvstandService.Sted(org.Adresse, org.Postnr, org.Sted),
+                new AvstandService.Sted(p.Adresse, p.Postnr, p.Sted, p.Latitude, p.Longitude));
+            if (_kmSvar is null)
+            {
+                _kmFeil = "Fant ikke adressene på kartet. Skriv inn km selv.";
+            }
+            else if (fyllInn && TransportLinje is { } tl && tl.KmPerTur is null or 0)
+            {
+                await BrukBeregnetKm();
+            }
+        }
+        finally
+        {
+            _kmBeregner = false;
+        }
+    }
+
+    private async Task BrukBeregnetKm()
+    {
+        if (_kmSvar is null || TransportLinje is not { } linje)
+        {
+            return;
+        }
+        var turer = TransportTurer(linje);
+        linje.KmPerTur = _kmSvar.KmTurRetur;
+        SettTransportTurer(linje, linje.TransportAuto ? AnbefaltTransport : turer);
+        await LagreKodelinjer();
     }
 
     private async Task BrukAnbefaltTransport()
@@ -4730,10 +4808,17 @@ else if (_tilbud is not null)
         <div class="tk-arb tk-transport">
             <div class="tk-arb-h"><span>Kjøring / transport<small>@turer.ToString("0.##", Kultur) @(turer == 1 ? "kjøring" : "kjøringer")</small></span><span class="tk-arb-hoyre"><b>@FormatKrHel(tl is null ? 0 : sum.Salg)</b><button type="button" class="tk-arb-fjern" title="Ta kjøring av tilbudet" aria-label="Fjern kjøring" @onclick="@(() => FjernTillegg("kjoring"))"><Icon Name="x" /></button></span></div>
             <div class="tk-transport-anb">
-                <span>Anbefalt: <b>@anb @(anb == 1 ? "kjøring" : "kjøringer")</b></span>
+                @if (tl is not null && turer != anb)
+                {
+                    <button type="button" class="tk-transport-anbknapp" title="Bruk anbefalt antall" @onclick="BrukAnbefaltTransport">Anbefalt: <b>@anb @(anb == 1 ? "kjøring" : "kjøringer")</b></button>
+                }
+                else
+                {
+                    <span>Anbefalt: <b>@anb @(anb == 1 ? "kjøring" : "kjøringer")</b></span>
+                }
                 <small>@FormatTimer(montTimer) montasje ÷ 7,5 t per dag</small>
                 <span class="tk-transport-sp"></span>
-                @if (tl is not null && !tl.TransportAuto && turer != anb)
+                @if (tl is not null && turer != anb)
                 {
                     <span class="tk-transport-endret">Endret</span>
                     <button type="button" class="tk-lenkeknapp" @onclick="BrukAnbefaltTransport">Bruk anbefalt</button>
@@ -4761,6 +4846,33 @@ else if (_tilbud is not null)
                 <label class="tk-felt">@(perKm ? "Pris per km" : "Pris per kjøring")<span class="input-suffix-wrap"><input inputmode="decimal" value="@((tl?.Salgspris ?? nyKode!.Salgspris).ToString("0.##", CultureInfo.InvariantCulture))" @onchange="@(e => SettTransport(e, "salg"))" /><span class="input-suffix">kr</span></span></label>
                 <span></span>
             </div>
+            @if (perKm)
+            {
+                <div class="tk-transport-km">
+                    <Icon Name="map-pin" />
+                    @if (_kmBeregner)
+                    {
+                        <span>Beregner km …</span>
+                    }
+                    else if (_kmSvar is { } km)
+                    {
+                        <span><b>@km.KmTurRetur.ToString("0", Kultur) km tur/retur</b> @(km.LangsVei ? "langs vei" : "(anslag: luftlinje × 1,3)")<small>@km.Fra → @km.Til</small></span>
+                    }
+                    else if (_kmFeil is not null)
+                    {
+                        <span>@_kmFeil</span>
+                    }
+                    else
+                    {
+                        <span>Km tur/retur fra organisasjonens adresse til prosjektet.</span>
+                    }
+                    @if (_kmSvar is { } k2 && tl!.KmPerTur != k2.KmTurRetur)
+                    {
+                        <button type="button" class="tk-lenkeknapp" @onclick="BrukBeregnetKm">Bruk @k2.KmTurRetur.ToString("0", Kultur) km</button>
+                    }
+                    <button type="button" class="tk-lenkeknapp" disabled="@_kmBeregner" @onclick="@(() => BeregnKm(false))">@(_kmSvar is null ? "Beregn km" : "Beregn på nytt")</button>
+                </div>
+            }
             <p class="tk-mont-hint">
                 @if (tl is null)
                 {
