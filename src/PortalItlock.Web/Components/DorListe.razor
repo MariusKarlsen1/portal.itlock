@@ -683,6 +683,17 @@
     private Dictionary<int, CeGodkjenningStatus> _ce = [];
     private bool _lastet;
 
+    // Dører som ikke ligger i et godkjent tilbud (se TilbudDorFordeling): montøren
+    // kan ikke sette status på dem. Admin/PL ser bare låsen.
+    private Dictionary<int, TilbudDorFordeling.DorLaas> _laaser = [];
+    private bool SperrLaaste => Bruker?.Rolle == BrukerRolle.Montor;
+    private TilbudDorFordeling.DorLaas? Laas(Dor d) => _laaser.GetValueOrDefault(d.Id) is { ErLaast: true } l ? l : null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _laaser = await TilbudDorFordeling.LaaserAsync(Db, ProsjektId);
+    }
+
     protected override async Task OnInitializedAsync()
     {
         var pakker = await Db.Packages.AsNoTracking().Include(p => p.Komponenter).Include(p => p.DorFunksjoner).ToListAsync();
@@ -1266,7 +1277,7 @@
 
     private async Task EndreStatus(Dor d, ChangeEventArgs e)
     {
-        if (!KanSetteStatus || e.Value is not string s || !Enum.TryParse<MontasjeStatus>(s, out var status))
+        if (!KanSetteStatus || (SperrLaaste && Laas(d) is not null) || e.Value is not string s || !Enum.TryParse<MontasjeStatus>(s, out var status))
         {
             return;
         }
@@ -1343,7 +1354,12 @@
         }
         else if (key == "status")
         {
-            <select class="dl-status @(d.Status switch { MontasjeStatus.FerdigMontert => "f", MontasjeStatus.Montert => "p", _ => "i" })" value="@d.Status" disabled="@(!KanSetteStatus)" @onclick:stopPropagation="true" @onchange="@(e => EndreStatus(dor, e))">
+            var laas = Laas(d);
+            if (laas is not null)
+            {
+                <span class="dl-laas" title="@laas.Tekst"><Icon Name="lock" /></span>
+            }
+            <select class="dl-status @(d.Status switch { MontasjeStatus.FerdigMontert => "f", MontasjeStatus.Montert => "p", _ => "i" })" value="@d.Status" disabled="@(!KanSetteStatus || (SperrLaaste && laas is not null))" title="@laas?.Tekst" @onclick:stopPropagation="true" @onchange="@(e => EndreStatus(dor, e))">
                 <option value="@MontasjeStatus.IkkeStartet">Ikke startet</option>
                 <option value="@MontasjeStatus.Montert">Pågår</option>
                 <option value="@MontasjeStatus.FerdigMontert">Ferdig</option>
@@ -1765,7 +1781,7 @@
         _lagrer = true;
         try
         {
-            var mal = MalDorer.Where(d => Endringer(d).Count > 0).ToList();
+            var mal = MalDorer.Where(d => Endringer(d).Count > 0 && (_oppgave != "status" || !SperrLaaste || Laas(d) is null)).ToList();
             var tekst = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(Setning(mal.Count), "<[^>]+>", ""));
             var snapshot = mal.Select(Ta).ToList();
             var berort = new HashSet<int>();

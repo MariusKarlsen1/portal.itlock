@@ -134,6 +134,10 @@
                         <span class="mp-dor-tekst">
                             <b>@d.Dornummer@(Rom(d) is { } rom ? " · " + rom : "")</b>
                             <small>@(tot == 0 ? "Ingen beslag registrert" : $"{mont} av {tot} beslag")@(string.IsNullOrWhiteSpace(d.Brann) ? "" : " · " + d.Brann)</small>
+                            @if (Laas(d) is { } dl)
+                            {
+                                <span class="mp-laas"><Icon Name="lock" />@dl.Tekst</span>
+                            }
                             @if (tot > 0)
                             {
                                 <span class="mp-minibar"><i class="mp-@s" style="width:@Prosent(mont, tot)%"></i></span>
@@ -295,6 +299,10 @@
                         </div>
                     </div>
                     <div class="mp-ark-innhold">
+                        @if (Laas(v) is { } vl)
+                        {
+                            <div class="mp-laas-banner" role="status"><Icon Name="lock" /><span><b>Ikke godkjent for montasje.</b> @vl.Tekst. @(_kunMontor ? "Ikke start på denne døra. Spør prosjektleder." : "Montøren kan ikke huke av beslag før tilbudet er godkjent eller døra er frigitt.")</span></div>
+                        }
                         @if (HarAutomatikk(v))
                         {
                             var ce = _ceSiste.GetValueOrDefault(v.Id);
@@ -331,7 +339,7 @@
                         @foreach (var k in v.Komponenter.IFastRekkefolge())
                         {
                             var dk = k;
-                            <button type="button" class="mp-beslag" @onclick="@(() => VeksleBeslag(v, dk))" aria-pressed="@dk.Montert" disabled="@(_lagrer || !dk.MonteresAvOss)" title="@(dk.MonteresAvOss ? null : dk.LevertAv.Forklaring())">
+                            <button type="button" class="mp-beslag" @onclick="@(() => VeksleBeslag(v, dk))" aria-pressed="@dk.Montert" disabled="@(_lagrer || !dk.MonteresAvOss || Sperret(v))" title="@(dk.MonteresAvOss ? null : dk.LevertAv.Forklaring())">
                                 @if (dk.MonteresAvOss)
                                 {
                                     <span class="mp-hake @(dk.Montert ? "paa" : "")">@if (dk.Montert) {<Icon Name="check" />}</span>
@@ -357,7 +365,7 @@
                         <p class="mp-feil" role="alert">@_feil</p>
                     }
                     <div class="mp-ark-bunn">
-                        <button type="button" class="mp-knapp @(s == "ferdig" ? "ferdig" : "")" @onclick="@(() => AltMontert(v))" disabled="@_lagrer">
+                        <button type="button" class="mp-knapp @(s == "ferdig" ? "ferdig" : "")" @onclick="@(() => AltMontert(v))" disabled="@(_lagrer || Sperret(v))">
                             <Icon Name="check" />@(s == "ferdig" || alle ? "Ferdig montert" : v.Komponenter.Count == 0 ? "Marker som ferdig" : "Alt montert")
                         </button>
                         <a class="mp-sek" href="@($"/app/dor/{v.Id}?fra={Uri.EscapeDataString($"/app/prosjekt/{Id}?fane={_fane}")}")" aria-label="Åpne døra med bilder og dokumenter"><Icon Name="camera" /></a>
@@ -394,6 +402,13 @@
     private int _planId;
     private int _brukerId;
     private Prosjekt? _p;
+
+    // Dører som ikke ligger i et godkjent tilbud (se TilbudDorFordeling).
+    // Montøren kan ikke huke av beslag på dem; admin/PL ser bare merket.
+    private bool _kunMontor;
+    private Dictionary<int, TilbudDorFordeling.DorLaas> _laaser = [];
+    private TilbudDorFordeling.DorLaas? Laas(Dor d) => _laaser.GetValueOrDefault(d.Id) is { ErLaast: true } l ? l : null;
+    private bool Sperret(Dor d) => _kunMontor && Laas(d) is not null;
     private List<Plan> _planer = [];
     private List<Dor> _dorer = [];
     private List<Arbeidsordre> _ordre = [];
@@ -424,7 +439,7 @@
             {
                 _brukerId = id;
             }
-
+            _kunMontor = bruker.IsInRole("Montor") && !bruker.IsInRole("Admin") && !bruker.IsInRole("Prosjektleder");
         }
 
         _p = await Db.Prosjekter.AsNoTracking().Include(p => p.Kunde).Include(p => p.Prosjektleder).FirstOrDefaultAsync(p => p.Id == Id);
@@ -437,6 +452,7 @@
                 .Include(d => d.Komponenter).ThenInclude(k => k.MontertAvBruker)
                 .AsSplitQuery().ToListAsync();
             _dorer = _dorer.OrderBy(d => d.Dornummer.Length).ThenBy(d => d.Dornummer, StringComparer.CurrentCultureIgnoreCase).ToList();
+            _laaser = await TilbudDorFordeling.LaaserAsync(Db, Id);
             await LastAvvik();
             _ordre = await Db.Arbeidsordre.AsNoTracking().Include(a => a.AnsvarligMontor).Include(a => a.Prosjekt)
                 .Where(a => a.ProsjektId == Id && (a.Status == ArbeidsordreStatus.Ny || a.Status == ArbeidsordreStatus.Planlagt || a.Status == ArbeidsordreStatus.Klar || a.Status == ArbeidsordreStatus.Pagaende))
@@ -640,7 +656,7 @@
 
     private async Task VeksleBeslag(Dor d, DorKomponent k)
     {
-        if (!k.MonteresAvOss)
+        if (!k.MonteresAvOss || Sperret(d))
         {
             return;
         }
@@ -654,6 +670,10 @@
 
     private async Task AltMontert(Dor d)
     {
+        if (Sperret(d))
+        {
+            return;
+        }
         if (Status(d) == "ferdig")
         {
             _valgt = null;

@@ -447,17 +447,39 @@ else
 
         <div class="skjema-seksjon">
             <p class="skjema-seksjon-tittel">Montasjestatus</p>
+            @if (_laas is { } laas)
+            {
+                <div class="dor-laas" role="status">
+                    <Icon Name="lock" />
+                    <span><b>Ikke godkjent for montasje.</b> @laas.Tekst. Montøren kan ikke starte på døra før tilbudet er godkjent eller døra er frigitt.</span>
+                    @if (KanFrigi)
+                    {
+                        <button type="button" class="dor-laas-knapp" @onclick="FrigiForMontasje">Frigi for montasje</button>
+                    }
+                </div>
+            }
+            else if (Dor.FrigittForMontasjeDato is { } frigitt)
+            {
+                <div class="dor-laas dor-laas-fri">
+                    <Icon Name="check" />
+                    <span>Frigitt for montasje @frigitt.ToString("dd.MM.yyyy")@(string.IsNullOrWhiteSpace(Dor.FrigittForMontasjeAv) ? "" : " av " + Dor.FrigittForMontasjeAv).</span>
+                    @if (KanFrigi)
+                    {
+                        <button type="button" class="dor-laas-knapp" @onclick="AngreFrigi">Angre</button>
+                    }
+                </div>
+            }
             <div class="status-options">
                 <label class="status-option status-option-ikke-startet">
-                    <input type="radio" name="status-@Dor.Id" checked="@(Dor.Status == MontasjeStatus.IkkeStartet)" @onchange="@(() => SettStatus(MontasjeStatus.IkkeStartet))" />
+                    <input type="radio" name="status-@Dor.Id" checked="@(Dor.Status == MontasjeStatus.IkkeStartet)" disabled="@SperretForMontor" @onchange="@(() => SettStatus(MontasjeStatus.IkkeStartet))" />
                     @MontasjeStatus.IkkeStartet.Visningsnavn()
                 </label>
                 <label class="status-option status-option-montert">
-                    <input type="radio" name="status-@Dor.Id" checked="@(Dor.Status == MontasjeStatus.Montert)" @onchange="@(() => SettStatus(MontasjeStatus.Montert))" />
+                    <input type="radio" name="status-@Dor.Id" checked="@(Dor.Status == MontasjeStatus.Montert)" disabled="@SperretForMontor" @onchange="@(() => SettStatus(MontasjeStatus.Montert))" />
                     @MontasjeStatus.Montert.Visningsnavn()
                 </label>
                 <label class="status-option status-option-ferdig">
-                    <input type="radio" name="status-@Dor.Id" checked="@(Dor.Status == MontasjeStatus.FerdigMontert)" @onchange="@(() => SettStatus(MontasjeStatus.FerdigMontert))" />
+                    <input type="radio" name="status-@Dor.Id" checked="@(Dor.Status == MontasjeStatus.FerdigMontert)" disabled="@SperretForMontor" @onchange="@(() => SettStatus(MontasjeStatus.FerdigMontert))" />
                     @MontasjeStatus.FerdigMontert.Visningsnavn()
                 </label>
             </div>
@@ -1568,8 +1590,51 @@ else
     private static string KortTid(int minutter) =>
         minutter < 60 ? $"{minutter} min" : minutter % 60 == 0 ? $"{minutter / 60} t" : $"{minutter / 60} t {minutter % 60} min";
 
+    // ---- Låst for montasje til tilbudet er godkjent (se TilbudDorFordeling) ----
+    private TilbudDorFordeling.DorLaas? _laas;
+    private int _laasForDorId;
+    private bool SperretForMontor => _laas is not null && _naverendeBruker?.Rolle == BrukerRolle.Montor;
+    private bool KanFrigi => _naverendeBruker?.Rolle is BrukerRolle.Admin or BrukerRolle.Prosjektleder;
+
+    private async Task LastLaas()
+    {
+        _laasForDorId = Dor.Id;
+        _laas = Dor.Id > 0 && Dor.FrigittForMontasjeDato is null
+            && (await TilbudDorFordeling.LaaserAsync(Db, Dor.ProsjektId)).GetValueOrDefault(Dor.Id) is { ErLaast: true } l ? l : null;
+    }
+
+    private async Task FrigiForMontasje()
+    {
+        if (!KanFrigi)
+        {
+            return;
+        }
+        Dor.FrigittForMontasjeDato = DateTime.Now;
+        Dor.FrigittForMontasjeAv = _naverendeBruker?.Navn;
+        await Db.SaveChangesAsync();
+        await LastLaas();
+        await OnSaved.InvokeAsync();
+    }
+
+    private async Task AngreFrigi()
+    {
+        if (!KanFrigi)
+        {
+            return;
+        }
+        Dor.FrigittForMontasjeDato = null;
+        Dor.FrigittForMontasjeAv = null;
+        await Db.SaveChangesAsync();
+        await LastLaas();
+        await OnSaved.InvokeAsync();
+    }
+
     protected override async Task OnParametersSetAsync()
     {
+        if (_laasForDorId != Dor.Id)
+        {
+            await LastLaas();
+        }
         // Husk dørnummeret slik det var lagret, så et duplikat kan settes tilbake.
         if (_godkjentForDorId != Dor.Id)
         {
@@ -1804,6 +1869,10 @@ else
 
     private async Task SettStatus(MontasjeStatus status)
     {
+        if (SperretForMontor)
+        {
+            return;
+        }
         Dor.Status = status;
         Dor.MontertDato = status == MontasjeStatus.FerdigMontert ? DateTime.Now : null;
         Dor.MontertAvBrukerId = status == MontasjeStatus.FerdigMontert ? _naverendeBrukerId : null;
@@ -2078,6 +2147,10 @@ else
     // B1: «Merk alle montert» i beslagshodet.
     private async Task MerkAlleMontert()
     {
+        if (SperretForMontor)
+        {
+            return;
+        }
         var naa = DateTime.Now;
         foreach (var dk in Dor.Komponenter.Where(k => k.MonteresAvOss && !k.Montert))
         {
@@ -2094,7 +2167,7 @@ else
 
     private async Task ToggleBeslagMontert(DorKomponent dk)
     {
-        if (!dk.MonteresAvOss)
+        if (!dk.MonteresAvOss || SperretForMontor)
         {
             return;
         }

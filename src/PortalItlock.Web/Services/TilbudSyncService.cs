@@ -35,23 +35,39 @@ public class TilbudSyncService(ApplicationDbContext db)
         }
 
         // Bare det vi leverer (F) kommer på tilbudet; Ld/Le står bare på døren.
-        var antall = dorKomponenter.Where(dk => dk.LevertAv == LevertAv.F && !dk.ErOpsjon).Sum(dk => dk.Antall);
-        var levertAv = LevertAv.F;
-        if (antall == 0)
+        // Er prosjektet delt opp på flere tilbud, telles bare dørene i hvert tilbud.
+        var fordeling = await TilbudDorFordeling.HentTilbudAsync(db, prosjektId);
+        var deltOpp = TilbudDorFordeling.ErDeltOpp(fordeling);
+        var dorIder = deltOpp ? await db.Dorer.Where(d => d.ProsjektId == prosjektId).Select(d => d.Id).ToListAsync() : [];
+        int AntallFor(Tilbud t)
         {
-            foreach (var t in tilbudListe)
+            HashSet<int>? filter = null;
+            if (t.Type == TilbudType.Endringsmelding)
             {
-                db.TilbudLinjer.RemoveRange(t.Linjer.Where(l => l.ComponentId == componentId));
+                filter = TilbudPdfService.LesEgendefinerteDorer(t.EgendefinerteDorer);
             }
-            await db.SaveChangesAsync();
-            return;
+            else if (deltOpp)
+            {
+                var info = TilbudDorFordeling.Info(t);
+                filter = TilbudDorFordeling.Effektive(info, fordeling.Where(x => x.Id != t.Id).Append(info).ToList(), dorIder);
+            }
+            return dorKomponenter.Where(dk => dk.LevertAv == LevertAv.F && !dk.ErOpsjon && (filter is null || filter.Contains(dk.DorId))).Sum(dk => dk.Antall);
         }
+        var levertAv = LevertAv.F;
         var innpris = component.PrisNetto ?? 0;
 
         foreach (var tilbud in tilbudListe)
         {
+            var antall = AntallFor(tilbud);
             var linje = tilbud.Linjer.FirstOrDefault(l => l.ComponentId == componentId);
-            if (linje is not null)
+            if (antall == 0)
+            {
+                if (linje is not null)
+                {
+                    db.TilbudLinjer.Remove(linje);
+                }
+            }
+            else if (linje is not null)
             {
                 // Linjen finnes allerede på dette tilbudet (f.eks. fra "Synk varer") - hold antallet oppdatert.
                 linje.Antall = antall;

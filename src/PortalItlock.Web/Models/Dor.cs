@@ -85,4 +85,9 @@ public class Dor
     // Dørfunksjonene døren får hvis opsjonen tas inn (kommaliste med id-er).
     // Når opsjonsvarene flyttes til beslag, blir de dørens funksjoner.
     public string? OpsjonFunksjonIder { get; set; }
+
+    // Prosjektleder/admin kan frigi døren for montasje selv om tilbudet den ligger i
+    // ikke er godkjent ennå (f.eks. muntlig godkjent). Se TilbudDorFordeling.
+    public DateTime? FrigittForMontasjeDato { get; set; }
+    public string? FrigittForMontasjeAv { get; set; }
 }

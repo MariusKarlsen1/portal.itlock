@@ -2495,6 +2495,12 @@ namespace PortalItlock.Web.Migrations
                     b.Property<bool?>("FriBredde086")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("FrigittForMontasjeAv")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("FrigittForMontasjeDato")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("Hoyde")
                         .HasColumnType("INTEGER");
 

@@ -94,6 +94,17 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             ? null
             : tilbud.ByggetrinnFilter.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
         var egne = LesEgendefinerteDorer(tilbud.EgendefinerteDorer);
+        if (egne is null && tilbud.Type == TilbudType.Tilbud)
+        {
+            // Uten dørvalg gjelder tilbudet dørene som ikke ligger i andre tilbud.
+            var fordeling = await TilbudDorFordeling.HentTilbudAsync(db, tilbud.ProsjektId);
+            if (fordeling.Any(t => t.Id != tilbud.Id && t.Dorer is not null))
+            {
+                var alle = fordeling.Where(t => t.Id != tilbud.Id).Append(TilbudDorFordeling.Info(tilbud)).ToList();
+                var dorIder = await db.Dorer.Where(d => d.ProsjektId == tilbud.ProsjektId).Select(d => d.Id).ToListAsync();
+                egne = TilbudDorFordeling.Effektive(TilbudDorFordeling.Info(tilbud), alle, dorIder);
+            }
+        }
         if (valgteByggetrinn is null && egne is null)
         {
             return null;

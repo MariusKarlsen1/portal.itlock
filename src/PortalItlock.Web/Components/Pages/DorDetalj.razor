@@ -61,6 +61,17 @@ else
                     <span>@(Redigerer ? "Rediger dørside" : "Dørside") @_dor.Dornummer</span>
                     <StatusPill Tekst="@_dor.Status.Visningsnavn()" Ikon="@_dor.Status.PillIkon()" Farge="@_dor.Status.PillFarge()" />
                 </h1>
+                @if (_laas is { } laas)
+                {
+                    <div class="ds-laas" role="status">
+                        <Icon Name="lock" />
+                        <span><b>Ikke godkjent for montasje.</b> @laas.Tekst. Montøren kan ikke starte på døra før tilbudet er godkjent eller døra er frigitt.</span>
+                        @if (_erLeder)
+                        {
+                            <button type="button" class="ds-laas-knapp" @onclick="FrigiForMontasje">Frigi for montasje</button>
+                        }
+                    </div>
+                }
             </div>
             @* T1: toppen har bare Rediger, QR-koden og lukk. Rediger viser det som før lå
                under Detaljer-fanen; «Ferdig» lagrer og går tilbake til dørkortet. *@
@@ -1210,6 +1221,27 @@ else
         minutter < 60 ? $"{minutter} min" : minutter % 60 == 0 ? $"{minutter / 60} t" : $"{minutter / 60} t {minutter % 60} min";
     private int? _naverendeBrukerId;
 
+    // Låst for montasje til tilbudet er godkjent (se TilbudDorFordeling).
+    private TilbudDorFordeling.DorLaas? _laas;
+
+    private async Task LastLaas()
+    {
+        _laas = _dor is { FrigittForMontasjeDato: null }
+            && (await TilbudDorFordeling.LaaserAsync(Db, _dor.ProsjektId)).GetValueOrDefault(_dor.Id) is { ErLaast: true } l ? l : null;
+    }
+
+    private async Task FrigiForMontasje()
+    {
+        if (!_erLeder || _dor is null)
+        {
+            return;
+        }
+        _dor.FrigittForMontasjeDato = DateTime.Now;
+        _dor.FrigittForMontasjeAv = await Db.Brukere.Where(b => b.Id == _naverendeBrukerId).Select(b => b.Navn).FirstOrDefaultAsync();
+        await Db.SaveChangesAsync();
+        await LastLaas();
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         // I vinduet rendres siden på nytt hver gang forelderen gjør det - last
@@ -1265,6 +1297,7 @@ else
         }
 
         _notFound = false;
+        await LastLaas();
         _kanRedigereMerknad = await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter");
         _merknadStatus = null;
 
