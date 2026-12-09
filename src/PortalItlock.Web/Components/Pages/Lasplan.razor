@@ -188,7 +188,15 @@ else
                 @foreach (var n in _nokler)
                 {
                     <span @key="n.Id" class="ls-nokkel">
-                        @n.Merking: @n.Navn (@n.Antall stk)
+                        @if (status == LasplanStatus.IArbeid)
+                        {
+                            @* Trykk på nøkkelen for å endre K-nummer, navn, materiale eller antall. *@
+                            <button type="button" class="ls-nokkel-rediger" title="Rediger nøkkel" @onclick="@(() => ApneRedigerNokkel(n))">@n.Merking: @n.Navn (@n.Antall stk)<Icon Name="edit" /></button>
+                        }
+                        else
+                        {
+                            <span>@($"{n.Merking}: {n.Navn} ({n.Antall} stk)")</span>
+                        }
                         @if (status == LasplanStatus.IArbeid)
                         {
                             <button class="kun-leder" type="button" title="Fjern nøkkel" @onclick="@(() => FjernNokkel(n))">&times;</button>
@@ -402,7 +410,7 @@ else
         {
             <div class="ls-overlay" @onclick="@(() => _visNyNokkel = false)">
                 <div class="ls-modal ls-modal-smal" role="dialog" aria-modal="true" aria-label="Ny nøkkel" @onclick:stopPropagation="true">
-                    <div class="ls-mhode"><h3>Ny nøkkel</h3><button type="button" class="ls-lukk" aria-label="Lukk" @onclick="@(() => _visNyNokkel = false)"><Icon Name="x" /></button></div>
+                    <div class="ls-mhode"><h3>@(_redigerNokkel is null ? "Ny nøkkel" : "Rediger nøkkel")</h3><button type="button" class="ls-lukk" aria-label="Lukk" @onclick="@(() => _visNyNokkel = false)"><Icon Name="x" /></button></div>
                     <div class="ls-mkropp">
                         <label class="ls-felt">Navn på nøkkelen
                             <input class="ls-inp" @bind="_nyNokkelNavn" @bind:event="oninput" placeholder="F.eks. Hovednøkkel" />
@@ -437,8 +445,15 @@ else
                     </div>
                     <div class="ls-mfot">
                         <button type="button" class="ls-kn" @onclick="@(() => _visNyNokkel = false)">Avbryt</button>
-                        <button type="button" class="ls-kn" @onclick="@(() => LeggTilNokkel(true))" disabled="@string.IsNullOrWhiteSpace(_nyNokkelNavn)">Lagre og legg til ny</button>
-                        <button type="button" class="ls-kn ls-kn-p" @onclick="@(() => LeggTilNokkel(false))" disabled="@string.IsNullOrWhiteSpace(_nyNokkelNavn)">Lagre nøkkel</button>
+                        @if (_redigerNokkel is null)
+                        {
+                            <button type="button" class="ls-kn" @onclick="@(() => LeggTilNokkel(true))" disabled="@string.IsNullOrWhiteSpace(_nyNokkelNavn)">Lagre og legg til ny</button>
+                            <button type="button" class="ls-kn ls-kn-p" @onclick="@(() => LeggTilNokkel(false))" disabled="@string.IsNullOrWhiteSpace(_nyNokkelNavn)">Lagre nøkkel</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="ls-kn ls-kn-p" @onclick="LagreRedigertNokkel" disabled="@string.IsNullOrWhiteSpace(_nyNokkelNavn)">Lagre endringer</button>
+                        }
                     </div>
                 </div>
             </div>
@@ -547,8 +562,48 @@ else
         return $"K{hoyeste + 1}";
     }
 
+    // Nøkkel som redigeres i samme dialog som «Ny nøkkel». Kryssene i matrisen
+    // henger på nøkkelens id, så de blir stående når K-nummer eller navn endres.
+    private Nokkel? _redigerNokkel;
+
+    private void ApneRedigerNokkel(Nokkel n)
+    {
+        _redigerNokkel = n;
+        _nyNokkelNavn = n.Navn;
+        _nyNokkelMateriale = n.Materiale ?? "";
+        _nyNokkelAntall = Math.Max(1, n.Antall);
+        _nyNokkelMerking = n.Merking ?? "";
+        _nokkelMelding = null;
+        _visNyNokkel = true;
+    }
+
+    private async Task LagreRedigertNokkel()
+    {
+        if (_redigerNokkel is not { } n || string.IsNullOrWhiteSpace(_nyNokkelNavn))
+        {
+            return;
+        }
+
+        var merking = string.IsNullOrWhiteSpace(_nyNokkelMerking) ? null : _nyNokkelMerking.Trim();
+        if (merking is not null && _nokler.Any(x => x.Id != n.Id && string.Equals(x.Merking, merking, StringComparison.OrdinalIgnoreCase)))
+        {
+            _nokkelMelding = $"{merking} er allerede brukt på en annen nøkkel.";
+            return;
+        }
+
+        n.Navn = _nyNokkelNavn.Trim();
+        n.Merking = merking;
+        n.Materiale = string.IsNullOrWhiteSpace(_nyNokkelMateriale) ? null : _nyNokkelMateriale.Trim();
+        n.Antall = Math.Max(1, _nyNokkelAntall);
+        await Db.SaveChangesAsync();
+
+        _redigerNokkel = null;
+        _visNyNokkel = false;
+    }
+
     private void ApneNyNokkel()
     {
+        _redigerNokkel = null;
         _nyNokkelNavn = "";
         _nyNokkelMateriale = "";
         _nyNokkelAntall = 1;
