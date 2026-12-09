@@ -14,6 +14,15 @@ public static class Oppdateringer
 
     public static readonly IReadOnlyList<Versjon> Alle =
     [
+        new("1.38", new DateOnly(2026, 12, 9),
+        [
+            new(Type.Nytt, "receipt", "Salgsordre og arbeidsordre", "Velg ved «Ny ordre». Salgsordre er bare varer som leveres eller hentes, uten montør, timer og sluttrapport."),
+            new(Type.Nytt, "edit", "Bestillingsnr. og referanse på ordren", "Kommer med på ordrebekreftelsen og til regnskapet, og kan søkes på i ordrelisten."),
+            new(Type.Nytt, "map-pin", "Km tur/retur regnes ut", "Velger du kjøring per km, fylles km inn fra firmaets adresse til jobben."),
+            new(Type.Bedre, "plus", "Tillegg på tilbud etter behov", "Den blå plussen legger til prosjektledelse, rigg/drift, festemateriell og kjøring bare når du trenger dem."),
+            new(Type.Bedre, "clock", "Montører kan rette egne timer", "Timer som ikke er godkjent kan redigeres. Godkjente timer er låst."),
+            new(Type.Bedre, "image", "Prosjektbilde på tilbudet", "Velg et bilde til forsiden av tilbuds-PDF-en."),
+        ]),
         new("1.37", new DateOnly(2026, 11, 26),
         [
             new(Type.Fikset, "receipt", "Riktig sum og ryddige linjer i Tripletex", "Summen på ordren blir lik tilbudet også med rabatt, varenavnet står bare én gang, og linjene kommer i samme rekkefølge som i portalen."),
