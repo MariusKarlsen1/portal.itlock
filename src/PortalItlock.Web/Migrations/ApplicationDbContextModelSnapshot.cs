@@ -288,6 +288,12 @@ namespace PortalItlock.Web.Migrations
                     b.Property<int?>("Type")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("UtenSjekkliste")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("UtenSluttrapport")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("UtfortArbeid")
                         .HasColumnType("TEXT");
 

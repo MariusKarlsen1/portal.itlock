@@ -1,4 +1,4 @@
-namespace PortalItlock.Web.Models;
+﻿namespace PortalItlock.Web.Models;
 
 public class Arbeidsordre
 {
@@ -122,6 +122,11 @@ public class Arbeidsordre
 
     // Når ordren sist ble lastet ned som importfil til Tripletex (Ordreimport).
     public DateTime? OrdreimportDato { get; set; }
+
+    // Valgt under Rediger: jobben trenger ikke sjekkliste og/eller sluttrapport.
+    // Da skjules fanene, og de teller ikke i fremdriften.
+    public bool UtenSjekkliste { get; set; }
+    public bool UtenSluttrapport { get; set; }
 
     // Kun i bruk når arbeidsordren ikke er koblet til et tilbud - da har man ingen
     // Tilbud-linjer å hente montasjepris/DG fra, så det settes manuelt her.

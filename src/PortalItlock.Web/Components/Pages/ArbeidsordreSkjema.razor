@@ -107,7 +107,7 @@ else if (_ordre is not null)
             <button type="button" class="mobil-ordre-fane-knapp @(_mobilFaneOrdre == "ordrelinjer" ? "aktiv" : "")" @onclick="@(() => _mobilFaneOrdre = "ordrelinjer")"><Icon Name="receipt" />Ordrelinjer <span class="fane-teller">@(_ordre.Varer.Count + ArbeidLinjer.Count)</span></button>
         }
         <button type="button" class="mobil-ordre-fane-knapp @(_mobilFaneOrdre == "dorbeslag" ? "aktiv" : "")" @onclick="@(() => _mobilFaneOrdre = "dorbeslag")"><Icon Name="box" />@VareOrd @if (VarerTotalt > 0) {<span class="fane-teller @(VarerPlukket == VarerTotalt ? "ok" : "")">@VarerPlukket/@VarerTotalt</span>}</button>
-        @if (!ErSalgsordre)
+        @if (VisSjekkliste)
         {
         <button type="button" class="mobil-ordre-fane-knapp @(_mobilFaneOrdre == "servicepunkter" ? "aktiv" : "")" @onclick="@(() => _mobilFaneOrdre = "servicepunkter")"><Icon Name="check-circle" />Sjekkliste @if (_sjekkpunkter.Count > 0) {<span class="fane-teller @(SjekkFerdig == _sjekkpunkter.Count ? "ok" : "")">@SjekkFerdig/@_sjekkpunkter.Count</span>}</button>
         }
@@ -116,7 +116,7 @@ else if (_ordre is not null)
             <button type="button" class="mobil-ordre-fane-knapp @(_mobilFaneOrdre == "timefoering" ? "aktiv" : "")" @onclick="@(() => _mobilFaneOrdre = "timefoering")"><Icon Name="clock" />Timeføring @if (_sumTimer > 0) {<span class="fane-teller">@_sumTimer.ToString("0.#", Kultur) t</span>}</button>
         }
         <button type="button" class="mobil-ordre-fane-knapp @(_mobilFaneOrdre == "kunde" ? "aktiv" : "")" @onclick="@(() => _mobilFaneOrdre = "kunde")"><Icon Name="phone" />Kontakt og sted</button>
-        @if (!ErSalgsordre)
+        @if (VisSluttrapport)
         {
             <button type="button" class="mobil-ordre-fane-knapp @(_mobilFaneOrdre == "sluttrapport" ? "aktiv" : "")" @onclick="@(() => _mobilFaneOrdre = "sluttrapport")"><Icon Name="dokument-linjer" />Sluttrapport</button>
         }
@@ -367,10 +367,10 @@ else if (_ordre is not null)
         @{
             var skrevet = !string.IsNullOrWhiteSpace(_ordre.UtfortArbeid);
             var stegFerdig = (VarerTotalt > 0 && VarerPlukket >= VarerTotalt ? 1 : 0)
-                + (!ErSalgsordre && _sjekkpunkter.Count > 0 && SjekkFerdig >= _sjekkpunkter.Count ? 1 : 0)
+                + (VisSjekkliste && _sjekkpunkter.Count > 0 && SjekkFerdig >= _sjekkpunkter.Count ? 1 : 0)
                 + (_harTimer && _sumTimer > 0 ? 1 : 0)
-                + (!ErSalgsordre && skrevet ? 1 : 0);
-            var stegAntall = ErSalgsordre ? 1 : _harTimer ? 4 : 3;
+                + (VisSluttrapport && skrevet ? 1 : 0);
+            var stegAntall = 1 + (VisSjekkliste ? 1 : 0) + (_harTimer && !ErSalgsordre ? 1 : 0) + (VisSluttrapport ? 1 : 0);
         }
         <section class="ao-blokk ao-fremdrift">
             <div class="ao-blokk-t"><h3>Fremdrift <small>@stegFerdig av @stegAntall ferdig</small></h3></div>
@@ -383,7 +383,7 @@ else if (_ordre is not null)
                 {
                     @FremdriftRad("Dørbeslag plukket", "box", VarerPlukket, VarerTotalt, $"{VarerPlukket} av {VarerTotalt} plukket", VarerTotalt == 0 ? "Ingen dørbeslag" : null, "dorbeslag")
                 }
-                @if (!ErSalgsordre)
+                @if (VisSjekkliste)
                 {
                 @FremdriftRad("Sjekkliste", "check-circle", SjekkFerdig, _sjekkpunkter.Count, $"{SjekkFerdig} av {_sjekkpunkter.Count} kontrollert", _sjekkpunkter.Count == 0 ? "Ingen sjekkliste" : null, "servicepunkter")
                 }
@@ -392,7 +392,7 @@ else if (_ordre is not null)
                     @FremdriftRad("Timer ført", "clock", _sumTimer > 0 ? 1 : 0, 1, $"{_sumTimer.ToString("0.#", Kultur)} t ført",
                         _sumTimer == 0 ? "Ingen timer ennå" : null, "timefoering")
                 }
-                @if (!ErSalgsordre)
+                @if (VisSluttrapport)
                 {
                 @FremdriftRad("Sluttrapport og bilder", "file-text", skrevet ? 1 : 0, 1,
                     $"Skrevet · {_media.Count} {(_media.Count == 1 ? "bilde" : "bilder")}", skrevet ? null : "Ikke skrevet", "sluttrapport")
@@ -677,6 +677,7 @@ else if (_ordre is not null)
         {
             <div class="db-filter" role="group" aria-label="Filter">
                 <input class="db-sokfelt" type="search" @bind="_dbSok" @bind:event="oninput" placeholder="Søk vare eller artikkelnr …" aria-label="Søk i dørbeslag" />
+                <select class="db-fvelg" @bind="_dbFilter" aria-label="Vis varer">
                 @foreach (var (nokkel, navn, antall) in new[]
                 {
                     ("alle", "Alle", dbRader.Count),
@@ -689,8 +690,9 @@ else if (_ordre is not null)
                     {
                         continue;
                     }
-                    <button type="button" class="db-f @(_dbFilter == nokkel ? "paa" : "")" aria-pressed="@(_dbFilter == nokkel ? "true" : "false")" @onclick="@(() => _dbFilter = nokkel)">@navn <span>@antall</span></button>
+                    <option value="@nokkel">@navn (@antall)</option>
                 }
+                </select>
             </div>
         }
 
@@ -870,6 +872,10 @@ else if (_ordre is not null)
                 <div class="dt-rad"><span>Referanse</span><span>@_ordre.Referanse</span></div>
             }
             <div class="dt-rad"><span>Status</span><span>@_ordre.Status.Visningsnavn()</span></div>
+            @if (!ErSalgsordre)
+            {
+                <div class="dt-rad"><span>Med på jobben</span><span>@(string.Join(" og ", new[] { VisSjekkliste ? "Sjekkliste" : null, VisSluttrapport ? "Sluttrapport" : null }.OfType<string>()) is { Length: > 0 } med ? med : "Verken sjekkliste eller sluttrapport")</span></div>
+            }
             @if (!string.IsNullOrWhiteSpace(_ordre.Beskrivelse))
             {
                 <div class="dt-rad"><span>Beskrivelse</span><span class="dt-fritekst">@_ordre.Beskrivelse</span></div>
@@ -921,6 +927,15 @@ else if (_ordre is not null)
                 {
                     <div class="dt-felt" title="Settes automatisk og kan ikke endres">Opprettet av
                         <span class="dt-last"><Icon Name="lock" />@(string.IsNullOrWhiteSpace(_ordre.OpprettetAvNavn) ? "Ukjent" : _ordre.OpprettetAvNavn) · @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</span>
+                    </div>
+                }
+                @if (!ErSalgsordre)
+                {
+                    <div class="dt-felt dt-hel">Med på jobben
+                        <span class="dt-valg">
+                            <label><input type="checkbox" checked="@(!_ordre.UtenSjekkliste)" @onchange="@(e => SettMed(e, true))" />Sjekkliste</label>
+                            <label><input type="checkbox" checked="@(!_ordre.UtenSluttrapport)" @onchange="@(e => SettMed(e, false))" />Sluttrapport</label>
+                        </span>
                     </div>
                 }
                 <label class="dt-felt dt-hel">Beskrivelse
@@ -978,7 +993,7 @@ else if (_ordre is not null)
                 }
             }
             <div class="dt-rad"><span>Kunde</span><span>@(_ordre.Kunde?.Navn ?? _ordre.Prosjekt?.Kunde?.Navn ?? "Ikke satt")</span></div>
-            @if (!ErSalgsordre)
+            @if (!ErSalgsordre && _ordre.TilbudId.HasValue)
             {
                 <div class="dt-rad"><span>Prosjekt</span><span>@(_ordre.Prosjekt?.Navn ?? "Ikke satt")@(_ordre.Prosjekt?.Prosjektleder is { } dtPl ? $" · PL {dtPl.Navn}" : "")</span></div>
             }
@@ -1033,20 +1048,15 @@ else if (_ordre is not null)
                         </select>
                     }
                 </label>
-                @if (!ErSalgsordre)
+                @if (!ErSalgsordre && _ordre.TilbudId.HasValue)
                 {
-                <label class="dt-felt">Prosjekt
-                    <select @bind="_ordre.ProsjektId" @bind:after="ProsjektEndret">
-                        <option value="">Ikke satt</option>
-                        @foreach (var p in _prosjekter)
-                        {
-                            <option value="@p.Id">@p.Navn</option>
-                        }
-                    </select>
-                </label>
-                <label class="dt-felt">Prosjektleder
-                    <input value="@(_ordre.Prosjekt?.Prosjektleder?.Navn ?? "Ikke satt")" disabled title="Følger prosjektet" />
-                </label>
+                    @* Prosjekt og prosjektleder følger prosjektet tilbudet er laget i. *@
+                    <label class="dt-felt">Prosjekt
+                        <input value="@(_ordre.Prosjekt?.Navn ?? "Ikke satt")" disabled title="Hentes automatisk fra tilbudet" />
+                    </label>
+                    <label class="dt-felt">Prosjektleder
+                        <input value="@(_ordre.Prosjekt?.Prosjektleder?.Navn ?? "Ikke satt")" disabled title="Hentes automatisk fra prosjektet" />
+                    </label>
                 }
             </div>
         }
@@ -1555,16 +1565,16 @@ else if (_ordre is not null)
     @* Salgsordre har ingen egen sluttrapport-fane: status og fakturering vises
        nederst i Oversikt, og bare når det er noe å vise. *@
     <div class="@FaneKlasse(SluttFane)">
-    <section class="ordre-section sr" style="@(ErSalgsordre && !VisSalgStatus ? "display:contents" : null)">
-        @if (!ErSalgsordre)
+    <section class="ordre-section sr" style="@(!VisSluttrapport && !VisSalgStatus ? "display:contents" : null)">
+        @if (VisSluttrapport)
         {
             <h2>Sluttrapport</h2>
         }
         else if (VisSalgStatus)
         {
-            <h2>Fakturering</h2>
+            <h2>@(ErSalgsordre ? "Fakturering" : "Ferdigmelding og fakturering")</h2>
         }
-        @if (!ErSalgsordre)
+        @if (VisSluttrapport)
         {
 
         @* Sluttrapporten hører til ferdigmeldingen, ikke til redigering av
@@ -1595,12 +1605,15 @@ else if (_ordre is not null)
         }
         }
 
-        @if (!ErSalgsordre || VisSalgStatus)
+        @if (VisSluttrapport || VisSalgStatus)
         {
         <div class="sr-bunn">
-            @if (KanEndreOrdre && !ErSalgsordre)
+            @if (KanEndreOrdre && VisSluttrapport)
             {
-                <label class="sr-valg"><input type="checkbox" @bind="_rapportMedSjekkliste" />Sjekkliste</label>
+                @if (VisSjekkliste)
+                {
+                    <label class="sr-valg"><input type="checkbox" @bind="_rapportMedSjekkliste" />Sjekkliste</label>
+                }
                 <label class="sr-valg"><input type="checkbox" @bind="_rapportMedBilder" />Bilder</label>
                 <button type="button" class="sr-knapp" @onclick="VisRapportForhandsvisning"><Icon Name="eye" />Forhåndsvis</button>
             }
@@ -2223,6 +2236,14 @@ else if (_ordre is not null)
             .ToList();
         _tilbudTittel = _tilbudListe.FirstOrDefault()?.Tittel;
 
+        // Prosjekt og prosjektleder følger prosjektet hovedtilbudet er laget i.
+        if (_ordre.TilbudId is { } hovedId && tilbud.FirstOrDefault(t => t.Id == hovedId) is { } ht
+            && ht.ProsjektId > 0 && _ordre.ProsjektId != ht.ProsjektId)
+        {
+            _ordre.ProsjektId = ht.ProsjektId;
+            await ProsjektEndret();
+        }
+
         var hoved = _ordre.TilbudId ?? 0;
         _tilbudVarer = ider.Count > 0
             ? await Db.TilbudLinjer
@@ -2284,7 +2305,7 @@ else if (_ordre is not null)
             {
                 // Første tilbud blir hovedtilbudet: kunde og prosjekt følger det.
                 _ordre.TilbudId = t.Id;
-                _ordre.ProsjektId ??= t.ProsjektId;
+                _ordre.ProsjektId = t.ProsjektId;
                 if (t.KundeId is not null)
                 {
                     _ordre.KundeId = t.KundeId;
@@ -2598,10 +2619,32 @@ else if (_ordre is not null)
     private string KlarOrd => !ErSalgsordre ? "Plukket"
         : _ordre?.Type == ArbeidsordreType.Hentes ? "Klar til henting" : "Klar til levering";
 
-    // Fanen ferdigmelding og fakturering vises i: egen fane på arbeidsordre, Oversikt på salgsordre.
-    private string SluttFane => ErSalgsordre ? "oversikt" : "sluttrapport";
+    // Valgt under Rediger. Salgsordre har aldri sjekkliste eller sluttrapport.
+    private bool VisSjekkliste => !ErSalgsordre && _ordre?.UtenSjekkliste != true;
+    private bool VisSluttrapport => !ErSalgsordre && _ordre?.UtenSluttrapport != true;
 
-    // Salgsordre: vis fakturering-kortet bare når ordren er levert/sendt eller noe har feilet.
+    private async Task SettMed(ChangeEventArgs e, bool sjekkliste)
+    {
+        if (_ordre is null || !KanEndreOrdre)
+        {
+            return;
+        }
+        var med = e.Value is true || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        if (sjekkliste)
+        {
+            _ordre.UtenSjekkliste = !med;
+        }
+        else
+        {
+            _ordre.UtenSluttrapport = !med;
+        }
+        await Lagre();
+    }
+
+    // Ferdigmelding og fakturering: egen fane når jobben har sluttrapport, ellers nederst i Oversikt.
+    private string SluttFane => VisSluttrapport ? "sluttrapport" : "oversikt";
+
+    // Uten sluttrapport-fane: vis fakturering-kortet bare når ordren er ferdig/sendt eller noe har feilet.
     private bool VisSalgStatus => _ordre is { } o && (o.Status is ArbeidsordreStatus.Ferdig or ArbeidsordreStatus.Fakturert
         || ErSendt || SendtTilAnnet || !string.IsNullOrWhiteSpace(o.TripletexOrdreFeil) || !string.IsNullOrEmpty(_ferdigmeldtMelding));
 
