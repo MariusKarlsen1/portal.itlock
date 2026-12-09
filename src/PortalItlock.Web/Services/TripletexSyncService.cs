@@ -456,7 +456,7 @@ public sealed class TripletexSyncService(ApplicationDbContext db, TripletexServi
         }
 
         var (ordreId, ordreNummer, ordreFeil) = await tripletex.OpprettOrdreAsync(
-            tripletexKundeId, ArbeidsordreOkonomiBeregner.TripletexReferanse(ordre), linjer, ct, ordre.KommentarTilKunde,
+            tripletexKundeId, ArbeidsordreOkonomiBeregner.OrdreReferanse(ordre), linjer, ct, ordre.KommentarTilKunde,
             kundeKontakt: ArbeidsordreOkonomiBeregner.TripletexReferanse(ordre),
             varKontakt: ArbeidsordreOkonomiBeregner.TripletexVarKontakt(ordre));
 

@@ -152,6 +152,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Beskrivelse")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Bestillingsnummer")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("DokumentasjonEpostSendtDato")
                         .HasColumnType("TEXT");
 
@@ -232,6 +235,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<int?>("ProsjektId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Referanse")
+                        .HasColumnType("TEXT");
 
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");

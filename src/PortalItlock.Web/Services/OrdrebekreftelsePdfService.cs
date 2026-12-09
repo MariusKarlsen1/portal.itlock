@@ -161,9 +161,10 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
             LeveringLinjer(kunde, null, ordre.Adresse ?? ordre.Prosjekt?.Adresse, ordre.Postnr ?? ordre.Prosjekt?.Postnr, ordre.Sted ?? ordre.Prosjekt?.Sted),
             [
                 ("kundenr", kunde?.TripletexKundenummer ?? kunde?.Id.ToString()),
-                ("deres", kunde?.Kontaktperson),
+                ("deres", string.IsNullOrWhiteSpace(ordre.Referanse) ? kunde?.Kontaktperson : ordre.Referanse.Trim()),
+                ("bestnr", string.IsNullOrWhiteSpace(ordre.Bestillingsnummer) ? null : ordre.Bestillingsnummer.Trim()),
                 ("var", varReferanse),
-                ("levmate", arbeid.Count > 0 ? "Levering og montering" : "Levering"),
+                ("levmate", ordre.Type == ArbeidsordreType.Hentes ? "Hentes av kunden" : arbeid.Count > 0 && !ordre.ErDirektesalg ? "Levering og montering" : "Levering"),
                 ("levtid", ordre.PlanlagtDato is { } d ? d.ToString("dd.MM.yyyy") : null),
                 ("betaling", null),
                 ("ordre", $"#{ordre.Id} {ordre.Tittel}"),
@@ -189,7 +190,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
             new("TA100", "Montasje", null, "3,5", 1100, null, 3850),
         };
         var innhold = new Innhold("AO-123", null, KundeLinjer(kunde), LeveringLinjer(kunde, null, null, null, null),
-            [("kundenr", "10002"), ("deres", kunde.Kontaktperson), ("var", "Marius Karlsen"), ("levmate", "Levering og montering"),
+            [("kundenr", "10002"), ("deres", kunde.Kontaktperson), ("bestnr", privat ? null : "AO 45120"), ("var", "Marius Karlsen"), ("levmate", "Levering og montering"),
              ("levtid", null), ("betaling", null), ("ordre", "#123 Bytte låskasser"), ("tilbud", null), ("godkjent", null), ("prosjektid", null), ("prosjektnavn", null)],
             linjer, linjer.Sum(l => l.Total), privat, "Marius Karlsen", org.Epost, await MalAsync());
         return Tegn(innhold, org);

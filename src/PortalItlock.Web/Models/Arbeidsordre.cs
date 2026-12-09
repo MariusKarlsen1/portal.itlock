@@ -38,6 +38,10 @@ public class Arbeidsordre
     public ArbeidsordreType? Type { get; set; }
     public decimal? EstimerteTimer { get; set; }
     public string? Hentehylle { get; set; }
+    // Kundens bestillingsnummer (AO-nummer) og referanse. Vises på ordrebekreftelsen
+    // og sendes med ordren til regnskapssystemet.
+    public string? Bestillingsnummer { get; set; }
+    public string? Referanse { get; set; }
     public DateTime? PlanlagtDato { get; set; }
     public DateTime? PlanlagtSlutt { get; set; }
 

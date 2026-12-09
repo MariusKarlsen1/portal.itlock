@@ -28,6 +28,7 @@ public sealed class ObMalInnhold
         [
             new("kundenr", "Kundenummer", true),
             new("deres", "Deres referanse", true),
+            new("bestnr", "Deres bestillingsnr.", true),
             new("var", "Vår referanse", true),
             new("levmate", "Leveringsmåte", true, ""),
             new("levtid", "Leveringstid", true, "Avtales nærmere"),
@@ -71,9 +72,23 @@ public sealed class ObMalInnhold
         {
             return standard;
         }
-        foreach (var f in standard.Felt.Where(f => mal.Felt.All(m => m.Nokkel != f.Nokkel)))
+        // Nye felt settes inn etter feltet de står etter i standarden.
+        for (var s = 0; s < standard.Felt.Count; s++)
         {
-            mal.Felt.Add(f);
+            var f = standard.Felt[s];
+            if (mal.Felt.Any(m => m.Nokkel == f.Nokkel))
+            {
+                continue;
+            }
+            var etter = s == 0 ? -1 : mal.Felt.FindIndex(m => m.Nokkel == standard.Felt[s - 1].Nokkel);
+            if (s > 0 && etter < 0)
+            {
+                mal.Felt.Add(f);
+            }
+            else
+            {
+                mal.Felt.Insert(etter + 1, f);
+            }
         }
         return mal;
     }

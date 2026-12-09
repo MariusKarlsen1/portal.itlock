@@ -226,6 +226,19 @@ public static class ArbeidsordreOkonomiBeregner
 
     // «Vår kontakt» på Tripletex-ordren: den som laget tilbudet, ellers
     // prosjektlederen, den som laget prosjektet, eller den som ferdigmeldte.
+    // «Referanse» på ordren i regnskapssystemet: kundens bestillingsnummer og
+    // referanse når de er fylt inn, ellers kontaktpersonen som før.
+    public static string? OrdreReferanse(Arbeidsordre ordre)
+    {
+        static string? Tom(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+        var deler = new[]
+        {
+            Tom(ordre.Bestillingsnummer) is { } b ? $"Best.nr. {b}" : null,
+            Tom(ordre.Referanse),
+        }.Where(s => s is not null).ToList();
+        return deler.Count > 0 ? string.Join(" · ", deler) : TripletexReferanse(ordre);
+    }
+
     public static string? TripletexVarKontakt(Arbeidsordre ordre)
     {
         static string? Tom(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
