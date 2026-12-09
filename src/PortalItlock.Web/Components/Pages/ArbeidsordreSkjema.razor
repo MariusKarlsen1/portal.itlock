@@ -954,7 +954,7 @@ else if (_ordre is not null)
                 <label class="dt-felt">Ansvarlig montør
                     <select @bind="_ordre.AnsvarligMontorId" @bind:after="LagreOgSjekk">
                         <option value="">Ikke satt</option>
-                        @foreach (var m in _montorer)
+                        @foreach (var m in Velgbare(_ordre.AnsvarligMontorId))
                         {
                             <option value="@m.Id">@m.Navn</option>
                         }
@@ -1835,12 +1835,12 @@ else if (_ordre is not null)
                 </label>
             </div>
 
-            @if (ErAdminEllerPl && _montorer.Count > 1)
+            @if (ErAdminEllerPl && Velgbare(_tf.MontorId).Count() > 1)
             {
                 @* Admin og prosjektleder kan føre timer for en annen montør. *@
                 <label class="tf-felt"><span>Montør</span>
                     <select id="tf-montor" @bind="_tf.MontorId">
-                        @foreach (var m in _montorer)
+                        @foreach (var m in Velgbare(_tf.MontorId))
                         {
                             <option value="@m.Id">@m.Navn</option>
                         }
@@ -1977,7 +1977,7 @@ else if (_ordre is not null)
             <div class="tf-rad">
                 <label class="tf-felt"><span>Montør</span>
                     <select id="kj-montor" @bind="_kj.MontorId">
-                        @foreach (var m in _montorer)
+                        @foreach (var m in Velgbare(_kj.MontorId))
                         {
                             <option value="@m.Id">@m.Navn</option>
                         }
@@ -2020,7 +2020,14 @@ else if (_ordre is not null)
     {
         public int Id { get; set; }
         public string Navn { get; set; } = "";
+        // Kan velges på ordren: aktiv ansatt (admin, prosjektleder eller montør)
+        // som ikke er slettet. De andre er bare med for å vise navn på det som
+        // allerede står på dem (timer, plukk, tidligere montører).
+        public bool Valgbar { get; set; }
     }
+
+    // Personene som kan velges, pluss den som allerede er valgt i feltet.
+    private IEnumerable<MontorOption> Velgbare(int? valgt) => _montorer.Where(m => m.Valgbar || m.Id == valgt);
 
     private sealed class KundeOption
     {
@@ -2301,7 +2308,7 @@ else if (_ordre is not null)
         .OfType<string>().ToList();
 
     private List<MontorOption> LedigeMontorer => _ordre is null ? [] : _montorer
-        .Where(m => m.Id != _ordre.AnsvarligMontorId && !_ordre.Montorer.Any(x => x.BrukerId == m.Id)).ToList();
+        .Where(m => m.Valgbar && m.Id != _ordre.AnsvarligMontorId && !_ordre.Montorer.Any(x => x.BrukerId == m.Id)).ToList();
 
     private async Task LeggTilMontor(ChangeEventArgs e)
     {
@@ -2991,7 +2998,13 @@ else if (_ordre is not null)
 
         _montorer = await Db.Brukere
             .OrderBy(m => m.Navn)
-            .Select(m => new MontorOption { Id = m.Id, Navn = m.Navn })
+            .Select(m => new MontorOption
+            {
+                Id = m.Id,
+                Navn = m.Navn,
+                Valgbar = m.Aktiv && m.SlettetDato == null && !m.ErSkjult
+                    && (m.Rolle == BrukerRolle.Admin || m.Rolle == BrukerRolle.Prosjektleder || m.Rolle == BrukerRolle.Montor)
+            })
             .ToListAsync();
 
         await SjekkDobbeltbooking();
@@ -4122,7 +4135,7 @@ else if (_ordre is not null)
         _kj = new KjoringSkjema
         {
             KodeId = koder[0].Id,
-            MontorId = _naverendeBrukerId ?? _montorer.FirstOrDefault()?.Id ?? 0
+            MontorId = _naverendeBrukerId ?? _montorer.FirstOrDefault(m => m.Valgbar)?.Id ?? 0
         };
         _ = BeregnKjoringKmAsync();
     }
