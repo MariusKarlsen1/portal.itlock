@@ -1,4 +1,4 @@
-@page "/arbeidsordre/{Id:int}"
+﻿@page "/arbeidsordre/{Id:int}"
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin,Prosjektleder,Montor")]
 @implements IDisposable
@@ -126,6 +126,9 @@ else if (_ordre is not null)
 
     @* ===== Oversikt: jobben, fremdrift og beskjed fra kunden ===== *@
     <div class="@FaneKlasse("oversikt")">
+        @* Forslag 4 / variant A (arbeidsordre-oversikt-ordre-forslag-8.html): Jobben og Ordren
+           side om side (under hverandre når det er smalt), Fremdrift under. *@
+        <div class="ao-par">
         <section class="ao-blokk">
             <div class="ao-blokk-t"><h3>Jobben</h3>
                 @if (KanEndreOrdre)
@@ -146,16 +149,12 @@ else if (_ordre is not null)
                     <span class="ao-fakta-ik"><Icon Name="map-pin" /></span>
                     <span>
                         <b>@(string.IsNullOrWhiteSpace(AdresseTekst) ? "Ingen adresse" : AdresseTekst)</b>
-                        @if (_ordre.Prosjekt is not null || _ordre.TilbudId.HasValue || _knyttetTicket is not null)
+                        @if (_ordre.Prosjekt is not null || _knyttetTicket is not null)
                         {
                             <small class="ao-koblinger">
                                 @if (_ordre.Prosjekt is not null)
                                 {
                                     <a href="@($"/prosjekter/{_ordre.ProsjektId}")">Prosjekt @_ordre.Prosjekt.Navn</a>
-                                }
-                                @foreach (var t in _tilbudListe)
-                                {
-                                    <a href="@($"/tilbud/{t.Id}")">Tilbud @t.Tittel</a>
                                 }
                                 @if (_knyttetTicket is not null)
                                 {
@@ -192,13 +191,38 @@ else if (_ordre is not null)
                 </div>
                 @if (!ErSalgsordre)
                 {
+                var alleMontorer = new[] { MontorNavn }.OfType<string>().Concat(EkstraMontorNavn).ToList();
+                var plTekst = _ordre.Prosjekt?.Prosjektleder is { } pl ? $" · prosjektleder {pl.Navn}" : "";
                 <div class="ao-fakta-rad">
-                    <span class="ao-av">@Initialer(MontorNavn)</span>
-                    <span>
-                        <b>@(MontorNavn ?? "Ikke tildelt montør")@(EkstraMontorNavn.Count > 0 ? $" + {string.Join(", ", EkstraMontorNavn)}" : "")</b>
-                        <small>Montør@(_ordre.Prosjekt?.Prosjektleder is { } pl ? $" · prosjektleder {pl.Navn}" : "")</small>
-                    </span>
-                    <span></span>
+                    @if (alleMontorer.Count == 0)
+                    {
+                        <span class="ao-fakta-ik"><Icon Name="user" /></span>
+                        <span>
+                            <b class="ao-ikke">Ikke tildelt montør</b>
+                            @if (plTekst.Length > 0) {<small>@plTekst.TrimStart(' ', '·')</small>}
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="ao-stabel">
+                            @foreach (var navn in alleMontorer.Take(3))
+                            {
+                                <span class="ao-av">@Initialer(navn)</span>
+                            }
+                        </span>
+                        <span>
+                            <b>@string.Join(", ", alleMontorer)</b>
+                            <small>@(alleMontorer.Count == 1 ? "Montør" : $"{alleMontorer.Count} montører")@plTekst</small>
+                        </span>
+                    }
+                    @if (KanEndreOrdre && _naverendeRolle != BrukerRolle.Montor)
+                    {
+                        <button type="button" class="ao-lenke" @onclick="@(() => _mobilFaneOrdre = "detaljer")">@(alleMontorer.Count == 0 ? "Tildel" : "Endre")</button>
+                    }
+                    else
+                    {
+                        <span></span>
+                    }
                 </div>
                 }
             </div>
@@ -208,55 +232,119 @@ else if (_ordre is not null)
             }
         </section>
 
-        @* T1 (Prototype arbeidsordre flere tilbud.html): tilbudene på arbeidsordren, med
-           «Knytt tilbud» for å legge til ett eller flere. Varene fra alle havner under Dørbeslag. *@
-        @if (_tilbudListe.Count > 0 || KanEndreOrdre)
-        {
-            <section class="ao-blokk">
-                <div class="ao-blokk-t"><h3>Tilbud @if (_tilbudListe.Count > 0) {<small class="ao-tb-ant">@_tilbudListe.Count knyttet@(ErAdminEllerPl ? $" · {KrAo(_tilbudListe.Sum(t => t.Sum))}" : "")</small>}</h3>
-                    @if (KanEndreOrdre)
-                    {
-                        <button type="button" class="ao-lenke" @onclick="ApneKnyttTilbud">+ Knytt tilbud</button>
-                    }
-                </div>
-                @if (_tilbudListe.Count == 0)
+        @* Ordren (forslag 4): kunde, bestillingsnr./referanse og sum, tilbudene som er knyttet
+           (T1: «Knytt tilbud», varene havner under Dørbeslag) og ordrebekreftelse med status.
+           Montører ser ikke sum, priser eller ordrebekreftelse. *@
+        <section class="ao-blokk">
+            <div class="ao-blokk-t"><h3>Ordren</h3>
+                @if (KanEndreOrdre)
                 {
-                    <p class="ao-tom">Ingen tilbud er knyttet. Varene fra tilbudene kommer under Dørbeslag når du knytter dem.
-                        @if (!_ordre.ErDirekte && KanEndreOrdre && _naverendeRolle != BrukerRolle.Montor)
+                    <span class="ao-lenker">
+                        @if (_naverendeRolle != BrukerRolle.Montor)
                         {
-                            <button type="button" class="ao-lenke" @onclick="SlaPaDirekte">Før varer og pris direkte på ordren</button>
+                            <button type="button" class="ao-lenke" @onclick="ApneKnyttTilbud">+ Knytt tilbud</button>
                         }
-                    </p>
+                        <button type="button" class="ao-lenke" @onclick="@(() => _mobilFaneOrdre = "detaljer")">Endre</button>
+                    </span>
                 }
-                else
+            </div>
+            <div class="ao-fakta">
+                <div class="ao-fakta-rad">
+                    <span class="ao-fakta-ik"><Icon Name="building" /></span>
+                    <span>
+                        <b>@(_ordre.Kunde?.Navn ?? _ordre.Prosjekt?.Kunde?.Navn ?? "Ingen kunde")</b>
+                        <small>@OrdreUndertekst</small>
+                    </span>
+                    <span></span>
+                </div>
+                @foreach (var t in _tilbudListe)
                 {
-                    <div class="ao-fakta">
-                        @foreach (var t in _tilbudListe)
+                    <div class="ao-fakta-rad" @key="t.Id">
+                        <span class="ao-fakta-ik"><Icon Name="file-text" /></span>
+                        <span>
+                            <b>Tilbud: @t.Tittel</b>
+                            <small>#@t.Id · @t.Linjer @(t.Linjer == 1 ? "linje" : "linjer") · @t.Status.Visningsnavn()</small>
+                        </span>
+                        <span class="ao-tb-hoyre">
+                            @* Montører ser hvilke tilbud som er knyttet, men ikke prisen. *@
+                            @if (ErAdminEllerPl)
+                            {
+                                <span class="ao-sum">
+                                    <b>@KrAo(t.Sum)</b>
+                                    <small>@DbLinje(t.Db)</small>
+                                </span>
+                                <a class="ao-lenke" href="@($"/tilbud/{t.Id}")">Åpne</a>
+                            }
+                            @if (KanEndreOrdre)
+                            {
+                                <button type="button" class="ao-tb-x kun-leder" title="Ta tilbudet av arbeidsordren" aria-label="Ta av" @onclick="@(() => FjernTilbud(t.Id))">×</button>
+                            }
+                        </span>
+                    </div>
+                }
+                @* Ikke koblet til tilbud, men ført rett på ordren: summen hentes fra ordrelinjene. *@
+                @if (ErAdminEllerPl && VisOrdrelinjer && OrdrelinjeSum is { } ols)
+                {
+                    <div class="ao-fakta-rad">
+                        <span class="ao-fakta-ik"><Icon Name="list" /></span>
+                        <span>
+                            <b>Ordrelinjer</b>
+                            <small>@ols.Antall @(ols.Antall == 1 ? "linje" : "linjer") · ført rett på ordren</small>
+                        </span>
+                        <span class="ao-tb-hoyre">
+                            <span class="ao-sum">
+                                <b>@KrAo(ols.Eks)</b>
+                                <small>@DbLinje(ols.Eks != 0 ? ols.Db / ols.Eks * 100 : null)</small>
+                            </span>
+                            <button type="button" class="ao-lenke" @onclick="@(() => _mobilFaneOrdre = "ordrelinjer")">Åpne</button>
+                        </span>
+                    </div>
+                }
+                @if (_tilbudListe.Count == 0 && !VisOrdrelinjer && KanEndreOrdre && _naverendeRolle != BrukerRolle.Montor)
+                {
+                    <div class="ao-fakta-rad">
+                        <span class="ao-fakta-ik"><Icon Name="file-text" /></span>
+                        <span>
+                            <b class="ao-ikke">Ingen tilbud knyttet</b>
+                            <small>Varene fra tilbudene kommer under Dørbeslag når du knytter dem.
+                                @if (!_ordre.ErDirekte)
+                                {
+                                    <button type="button" class="ao-lenke" @onclick="SlaPaDirekte">Før varer og pris direkte på ordren</button>
+                                }
+                            </small>
+                        </span>
+                        <span></span>
+                    </div>
+                }
+                @if (ErAdminEllerPl && (_ordrebekreftelser.Count > 0 || (VisOrdrelinjer && KanEndreOrdre)))
+                {
+                    var siste = _ordrebekreftelser.OrderByDescending(p => p.OpprettetDato).FirstOrDefault();
+                    <div class="ao-fakta-rad">
+                        <span class="ao-fakta-ik"><Icon Name="receipt" /></span>
+                        <span>
+                            @if (siste is not null)
+                            {
+                                <b>Ordrebekreftelse laget @siste.OpprettetDato.ToString("d. MMM", Kultur)</b>
+                            }
+                            else
+                            {
+                                <b class="ao-ikke">Ingen ordrebekreftelse ennå</b>
+                            }
+                            <small>@OrdreStatusTekst</small>
+                        </span>
+                        @if (siste is not null)
                         {
-                            <div class="ao-fakta-rad" @key="t.Id">
-                                <span class="ao-fakta-ik"><Icon Name="file-text" /></span>
-                                <span>
-                                    <b>@t.Tittel</b>
-                                    <small>#@t.Id · @t.Linjer @(t.Linjer == 1 ? "linje" : "linjer") · @t.Status.Visningsnavn()</small>
-                                </span>
-                                <span class="ao-tb-hoyre">
-                                    @* Montører ser hvilke tilbud som er knyttet, men ikke prisen. *@
-                                    @if (ErAdminEllerPl)
-                                    {
-                                        <b>@KrAo(t.Sum)</b>
-                                        <a class="ao-lenke" href="@($"/tilbud/{t.Id}")">Åpne</a>
-                                    }
-                                    @if (KanEndreOrdre)
-                                    {
-                                        <button type="button" class="ao-tb-x kun-leder" title="Ta tilbudet av arbeidsordren" aria-label="Ta av" @onclick="@(() => FjernTilbud(t.Id))">×</button>
-                                    }
-                                </span>
-                            </div>
+                            <button type="button" class="ao-lenke" @onclick="@(() => VisOrdrebekreftelse(siste))">Vis PDF</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="ao-lenke" disabled="@_genererer" @onclick="GenererOrdrebekreftelse">@(_genererer ? "Lager …" : "Lag")</button>
                         }
                     </div>
                 }
-            </section>
-        }
+            </div>
+        </section>
+        </div>
 
         @* O5 (arbeidsordre-oversikt-forslag.html): Jobben som før, Fremdrift med ikon per steg,
            status som merke, «Åpne» og annenhver grå/hvit rad. *@
@@ -735,6 +823,10 @@ else if (_ordre is not null)
             {
                 <div class="dt-rad"><span>Bestillingsnr.</span><span>@_ordre.Bestillingsnummer</span></div>
             }
+            @if (!string.IsNullOrWhiteSpace(_ordre.OpprettetAvNavn))
+            {
+                <div class="dt-rad"><span>Opprettet av</span><span>@_ordre.OpprettetAvNavn · @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</span></div>
+            }
             @if (!string.IsNullOrWhiteSpace(_ordre.Referanse))
             {
                 <div class="dt-rad"><span>Referanse</span><span>@_ordre.Referanse</span></div>
@@ -774,6 +866,9 @@ else if (_ordre is not null)
                 <label class="dt-felt">Referanse
                     <input @bind="_ordre.Referanse" @bind:after="Lagre" maxlength="100" placeholder="Kundens referanse" />
                 </label>
+                <div class="dt-felt" title="Settes automatisk og kan ikke endres">Opprettet av
+                    <span class="dt-last"><Icon Name="lock" />@(string.IsNullOrWhiteSpace(_ordre.OpprettetAvNavn) ? "Ukjent" : _ordre.OpprettetAvNavn) · @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</span>
+                </div>
                 <label class="dt-felt dt-hel">Beskrivelse
                     <textarea rows="3" @bind="_ordre.Beskrivelse" @bind:after="Lagre" placeholder="Info om jobben"></textarea>
                 </label>
@@ -1929,7 +2024,7 @@ else if (_ordre is not null)
 
     // ---------- Tilbudene på arbeidsordren (T1) ----------
 
-    private sealed record AoTilbud(int Id, string Tittel, EndringsmeldingStatus Status, decimal Sum, int Linjer, string? Kunde, int? KundeId, int ProsjektId, int? AoId);
+    private sealed record AoTilbud(int Id, string Tittel, EndringsmeldingStatus Status, decimal Sum, int Linjer, string? Kunde, int? KundeId, int ProsjektId, int? AoId, decimal? Db = null);
 
     private sealed class KnyttSkjema
     {
@@ -1963,7 +2058,8 @@ else if (_ordre is not null)
             .AsSplitQuery()
             .ToListAsync();
         _tilbudListe = ider.Select(id => tilbud.FirstOrDefault(t => t.Id == id)).OfType<Tilbud>()
-            .Select(t => new AoTilbud(t.Id, t.Tittel, t.Status, TilbudSum(t), t.Linjer.Count(l => !l.ErGruppering), null, null, t.ProsjektId, _ordre.Id))
+            .Select(t => new AoTilbud(t.Id, t.Tittel, t.Status, TilbudSum(t), t.Linjer.Count(l => !l.ErGruppering), null, null, t.ProsjektId, _ordre.Id,
+                TilbudBeregningHelper.BeregnTotaltUtenMva(t) is var salg and not 0 ? TilbudBeregningHelper.BeregnDekningsbidrag(t) / salg * 100 : null))
             .ToList();
         _tilbudTittel = _tilbudListe.FirstOrDefault()?.Tittel;
 
@@ -2222,6 +2318,61 @@ else if (_ordre is not null)
     }
 
     // Fanen vises på ordrer direkte på ordren uten tilbud, og ikke for montøren (priser).
+    // Oversikt › Ordren: sum, dekningsbidrag og antall linjer når varer og pris er ført rett på ordren.
+    private (decimal Eks, decimal Db, int Antall)? OrdrelinjeSum
+    {
+        get
+        {
+            if (_ordre is null || !VisOrdrelinjer)
+            {
+                return null;
+            }
+            var arbeid = ArbeidLinjer;
+            var antall = _ordre.Varer.Count + arbeid.Count;
+            if (antall == 0)
+            {
+                return null;
+            }
+            var eks = _ordre.Varer.Sum(v => v.Utpris * v.Antall) + arbeid.Sum(a => a.Sum);
+            var kost = _ordre.Varer.Sum(v => v.Kostpris * v.Antall) + arbeid.Sum(a => a.Kost);
+            return (eks, eks - kost, antall);
+        }
+    }
+
+    // «eks. mva · DB 37 %» under summen i Ordren-kortet.
+    private static RenderFragment DbLinje(decimal? dbProsent) => @<text>eks. mva@(dbProsent is { } d ? " · " : "")@if (dbProsent is { } dp) {<span class="ao-db">DB @($"{Math.Round(dp):0} %")</span>}</text>;
+
+    private string OrdreUndertekst
+    {
+        get
+        {
+            if (_ordre is null)
+            {
+                return "";
+            }
+            var deler = new List<string>();
+            deler.Add(string.IsNullOrWhiteSpace(_ordre.Bestillingsnummer) ? "Bestillingsnr. ikke satt" : _ordre.Bestillingsnummer.Trim());
+            if (!string.IsNullOrWhiteSpace(_ordre.Referanse))
+            {
+                deler.Add($"ref. {_ordre.Referanse.Trim()}");
+            }
+            if (_ordre.Type is { } type)
+            {
+                deler.Add(type.Visningsnavn());
+            }
+            return string.Join(" · ", deler);
+        }
+    }
+
+    private string OrdreStatusTekst => _ordre switch
+    {
+        null => "",
+        { Status: ArbeidsordreStatus.Fakturert } o => o.FakturertDato is { } fd ? $"Fakturert {fd:dd.MM.yyyy}" : "Fakturert",
+        { Status: ArbeidsordreStatus.Ferdig } => "Ferdigmeldt · ikke fakturert",
+        { ErTilKontroll: true } => "Til kontroll · ikke fakturert",
+        _ => "Ikke ferdigmeldt · ikke fakturert",
+    };
+
     private bool VisOrdrelinjer => _ordre is { ErDirekte: true } && !HarTilbud && _naverendeRolle != BrukerRolle.Montor;
 
     private List<ArbeidsordreOkonomiBeregner.ArbeidLinje> ArbeidLinjer =>

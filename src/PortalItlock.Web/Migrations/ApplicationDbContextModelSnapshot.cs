@@ -215,6 +215,12 @@ namespace PortalItlock.Web.Migrations
                     b.Property<DateTime?>("MontorFerdigmeldtDato")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("OpprettetAvBrukerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("OpprettetAvNavn")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("OpprettetDato")
                         .HasColumnType("TEXT");
 

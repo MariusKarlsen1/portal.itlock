@@ -60,6 +60,10 @@ public class Arbeidsordre
 
     public DateTime OpprettetDato { get; set; } = DateTime.UtcNow;
 
+    // Settes automatisk når ordren lagres første gang (se ApplicationDbContext.SettOpprettetAv).
+    public int? OpprettetAvBrukerId { get; set; }
+    public string? OpprettetAvNavn { get; set; }
+
     public string? UtfortArbeid { get; set; }
     public string? Anbefalinger { get; set; }
     public DateTime? FakturertDato { get; set; }

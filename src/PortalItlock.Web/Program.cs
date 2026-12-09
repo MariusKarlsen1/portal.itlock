@@ -1534,7 +1534,7 @@ app.MapGet("/koblingsbibliotek/{id:int}", async (int id, ApplicationDbContext db
         : Results.File(symbol.BildeData, FilSikkerhet.TryggContentType(symbol.BildeContentType));
 }).RequireAuthorization();
 
-app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, ApplicationDbContext db, TilbudPdfService pdfService, ILogger<TilbudPdfService> logger) =>
+app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, ApplicationDbContext db, TilbudPdfService pdfService, ITenantContext tenantContext, ILogger<TilbudPdfService> logger) =>
 {
     byte[]? pdf;
     try
@@ -1590,7 +1590,9 @@ app.MapGet("/tilbud/{id:int}/pdf", async (int id, HttpContext context, Applicati
 
     var tilbud = await db.Tilbud.Include(t => t.Prosjekt).FirstAsync(t => t.Id == id);
     var prosjektNavn = tilbud.Prosjekt?.Navn ?? "";
-    var filnavn = $"Tilbud - {tilbud.Tittel} - {prosjektNavn} - itlock AS - {tilbud.OpprettetDato:dd.MM.yyyy}.pdf";
+    // Organisasjonen man er innlogget i, ikke itlock (var hardkodet før).
+    var firmanavn = RapportProfil.Fra(tenantContext.Current).Navn;
+    var filnavn = $"Tilbud - {tilbud.Tittel} - {prosjektNavn} - {firmanavn} - {tilbud.OpprettetDato:dd.MM.yyyy}.pdf";
     foreach (var ugyldig in Path.GetInvalidFileNameChars())
     {
         filnavn = filnavn.Replace(ugyldig, '-');

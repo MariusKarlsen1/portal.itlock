@@ -30,6 +30,12 @@ public class LagretPdfService(ApplicationDbContext db)
         OpprettetDato = p.OpprettetDato
     };
 
+    // Sletter én lagret PDF (f.eks. en tilbudsversjon som ble laget ved en feil).
+    public async Task<bool> SlettAsync(int id)
+    {
+        return await db.LagredePdfer.Where(p => p.Id == id).ExecuteDeleteAsync() > 0;
+    }
+
     public async Task<List<LagretPdf>> HentAsync(string entityType, int entityId)
     {
         return await db.LagredePdfer

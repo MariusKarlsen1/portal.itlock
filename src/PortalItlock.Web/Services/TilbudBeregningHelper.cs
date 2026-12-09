@@ -45,6 +45,24 @@ public static class TilbudBeregningHelper
             });
     }
 
+    // Dekningsbidrag som på tilbudet (Totalt-boksen): salg minus varekost og montasjekost,
+    // med kodelinjer når tilbudet bruker dem.
+    public static decimal BeregnDekningsbidrag(Tilbud tilbud)
+    {
+        var utprisVarer = tilbud.Linjer
+            .Where(l => l.LevertAv == LevertAv.F && !l.ErGruppering)
+            .Sum(l => l.Utpris * l.Antall);
+        var varekost = tilbud.Linjer
+            .Where(l => l.LevertAv == LevertAv.F && !l.ErGruppering)
+            .Sum(l => l.Innpris * (1 - l.EkstraRabattInnProsent / 100m) * l.Antall);
+        var timerMedRigg = (tilbud.EstimertTimerOverride ?? 0) * (1 + (tilbud.RiggDriftProsent ?? 0) / 100m);
+        var montasjeKost = tilbud.BrukerKodelinjer
+            ? KodeLinjeBeregner.Totalt(tilbud.KodeLinjer, utprisVarer).Kost
+            : (tilbud.MontasjeInnpris ?? 0) * timerMedRigg;
+
+        return BeregnTotaltUtenMva(tilbud) - varekost - montasjeKost;
+    }
+
     public static decimal BeregnTotalKost(Tilbud tilbud)
     {
         var varekost = tilbud.Linjer
