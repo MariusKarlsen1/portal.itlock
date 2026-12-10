@@ -67,7 +67,7 @@ else if (_tilbud is not null)
                     }
                     <span> / Tilbud #@_tilbud.Id</span>
                 </div>
-                <h1>@_tilbud.Tittel <span class="status-badge @StatusBadgeKlasse(_tilbud.Status)">@_tilbud.Status.Visningsnavn()</span></h1>
+                <h1>@_tilbud.Tittel <span class="status-badge @StatusBadgeKlasse(_tilbud.Status)">@_tilbud.Status.Visningsnavn()@StatusVentetid</span></h1>
                 @if (_tilbud.Type == TilbudType.Opsjon)
                 {
                     <div class="tilbud-editor-meta">
@@ -97,16 +97,19 @@ else if (_tilbud is not null)
                 }
                 @if (_lenketArbeidsordreId.HasValue)
                 {
-                    <a class="tk-kn" href="@($"/arbeidsordre/{_lenketArbeidsordreId}")"><Icon Name="tool" />Åpne AO-@_lenketArbeidsordreId</a>
+                    @if (!Laast)
+                    {
+                        <a class="tk-kn" href="@($"/arbeidsordre/{_lenketArbeidsordreId}")"><Icon Name="tool" />Åpne AO-@_lenketArbeidsordreId</a>
+                    }
                     <button type="button" class="tk-kn" title="Flytt tilbudet til en annen ordre eller en egen ordre" @onclick="ApneAoValg">Bytt ordre</button>
+                }
+                else if (!Laast)
+                {
+                    <button type="button" class="tk-kn" @onclick="ApneAoValg"><Icon Name="tool" />Arbeidsordre …</button>
                 }
                 else
                 {
-                    <button type="button" class="tk-kn" @onclick="ApneAoValg"><Icon Name="tool" />Arbeidsordre …</button>
-                    @if (_tilbud.Status == EndringsmeldingStatus.Godkjent)
-                    {
-                        <button type="button" class="tk-kn tk-kn-m" title="Varesalg uten montør og timer: legges rett i Ferdigmeldte" @onclick="ApneDirekte"><Icon Name="file-text" />Fakturer direkte</button>
-                    }
+                    <button type="button" class="tk-kn tk-kn-m" title="Varesalg uten montør og timer: legges rett i Ferdigmeldte" @onclick="ApneDirekte"><Icon Name="file-text" />Fakturer direkte</button>
                 }
                 @if (!Laast)
                 {
@@ -124,9 +127,62 @@ else if (_tilbud is not null)
                         }
                     </div>
                 }
-                <button type="button" class="tk-kn tk-kn-p" @onclick="Lagre"><Icon Name="check" />Lagre</button>
+                @* Neste steg for tilbudet, med alle statusene bak pilen. *@
+                <span class="tk-st">
+                    @switch (_tilbud.Status)
+                    {
+                        case EndringsmeldingStatus.Utkast:
+                            <button type="button" class="tk-kn tk-kn-p tk-st-neste" @onclick="@(() => VelgStatus(EndringsmeldingStatus.SendtTilKunde))"><Icon Name="mail" />Merk som sendt</button>
+                            break;
+                        case EndringsmeldingStatus.SendtTilKunde:
+                            <button type="button" class="tk-kn tk-kn-p tk-st-neste gronn" @onclick="@(() => VelgStatus(EndringsmeldingStatus.Godkjent))"><Icon Name="check" />Godkjent av kunden</button>
+                            break;
+                        case EndringsmeldingStatus.Godkjent when _lenketArbeidsordreId is { } aoId:
+                            <a class="tk-kn tk-kn-p tk-st-neste" href="@($"/arbeidsordre/{aoId}")"><Icon Name="tool" />Åpne AO-@aoId</a>
+                            break;
+                        case EndringsmeldingStatus.Godkjent:
+                            <button type="button" class="tk-kn tk-kn-p tk-st-neste" @onclick="ApneAoValg"><Icon Name="tool" />Lag arbeidsordre</button>
+                            break;
+                        default:
+                            <button type="button" class="tk-kn tk-kn-p tk-st-neste" @onclick="@(() => VelgStatus(EndringsmeldingStatus.SendtTilKunde))"><Icon Name="refresh" />Åpne igjen</button>
+                            break;
+                    }
+                    <button type="button" class="tk-kn tk-kn-p tk-st-pil @(_tilbud.Status == EndringsmeldingStatus.SendtTilKunde ? "gronn" : "")" data-utenfor-knapp aria-label="Endre status" title="Endre status" aria-haspopup="menu" aria-expanded="@(_stMeny ? "true" : "false")" @onclick="@(() => _stMeny = !_stMeny)"><Icon Name="chevron-down" /></button>
+                    @if (_stMeny)
+                    {
+                        <div class="tk-st-meny" role="menu" aria-label="Status" data-utenfor>
+                            <button type="button" hidden data-utenfor-lukk @onclick="@(() => _stMeny = false)"></button>
+                            @foreach (var s in Enum.GetValues<EndringsmeldingStatus>())
+                            {
+                                var status = s;
+                                <button type="button" role="menuitem" class="@(_tilbud.Status == s ? "na" : "")" @onclick="@(() => VelgStatus(status))">
+                                    <span class="tk-st-ik @s.PillFarge()"><Icon Name="@s.PillIkon()" /></span>
+                                    <span class="tk-st-t"><b>@s.Visningsnavn()</b><small>@StatusHjelp(s)</small></span>
+                                    @if (_tilbud.Status == s)
+                                    {
+                                        <Icon Name="check" />
+                                    }
+                                </button>
+                            }
+                        </div>
+                    }
+                </span>
+                <button type="button" class="tk-kn" @onclick="Lagre"><Icon Name="check" />Lagre</button>
             </div>
         </div>
+
+        @if (_stBekreft is { } nyStatus)
+        {
+            var godkj = nyStatus == EndringsmeldingStatus.Godkjent;
+            <div class="tk-st-bek @(godkj ? "" : "rod")" role="alert">
+                <div>
+                    <b>@(godkj ? "Har kunden godkjent tilbudet?" : "Har kunden avslått tilbudet?")</b>
+                    <small>@(godkj ? "Tilbudet låses, og en ordrebekreftelse lages og lagres under PDF. Den sendes ikke til kunden." : "Tilbudet flyttes til Avslått. Du kan åpne det igjen senere.")</small>
+                </div>
+                <button type="button" class="tk-kn" @onclick="@(() => _stBekreft = null)">Avbryt</button>
+                <button type="button" class="tk-kn tk-kn-p @(godkj ? "gronn" : "rod")" disabled="@_stLagrer" @onclick="BekreftStatus"><Icon Name="@(godkj ? "check" : "x")" />@(godkj ? "Ja, godkjent" : "Ja, avslått")</button>
+            </div>
+        }
 
         @if (_kalkApen is not null)
         {
@@ -303,18 +359,8 @@ else if (_tilbud is not null)
                         break;
 
                     case Fane.Info:
-                        @* Info: status som knapper, så fire kort i den rekkefølgen man fyller ut
+                        @* Info: fire kort i den rekkefølgen man fyller ut
                            (tilbudet, kunden, pris, gyldighet). Alt lagres av seg selv. *@
-                        <div class="tk-info-status">
-                            <span class="tk-lbl">Status</span>
-                            <span class="tk-seg" role="group" aria-label="Status">
-                                @foreach (var s in Enum.GetValues<EndringsmeldingStatus>())
-                                {
-                                    var status = s;
-                                    <button type="button" class="@(_tilbud.Status == s ? "pa" : "")" aria-pressed="@(_tilbud.Status == s ? "true" : "false")" @onclick="@(() => SettStatus(status))">@s.Visningsnavn()</button>
-                                }
-                            </span>
-                        </div>
                         @if (Laast)
                         {
                             <p class="tk-laast"><Icon Name="lock" />Tilbudet er godkjent og låst. Trykk <button type="button" class="tk-laast-kn" @onclick="RedigerGodkjent">Rediger</button> for å endre – godkjenner du igjen, lages en ny ordrebekreftelse.</p>
@@ -4843,6 +4889,65 @@ else if (_tilbud is not null)
     }
 
     // ---------- Info ----------
+
+    // Statusknappen ved Lagre: neste steg, og alle statusene bak pilen. Godkjent
+    // og Avslått må bekreftes, siden Godkjent låser og lager ordrebekreftelse.
+    private bool _stMeny;
+    private bool _stLagrer;
+    private EndringsmeldingStatus? _stBekreft;
+
+    private async Task VelgStatus(EndringsmeldingStatus s)
+    {
+        _stMeny = false;
+        _stBekreft = null;
+        if (_tilbud is null || _tilbud.Status == s)
+        {
+            return;
+        }
+
+        if (s is EndringsmeldingStatus.Godkjent or EndringsmeldingStatus.Avslatt)
+        {
+            _stBekreft = s;
+            return;
+        }
+
+        await SettStatus(s);
+    }
+
+    private async Task BekreftStatus()
+    {
+        if (_stBekreft is not { } s || _stLagrer)
+        {
+            return;
+        }
+
+        _stLagrer = true;
+        try
+        {
+            await SettStatus(s);
+        }
+        finally
+        {
+            _stLagrer = false;
+            _stBekreft = null;
+        }
+    }
+
+    private int DagerSidenSendt => _tilbud?.SendtDato is { } d ? Math.Max(0, (DateTime.Today - d.Date).Days) : 0;
+
+    private string StatusVentetid => _tilbud is { Status: EndringsmeldingStatus.SendtTilKunde, SendtDato: not null }
+        ? DagerSidenSendt switch { 0 => " · i dag", 1 => " · 1 dag", var n => $" · {n} dager" }
+        : "";
+
+    private string StatusHjelp(EndringsmeldingStatus s) => s switch
+    {
+        EndringsmeldingStatus.Utkast => "Ikke sendt til kunden ennå",
+        EndringsmeldingStatus.SendtTilKunde when _tilbud is { Status: EndringsmeldingStatus.SendtTilKunde, SendtDato: { } d } =>
+            $"Sendt {d.ToString("d. MMMM", Kultur)}" + DagerSidenSendt switch { 0 => "", 1 => ", for 1 dag siden", var n => $", for {n} dager siden" },
+        EndringsmeldingStatus.SendtTilKunde => "Venter på svar fra kunden",
+        EndringsmeldingStatus.Godkjent => Laast ? "Låst, ordrebekreftelsen er laget" : "Låser tilbudet og lager ordrebekreftelse",
+        _ => "Kunden takket nei"
+    };
 
     private async Task SettStatus(EndringsmeldingStatus s)
     {
