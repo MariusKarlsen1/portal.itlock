@@ -37,3 +37,21 @@ window.scrollTilElement = function (id) {
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 };
+
+// Nedtrekk med [data-utenfor]: klikk utenfor eller Esc lukker (trykker på den skjulte lukkeknappen).
+function lukkUtenfor() {
+    var kn = document.querySelector('[data-utenfor] [data-utenfor-lukk]');
+    if (kn) {
+        kn.click();
+    }
+}
+document.addEventListener('click', function (e) {
+    if (e.target instanceof Element && !e.target.closest('[data-utenfor], [data-utenfor-knapp]')) {
+        lukkUtenfor();
+    }
+}, true);
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+        lukkUtenfor();
+    }
+});
