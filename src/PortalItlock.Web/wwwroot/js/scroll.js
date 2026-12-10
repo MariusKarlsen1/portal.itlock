@@ -21,6 +21,16 @@ window.scrollTilSynlig = function (id) {
     }
 };
 
+// Pakkevelgeren på døren: klikk hvor som helst utenfor lukker listen.
+document.addEventListener('click', function (e) {
+    var velger = document.querySelector('.pakke-velger-anker');
+    if (!velger || !(e.target instanceof Element) || e.target.closest('.pakke-velger-anker, [data-pakkeknapp]')) return;
+    var lukk = velger.querySelector('.pakke-velger-lukk');
+    if (lukk) {
+        lukk.click();
+    }
+}, true);
+
 window.scrollTilElement = function (id) {
     var el = document.getElementById(id);
     if (el) {

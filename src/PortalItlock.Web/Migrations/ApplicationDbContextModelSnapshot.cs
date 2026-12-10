@@ -5498,6 +5498,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<bool>("ErManuell")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("Inaktiv")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Navn")
                         .IsRequired()
                         .HasColumnType("TEXT");

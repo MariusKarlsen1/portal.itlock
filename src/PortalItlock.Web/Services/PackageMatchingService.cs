@@ -58,7 +58,7 @@ public class PackageMatchingService(ApplicationDbContext db)
         // man åpner en pakke - se HentPakkeMedKomponenterAsync.
         return await db.Packages
             .AsNoTracking()
-            .Where(p => treffIder.Contains(p.Id))
+            .Where(p => treffIder.Contains(p.Id) && !p.Inaktiv)
             .Include(p => p.Krav)
                 .ThenInclude(k => k.RequirementValue)
                     .ThenInclude(v => v!.Dimensjon)
@@ -115,7 +115,7 @@ public class PackageMatchingService(ApplicationDbContext db)
 
         var pakker = await db.Packages
             .AsNoTracking()
-            .Where(p => mangler.Keys.Contains(p.Id))
+            .Where(p => mangler.Keys.Contains(p.Id) && !p.Inaktiv)
             .Include(p => p.Krav)
                 .ThenInclude(k => k.RequirementValue)
                     .ThenInclude(v => v!.Dimensjon)
