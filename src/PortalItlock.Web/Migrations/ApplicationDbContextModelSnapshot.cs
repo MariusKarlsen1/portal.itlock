@@ -4874,6 +4874,9 @@ namespace PortalItlock.Web.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Mottaker")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Navn")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -4883,6 +4886,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<DateTime>("OpprettetDato")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("RevisjonNr")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
@@ -6532,6 +6538,41 @@ namespace PortalItlock.Web.Migrations
                     b.HasIndex("ProsjektId");
 
                     b.ToTable("ProsjektMapper");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ProsjektRevisjon", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ForMontorer")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Innhold")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LagetAv")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notat")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Nr")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("OpprettetDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ProsjektId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProsjektId", "Nr")
+                        .IsUnique();
+
+                    b.ToTable("ProsjektRevisjoner");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.ProsjektRolle", b =>
@@ -10784,6 +10825,17 @@ namespace PortalItlock.Web.Migrations
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.ProsjektMappe", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Prosjekt", "Prosjekt")
+                        .WithMany()
+                        .HasForeignKey("ProsjektId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Prosjekt");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ProsjektRevisjon", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.Prosjekt", "Prosjekt")
                         .WithMany()

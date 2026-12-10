@@ -15,6 +15,12 @@ public class LagretPdf
     /// Serialisert List&lt;LagretPdfNokkeltall&gt; - overordnede tall (f.eks. estimert timer, totalsum) for sammenligning.
     public string? NokkeltallJson { get; set; }
 
+    /// Hvem PDF-en er laget til (mottakeren på forsiden av tilbudet). Null = eldre PDF-er.
+    public string? Mottaker { get; set; }
+
+    /// Prosjektversjonen PDF-en er laget fra (0 = Original). Null = prosjektet hadde ingen revisjoner.
+    public int? RevisjonNr { get; set; }
+
     public DateTime OpprettetDato { get; set; } = DateTime.Now;
 }
 

@@ -27,6 +27,8 @@ public class LagretPdfService(ApplicationDbContext db)
         Data = Array.Empty<byte>(),
         DataJson = p.DataJson,
         NokkeltallJson = p.NokkeltallJson,
+        Mottaker = p.Mottaker,
+        RevisjonNr = p.RevisjonNr,
         OpprettetDato = p.OpprettetDato
     };
 
@@ -66,7 +68,8 @@ public class LagretPdfService(ApplicationDbContext db)
     }
 
     public async Task<LagretPdf> LagreAsync(string entityType, int entityId, string navn, byte[] data,
-        List<LagretPdfLinje>? linjer = null, List<LagretPdfNokkeltall>? nokkeltall = null)
+        List<LagretPdfLinje>? linjer = null, List<LagretPdfNokkeltall>? nokkeltall = null,
+        string? mottaker = null, int? revisjonNr = null)
     {
         var pdf = new LagretPdf
         {
@@ -75,7 +78,9 @@ public class LagretPdfService(ApplicationDbContext db)
             Navn = navn,
             Data = data,
             DataJson = linjer is null ? null : JsonSerializer.Serialize(linjer),
-            NokkeltallJson = nokkeltall is null ? null : JsonSerializer.Serialize(nokkeltall)
+            NokkeltallJson = nokkeltall is null ? null : JsonSerializer.Serialize(nokkeltall),
+            Mottaker = mottaker,
+            RevisjonNr = revisjonNr
         };
 
         db.LagredePdfer.Add(pdf);

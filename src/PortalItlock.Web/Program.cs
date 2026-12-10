@@ -119,6 +119,8 @@ builder.Services.AddScoped<DorBeslagslistePdfService>();
 builder.Services.AddScoped<PlukklistePdfService>();
 builder.Services.AddScoped<TicketRapportPdfService>();
 builder.Services.AddScoped<ProduktsammendragPdfService>();
+builder.Services.AddScoped<ProsjektRevisjonService>();
+builder.Services.AddScoped<RevisjonPdfService>();
 builder.Services.AddScoped<DorpakkePdfService>();
 builder.Services.AddScoped<LasplanPdfService>();
 builder.Services.AddScoped<LasplanGodkjenningService>();
@@ -1697,6 +1699,20 @@ app.MapGet("/prosjekt/{id:int}/produktsammendrag/pdf", async (int id, string? by
     context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
+
+app.MapGet("/prosjekt/{id:int}/endringsliste/pdf", async (int id, int fra, int til, HttpContext context, RevisjonPdfService tjeneste) =>
+{
+    var pdf = await tjeneste.GenerateAsync(id, fra, til);
+    if (pdf is null)
+    {
+        return Results.NotFound();
+    }
+
+    var disposisjon = new ContentDispositionHeaderValue("inline");
+    disposisjon.SetHttpFileName($"Endringsliste - {PortalItlock.Web.Models.ProsjektRevisjon.NavnFor(fra)} til {PortalItlock.Web.Models.ProsjektRevisjon.NavnFor(til)}.pdf");
+    context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
+    return Results.File(pdf, "application/pdf");
+}).RequireAuthorization(policy => policy.RequireRole("Admin", "Prosjektleder"));
 
 app.MapGet("/dorpakke/{id:int}/pdf", async (int id, HttpContext context, ApplicationDbContext db, DorpakkePdfService dorpakkePdfService) =>
 {

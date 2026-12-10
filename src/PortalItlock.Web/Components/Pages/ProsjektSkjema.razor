@@ -17,6 +17,7 @@
 @inject PostnummerService Postnummer
 @inject MobilVerktoylinjeService Verktoylinje
 @inject VisningPreferanseService VisningPref
+@inject ProsjektRevisjonService Revisjoner
 
 @if (InnebygdFane is null)
 {
@@ -147,6 +148,32 @@ else
     @if (Id.HasValue && !_erMobilvisning)
     {
         <div class="pk-infolinje">
+            @if (VisRevisjoner && _revKlar)
+            {
+                @* Hvilken versjon av prosjektet man er i. Låste versjoner er bare til å se på. *@
+                <span class="pk-ver">
+                    <button type="button" class="pk-ver-kn @(_visRevisjonNr is null ? "" : "laast")" aria-expanded="@(_verMeny ? "true" : "false")" title="Versjonen du ser på" @onclick="@(() => _verMeny = !_verMeny)"><Icon Name="@(_visRevisjonNr is null ? "layers" : "lock")" />@ProsjektRevisjon.NavnFor(VistRevisjon)@(_visRevisjonNr is null ? "" : " · låst")<Icon Name="chevron-down" /></button>
+                    @if (_verMeny)
+                    {
+                        <span class="pk-ver-bak" @onclick="@(() => _verMeny = false)"></span>
+                        <span class="pk-ver-meny">
+                            @foreach (var r in _revisjoner.AsEnumerable().Reverse())
+                            {
+                                var nr = r.Nr;
+                                <button type="button" class="@(nr == VistRevisjon ? "pa" : "")" @onclick="@(() => VisRevisjon(nr))">@r.Navn<small>@(nr == SisteRevisjon ? "åpen" : "låst")@(r.ForMontorer ? " · montørene" : "")</small></button>
+                            }
+                            @if (_revisjoner.Count == 0)
+                            {
+                                <button type="button" class="pa" @onclick="@(() => _verMeny = false)">Original<small>åpen</small></button>
+                            }
+                            @if (KanRedigereProsjekt)
+                            {
+                                <button type="button" class="ny" @onclick="NyRevisjonFraMeny"><Icon Name="plus" />Ny revisjon</button>
+                            }
+                        </span>
+                    }
+                </span>
+            }
             @if (KundeNavn is not null)
             {
                 <span><Icon Name="users" />Kunde <b>@KundeNavn</b></span>
@@ -195,6 +222,10 @@ else
             <button type="button" class="@TabClass("fdv") mobil-admin-fane" @onclick="@(() => _activeTab = "fdv")">FDV</button>
             <button type="button" class="@TabClass("beslagsliste") mobil-admin-fane" @onclick="@(() => _activeTab = "beslagsliste")">Beslagsliste</button>
             <button type="button" class="@TabClass("lasplan") mobil-admin-fane" @onclick="@(() => _activeTab = "lasplan")">Låsplan</button>
+            @if (VisRevisjoner)
+            {
+                <button type="button" class="@TabClass("revisjoner") mobil-admin-fane" @onclick="@(() => { _revStartNy = false; _activeTab = "revisjoner"; })">Revisjoner @if (SisteRevisjon > 0) {<span class="tab-antall">@SisteRevisjon</span>}</button>
+            }
             @if (!SkjulteFaner.Contains("personer"))
             {
                 <button type="button" class="@TabClass("personer") mobil-admin-fane" @onclick="@(() => _activeTab = "personer")">Personer<span class="tab-antall">@_form.Medlemmer.Count</span></button>
@@ -209,7 +240,35 @@ else
 
     <div class="pk-innhold">
 
-    @if (!Id.HasValue || _activeTab == "oversikt")
+    @if (_visRevisjonNr is int laastNr && _activeTab != "revisjoner")
+    {
+        <div class="pk-laast" role="status">
+            <Icon Name="lock" />
+            <span>@if (RevisjonsFaner.Contains(_activeTab)) {<b>@ProsjektRevisjon.NavnFor(laastNr) er låst.</b><text> Du ser prosjektet slik det var før @ProsjektRevisjon.NavnFor(laastNr + 1).</text>} else {<b>Denne fanen er felles for alle versjonene.</b><text> Du ser på @ProsjektRevisjon.NavnFor(laastNr), men endringer her gjelder hele prosjektet.</text>}</span>
+            <button type="button" class="ph-knapp ph-knapp-liten" @onclick="@(() => VisRevisjon(SisteRevisjon))">Gå til @ProsjektRevisjon.NavnFor(SisteRevisjon)</button>
+        </div>
+    }
+    @if (Id.HasValue && _activeTab == "revisjoner")
+    {
+        @if (_revKlar && VisRevisjoner)
+        {
+            <RevisjonerPanel @ref="_revPanel" ProsjektId="Id.Value" Versjoner="_revisjoner" VisNr="VistRevisjon" KanRedigere="KanRedigereProsjekt"
+                             BrukerId="_naverendeBrukerId" BrukerNavn="@_naverendeBruker?.Navn" Opprettet="_form.OpprettetDato" KundeNavn="@KundeNavn" StartNy="_revStartNy"
+                             OnVis="VisRevisjon" OnTilbud="@(() => { _visRevisjonNr = null; _activeTab = "tilbud"; })" OnEndret="RevisjonEndret" />
+        }
+    }
+    else if (Id.HasValue && _visRevisjonNr is int vistNr && RevisjonsFaner.Contains(_activeTab))
+    {
+        @if (_activeTab is "status" or "dorer" or "montering" or "beslagsliste" or "tilbud")
+        {
+            <RevisjonVisning ProsjektId="Id.Value" Nr="vistNr" Fane="@_activeTab" KundeNavn="@KundeNavn" />
+        }
+        else
+        {
+            <p class="list-empty">Denne fanen viser alltid den nyeste versjonen. Gå til @ProsjektRevisjon.NavnFor(SisteRevisjon) for å se den.</p>
+        }
+    }
+    else if (!Id.HasValue || _activeTab == "oversikt")
     {
         <div class="prosjekt-layout">
             <section class="prosjekt-section">
@@ -777,6 +836,7 @@ else
                                   OnImporter="@(() => _visDorImport = true)"
                                   OnBrannkontroll='@(() => ApneDorPanel("brann"))'
                                   OnSkrivUt='@(() => _activeTab = "dorid")'
+                                  RevMerke="RevMerke"
                                   OnEndret="StateHasChanged" />
                     }
                     else
@@ -3376,6 +3436,65 @@ else
 
     private bool _visNyMeny;
 
+    // ---------- Revisjoner ----------
+
+    private List<ProsjektRevisjon> _revisjoner = [];
+    private Dictionary<int, RevDor>? _forrigeRevisjon;
+    private RevisjonerPanel? _revPanel;
+    // Null = den åpne versjonen. Ellers nummeret på en låst versjon som bare vises.
+    private int? _visRevisjonNr;
+    private bool _revKlar, _revStartNy, _verMeny;
+
+    private bool VisRevisjoner => Id.HasValue && InnebygdFane is null && _naverendeRolle is BrukerRolle.Admin or BrukerRolle.Prosjektleder
+        && _form.Status != ProsjektStatus.Serviceavtale && !SkjulteFaner.Contains("revisjoner");
+    private int SisteRevisjon => _revisjoner.Count == 0 ? 0 : _revisjoner[^1].Nr;
+    private int VistRevisjon => _visRevisjonNr ?? SisteRevisjon;
+
+    // Fanene som er bygget på dørene og beslagene, og derfor følger versjonen.
+    private static readonly HashSet<string> RevisjonsFaner = ["status", "dorer", "plantegninger", "dorid", "tilbud", "montering", "fdv", "beslagsliste", "lasplan"];
+
+    private async Task LastRevisjoner()
+    {
+        _revisjoner = await Revisjoner.HentAsync(Id!.Value);
+        _forrigeRevisjon = SisteRevisjon > 0 && VisRevisjoner
+            ? (await Revisjoner.InnholdAsync(Id.Value, SisteRevisjon - 1)).ToDictionary(d => d.Id)
+            : null;
+        _revKlar = true;
+    }
+
+    private void VisRevisjon(int nr)
+    {
+        _verMeny = false;
+        _selectedDoor = null;
+        _visRevisjonNr = nr == SisteRevisjon ? null : nr;
+    }
+
+    private void NyRevisjonFraMeny()
+    {
+        _verMeny = false;
+        _visRevisjonNr = null;
+        if (_activeTab == "revisjoner" && _revPanel is not null)
+        {
+            _revPanel.ApneNy();
+            return;
+        }
+        _revStartNy = true;
+        _activeTab = "revisjoner";
+    }
+
+    private async Task RevisjonEndret()
+    {
+        _revStartNy = false;
+        await LastRevisjoner();
+        await OnDorerImportert();
+    }
+
+    // «Ny» / «Endret» på dørene som er annerledes enn i forrige versjon.
+    private string? RevMerke(Dor d) =>
+        _forrigeRevisjon is null ? null
+        : !_forrigeRevisjon.TryGetValue(d.Id, out var for_) ? "Ny"
+        : ProsjektRevisjonService.Sammenlign([for_], [ProsjektRevisjonService.Fra(d)], new Dictionary<int, decimal>()).Any(r => r.Type != RevType.Lik) ? "Endret" : null;
+
     private void VelgFraNyMeny(string fane)
     {
         _activeTab = fane;
@@ -3604,6 +3723,9 @@ else
             _activeTab = InnebygdFane;
         }
         _selectedDoor = null;
+        _revKlar = false;
+        _visRevisjonNr = null;
+        _verMeny = false;
 
         // AsNoTracking: disse tre er rene oppslagslister (nedtrekksmenyer for
         // kunde/bruker/forsidemal) - verifisert at ingen av dem noensinne
@@ -3690,6 +3812,11 @@ else
                 .Include(d => d.Funksjoner)
                 .OrderBy(d => d.Dornummer)
                 .ToListAsync();
+            // Montører ser dørene slik de er i versjonen som er sendt til dem.
+            if (_naverendeRolle == BrukerRolle.Montor)
+            {
+                ProsjektRevisjonService.TilpassMontor(Db, _dorer, await ProsjektRevisjonService.MontorVersjonAsync(Db, Id.Value));
+            }
             ApneDorIdFraLenke();
 
             _byggetrinnListe = ByggetrinnHelper.Sorter(_dorer
@@ -3699,6 +3826,7 @@ else
 
             _lagredeFdvPdfer = await LagretPdfService.HentAsync("Fdv", Id.Value);
             _lagredeBeslagslistePdfer = await LagretPdfService.HentAsync("Beslagsliste", Id.Value);
+            await LastRevisjoner();
         }
         else
         {

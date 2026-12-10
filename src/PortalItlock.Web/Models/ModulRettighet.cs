@@ -144,6 +144,6 @@ public static class ModulRettigheter
     // Fanene på prosjektsiden en rolle ikke skal se i det hele tatt.
     public static IReadOnlySet<string> SkjulteProsjektFaner(BrukerRolle? rolle) =>
         rolle == BrukerRolle.Montor
-            ? new HashSet<string> { "tilbud", "vedlegg", "montering", "personer" }
+            ? new HashSet<string> { "tilbud", "vedlegg", "montering", "personer", "revisjoner" }
             : new HashSet<string>();
 }

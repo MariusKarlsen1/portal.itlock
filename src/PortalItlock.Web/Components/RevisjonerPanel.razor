@@ -1,0 +1,555 @@
+@using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject ProsjektRevisjonService Revisjoner
+@inject NavigationManager Nav
+
+@* Fanen Revisjoner på prosjektet: versjonene av dører og beslag, forskjellen
+   mellom to av dem, og hvilken montørene jobber etter. Den nyeste er åpen, resten er låst. *@
+<div class="rv">
+    <div class="rv-topp">
+        <h2>Revisjoner</h2>
+        <span class="rv-m">Hver versjon husker dørene og beslagene slik de var.</span>
+        @if (KanRedigere)
+        {
+            <button type="button" class="rv-kn p rv-sp" @onclick="@(() => ApneNy())"><Icon Name="plus" />Ny revisjon</button>
+        }
+    </div>
+
+    @if (!_lastet)
+    {
+        <p class="rv-m">Laster …</p>
+    }
+    else
+    {
+        <div class="rv-grid">
+            @foreach (var r in _liste.AsEnumerable().Reverse())
+            {
+                var rev = r;
+                var i = _liste.IndexOf(r);
+                var sum = Sum(r.Nr);
+                var diff = i > 0 ? sum - Sum(_liste[i - 1].Nr) : 0;
+                var til = _tilbudTil.GetValueOrDefault(r.Nr);
+                <div class="rv-kort @(r.Nr == VisNr ? "pa" : "")" @key="r.Nr">
+                    <div class="rv-t">
+                        <b>@r.Navn</b><span class="rv-m">@r.OpprettetDato.ToString("dd.MM.yy")</span>
+                        @if (KanRedigere && Versjoner.Count > 0)
+                        {
+                            <span class="rv-mer">
+                                <button type="button" class="rv-prikk" aria-label="Flere valg for @r.Navn" aria-expanded="@(_meny == r.Nr ? "true" : "false")" @onclick="@(() => _meny = _meny == rev.Nr ? null : rev.Nr)"><Icon Name="more-horizontal" /></button>
+                                @if (_meny == r.Nr)
+                                {
+                                    <div class="rv-meny-bak" @onclick="@(() => _meny = null)"></div>
+                                    <div class="rv-meny">
+                                        <button type="button" @onclick="@(() => ApneNotat(rev))">Endre beskrivelse</button>
+                                        <button type="button" @onclick="@(() => ApneNy(rev.Nr))">Ny revisjon fra denne</button>
+                                        @if (!r.ForMontorer)
+                                        {
+                                            <button type="button" @onclick="@(() => ApneSend(rev.Nr))">Send til montørene</button>
+                                        }
+                                    </div>
+                                }
+                            </span>
+                        }
+                    </div>
+                    <div class="rv-nt rv-m">@(r.Notat ?? (r.Nr == 0 ? "Slik prosjektet startet" : ""))</div>
+                    <div class="rv-pr">@Kr(sum) @if (diff != 0) {<span class="@(diff > 0 ? "rv-pl" : "rv-mi")">@Pm(diff)</span>}</div>
+                    <div class="rv-ln">
+                        <div><i class="@(til is null ? "" : "b")"></i>@(til is null ? "Ingen tilbud ennå" : "Tilbud til " + string.Join(" og ", til))</div>
+                        <div><i class="@(r.ForMontorer ? "g" : "")"></i>@(r.ForMontorer ? "Montørene bruker denne" : r.Nr == Siste ? "Åpen for endring" : "Låst")</div>
+                    </div>
+                    <div class="rv-bn">
+                        @if (_liste.Count > 1)
+                        {
+                            <label><input type="checkbox" checked="@_valgt.Contains(r.Nr)" @onchange="@(() => Huk(rev.Nr))" />Sammenlign</label>
+                        }
+                        @if (r.Nr == VisNr)
+                        {
+                            <span class="rv-sp rv-lapp">Du er her</span>
+                        }
+                        else
+                        {
+                            <button type="button" class="rv-kn s rv-sp" @onclick="@(() => OnVis.InvokeAsync(rev.Nr))">Åpne</button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+
+        @if (_liste.Count == 1)
+        {
+            <div class="rv-tom">
+                <b>Prosjektet har bare Original.</b>
+                <span>Trykk Ny revisjon når noe skal endres etter at tilbudet er sendt. Da låses Originalen slik den er nå, og du jobber videre i Revisjon 1.</span>
+            </div>
+        }
+        else
+        {
+            var mont = _liste.FirstOrDefault(r => r.ForMontorer);
+            var sisteNavn = ProsjektRevisjon.NavnFor(Siste);
+            @if (KanRedigere && !_tilbudTil.ContainsKey(Siste))
+            {
+                <div class="rv-neste"><span><b>@sisteNavn er ikke sendt til kunden.</b> Lag tilbud når endringene er klare.</span><button type="button" class="rv-kn s p rv-sp" @onclick="OnTilbud">Gå til tilbud</button></div>
+            }
+            else if (KanRedigere && mont is not null && mont.Nr != Siste)
+            {
+                <div class="rv-neste"><span><b>Montørene bruker fortsatt @mont.Navn.</b> Send over @sisteNavn når kunden har godkjent.</span><button type="button" class="rv-kn s rv-sp" @onclick="@(() => ApneSend(Siste))">Send til montørene</button></div>
+            }
+
+            @if (_valgt.Count < 2)
+            {
+                <div class="rv-cm rv-cm-tom">@(_valgt.Count == 1 ? $"{ProsjektRevisjon.NavnFor(_valgt[0])} er valgt. Huk av én versjon til for å se forskjellen." : "Huk av to versjoner for å se forskjellen.")</div>
+            }
+            else
+            {
+                <section class="rv-cm" aria-label="Sammenligning">
+                    <div class="rv-cmt">
+                        <b>Forskjell fra</b>
+                        <select aria-label="Fra versjon" value="@Fra" @onchange="@(e => SettPar(Tall(e), Til))">
+                            @foreach (var r in _liste) {<option value="@r.Nr" disabled="@(r.Nr >= Til)" selected="@(r.Nr == Fra)">@r.Navn</option>}
+                        </select>
+                        <b>til</b>
+                        <select aria-label="Til versjon" value="@Til" @onchange="@(e => SettPar(Fra, Tall(e)))">
+                            @foreach (var r in _liste) {<option value="@r.Nr" disabled="@(r.Nr <= Fra)" selected="@(r.Nr == Til)">@r.Navn</option>}
+                        </select>
+                        <span class="rv-sp rv-knapper">
+                            <a class="rv-kn s" href="@($"/prosjekt/{ProsjektId}/endringsliste/pdf?fra={Fra}&til={Til}")" target="_blank"><Icon Name="printer" />Skriv ut</a>
+                            @if (KanRedigere)
+                            {
+                                <button type="button" class="rv-kn s" disabled="@(!PerVare.Any(r => r.Type != RevType.Lik))" @onclick="@(() => Apne("endring"))">Lag endringsmelding</button>
+                            }
+                        </span>
+                    </div>
+                    <div class="rv-svar">
+                        <h3>@Overskrift</h3>
+                        <p>@Oppsummering</p>
+                    </div>
+                    @if (EndredeDorer.Count > 0)
+                    {
+                        <div class="rv-md">
+                            <div class="rv-dl">
+                                <div class="rv-tt">Dører med endringer</div>
+                                @foreach (var g in EndredeDorer)
+                                {
+                                    var d = g[0];
+                                    var kr = g.Sum(r => r.Kr);
+                                    <button type="button" class="@(_dor == d.DorId ? "pa" : "")" aria-pressed="@(_dor == d.DorId ? "true" : "false")" @onclick="@(() => VelgDor(d.DorId))">
+                                        <b>@d.Dornummer @d.Rom</b><span class="@(kr > 0 ? "rv-pl" : "rv-mi")">@(kr == 0 ? "" : $"{(kr > 0 ? "+" : "−")}{Math.Abs(kr).ToString("N0", Nb)}")</span>
+                                        <small>@(d.Dor == RevType.Ny ? "Ny dør" : d.Dor == RevType.Fjernet ? "Fjernet dør" : g.Count == 1 ? "1 endring" : $"{g.Count} endringer")</small>
+                                    </button>
+                                }
+                                <div class="rv-tt">Samlet</div>
+                                <button type="button" class="@(_dor is null ? "pa" : "")" aria-pressed="@(_dor is null ? "true" : "false")" @onclick="@(() => VelgDor(null))"><b>Alle varer</b><span></span><small>Hva må bestilles i tillegg</small></button>
+                            </div>
+                            <div class="rv-dd">
+                                @{
+                                    var alle = _dor is int did ? _rader.Where(r => r.DorId == did).ToList() : PerVare;
+                                    var endret = alle.Where(r => r.Type != RevType.Lik).ToList();
+                                    var like = alle.Count - endret.Count;
+                                    var hode = _dor is null ? null : alle.FirstOrDefault();
+                                    var kanAngre = KanRedigere && Til == Siste && VisNr == Siste;
+                                }
+                                <h4>
+                                    @if (hode is null) {<text>Alle varer</text>}
+                                    else
+                                    {
+                                        <text>@hode.Dornummer @hode.Rom</text>
+                                        @if (hode.Dor == RevType.Ny) {<span class="rv-lapp rv-g">Ny dør</span>}
+                                        else if (hode.Dor == RevType.Fjernet) {<span class="rv-lapp rv-r">Fjernet dør</span>}
+                                        @if (kanAngre && hode.Dor != RevType.Lik)
+                                        {
+                                            <button type="button" class="rv-kn s rv-sp" disabled="@_opptatt" @onclick="@(() => Angre(hode, true))">@(hode.Dor == RevType.Ny ? "Fjern døren igjen" : "Ta døren tilbake")</button>
+                                        }
+                                    }
+                                </h4>
+                                <div class="rv-ss">
+                                    <div class="rv-rd rv-rh"><div>@ProsjektRevisjon.NavnFor(Fra)</div><div>@ProsjektRevisjon.NavnFor(Til)</div><div class="hh">Pris</div></div>
+                                    @foreach (var r in _likt ? alle : endret)
+                                    {
+                                        var rad = r;
+                                        <div class="rv-rd">
+                                            @Side(r, r.Fra, r.FraTekst, false)
+                                            @Side(r, r.Til, r.TilTekst, true)
+                                            <div class="hh">
+                                                @if (r.Kr != 0) {<span class="@(r.Kr > 0 ? "rv-pl" : "rv-mi")">@Pm(r.Kr)</span>}
+                                                @if (kanAngre && hode is { Dor: RevType.Lik } && r.Type != RevType.Lik)
+                                                {
+                                                    <button type="button" class="rv-ang" disabled="@_opptatt" title="Sett tilbake til @ProsjektRevisjon.NavnFor(Fra)" @onclick="@(() => Angre(rad, false))">Angre</button>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                                @if (_dor is null && endret.Count == 0 && !_likt)
+                                {
+                                    <p class="rv-m">Samme antall av alle varer.</p>
+                                }
+                                @if (like > 0)
+                                {
+                                    <button type="button" class="rv-likt" aria-expanded="@(_likt ? "true" : "false")" @onclick="@(() => _likt = !_likt)">@(_likt ? "Skjul det som er likt" : _dor is null ? $"Vis {like} like" : $"Vis {like} beslag som er likt")</button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </section>
+            }
+        }
+    }
+</div>
+
+@if (_melding is not null)
+{
+    <div class="rv-toast" role="status">
+        <span>@_melding</span>
+        @if (_gjorOm is not null) {<button type="button" disabled="@_opptatt" @onclick="GjorOm">Gjør om</button>}
+        <button type="button" aria-label="Lukk" @onclick="@(() => { _melding = null; _gjorOm = null; })"><Icon Name="x" /></button>
+    </div>
+}
+
+@if (_dialog is not null)
+{
+    <div class="rv-bak" @onclick="Lukk" @onkeydown="@(e => { if (e.Key == "Escape") { Lukk(); } })">
+        <div class="rv-dia" role="dialog" aria-modal="true" @onclick:stopPropagation="true">
+            @{
+                var nyNavn = ProsjektRevisjon.NavnFor(Siste + 1);
+                var sisteNavn = ProsjektRevisjon.NavnFor(Siste);
+                var dlgNavn = ProsjektRevisjon.NavnFor(_dialogNr);
+            }
+            @if (_dialog == "ny")
+            {
+                <h3>Ny revisjon</h3>
+                <div class="rv-b">
+                    <p>@nyNavn starter som en kopi av <b>@dlgNavn</b>. @sisteNavn låses slik den er nå.</p>
+                    <label>Hva gjelder endringen? (valgfritt)<input type="text" maxlength="120" @ref="_felt" @bind="_tekst" @bind:event="oninput" placeholder="F.eks. ny dør i 2. etasje" /></label>
+                </div>
+                <div class="rv-kf"><button type="button" class="rv-kn" @onclick="Lukk">Avbryt</button><button type="button" class="rv-kn p" disabled="@_opptatt" @onclick="LagNy">Lag @nyNavn.ToLower(Nb)</button></div>
+            }
+            else if (_dialog == "notat")
+            {
+                <h3>Endre beskrivelse</h3>
+                <div class="rv-b"><label>@dlgNavn<input type="text" maxlength="120" @ref="_felt" @bind="_tekst" @bind:event="oninput" /></label></div>
+                <div class="rv-kf"><button type="button" class="rv-kn" @onclick="Lukk">Avbryt</button><button type="button" class="rv-kn p" disabled="@_opptatt" @onclick="LagreNotat">Lagre</button></div>
+            }
+            else if (_dialog == "send")
+            {
+                <h3>Send @dlgNavn til montørene?</h3>
+                <div class="rv-b"><p>Montørene får dørene og beslagene fra @dlgNavn i stedet for @(_liste.FirstOrDefault(r => r.ForMontorer)?.Navn ?? "Original"). Dører som var ferdige, men har fått nye beslag, åpnes igjen.</p></div>
+                <div class="rv-kf"><button type="button" class="rv-kn" @onclick="Lukk">Avbryt</button><button type="button" class="rv-kn p" disabled="@_opptatt" @onclick="Send">Send til montørene</button></div>
+            }
+            else if (_dialog == "endring")
+            {
+                <h3>Lag endringsmelding</h3>
+                <div class="rv-b">
+                    <p>Forskjellen fra <b>@ProsjektRevisjon.NavnFor(Fra)</b> til <b>@ProsjektRevisjon.NavnFor(Til)</b> legges i en endringsmelding du kan rette på før den sendes.</p>
+                    <dl><dt>Varer eks. mva</dt><dd>@Pm(_rader.Sum(r => r.Kr))</dd><dt>Montasjetid</dt><dd>@(_rader.Sum(r => r.Minutter) is var mm && mm == 0 ? "Ingen" : (mm > 0 ? "+" : "−") + Tid(Math.Abs(mm)))</dd></dl>
+                </div>
+                <div class="rv-kf"><button type="button" class="rv-kn" @onclick="Lukk">Avbryt</button><button type="button" class="rv-kn p" disabled="@_opptatt" @onclick="LagEndringsmelding">Lag endringsmelding</button></div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private ElementReference _felt;
+    private bool _fokuser;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_fokuser && _dialog is not null)
+        {
+            _fokuser = false;
+            await _felt.FocusAsync();
+        }
+    }
+
+    private static readonly CultureInfo Nb = CultureInfo.GetCultureInfo("nb-NO");
+
+    [Parameter, EditorRequired] public int ProsjektId { get; set; }
+    /// Versjonene, eldste først. Tom = bare Original.
+    [Parameter] public List<ProsjektRevisjon> Versjoner { get; set; } = [];
+    /// Versjonen prosjektsiden viser nå.
+    [Parameter] public int VisNr { get; set; }
+    [Parameter] public bool KanRedigere { get; set; }
+    [Parameter] public int? BrukerId { get; set; }
+    [Parameter] public string? BrukerNavn { get; set; }
+    [Parameter] public DateTime Opprettet { get; set; }
+    [Parameter] public string? KundeNavn { get; set; }
+    /// Åpner «Ny revisjon» med en gang (fra versjonsknappen i infolinjen).
+    [Parameter] public bool StartNy { get; set; }
+    [Parameter] public EventCallback<int> OnVis { get; set; }
+    [Parameter] public EventCallback OnTilbud { get; set; }
+    /// Dørene eller versjonene er endret, så prosjektsiden må hente på nytt.
+    [Parameter] public EventCallback OnEndret { get; set; }
+
+    private bool _lastet, _opptatt, _likt;
+    private List<ProsjektRevisjon> _liste = [];
+    private Dictionary<int, List<RevDor>> _innhold = [];
+    private Dictionary<int, decimal> _priser = [];
+    private Dictionary<int, List<string>> _tilbudTil = [];
+    private List<int> _valgt = [];
+    private List<RevRad> _rader = [];
+    private int? _dor;
+    private int? _meny;
+    private string? _dialog, _tekst, _melding;
+    private int _dialogNr;
+    private (int DorId, RevDor? Forrige)? _gjorOm;
+
+    private int Siste => _liste.Count == 0 ? 0 : _liste[^1].Nr;
+    private int Fra => _valgt.Min();
+    private int Til => _valgt.Max();
+    private decimal Sum(int nr) => ProsjektRevisjonService.Sum(_innhold.GetValueOrDefault(nr) ?? [], _priser);
+    private List<List<RevRad>> EndredeDorer => _rader.Where(r => r.Type != RevType.Lik).GroupBy(r => r.DorId).Select(g => g.ToList()).ToList();
+    private List<RevRad> PerVare => ProsjektRevisjonService.PerVare(_innhold[Fra], _innhold[Til], _priser);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Last();
+        if (StartNy && KanRedigere)
+        {
+            ApneNy();
+        }
+    }
+
+    private async Task Last()
+    {
+        var rader = await Revisjoner.HentAsync(ProsjektId);
+        _liste = rader.Count > 0 ? rader : [new ProsjektRevisjon { ProsjektId = ProsjektId, Nr = 0, OpprettetDato = Opprettet.ToLocalTime(), ForMontorer = true }];
+        _innhold = [];
+        foreach (var r in _liste)
+        {
+            _innhold[r.Nr] = await Revisjoner.InnholdAsync(ProsjektId, r.Nr);
+        }
+        _priser = await Revisjoner.PriserAsync(ProsjektId, _innhold.Values.SelectMany(d => d).SelectMany(d => d.Varer).Select(v => v.ComponentId));
+
+        // Hvem som har fått tilbud fra hver versjon. PDF-er fra før revisjonene gjelder Original.
+        var tilbud = Db.Tilbud.Where(t => t.ProsjektId == ProsjektId).Select(t => t.Id);
+        var pdfer = await Db.LagredePdfer.AsNoTracking().Where(p => p.EntityType == "Tilbud" && tilbud.Contains(p.EntityId))
+            .Select(p => new { Nr = p.RevisjonNr ?? 0, p.Mottaker }).ToListAsync();
+        _tilbudTil = pdfer.GroupBy(p => p.Nr).ToDictionary(g => g.Key, g => g.Select(p => p.Mottaker ?? KundeNavn ?? "kunden").Distinct().ToList());
+
+        if (_valgt.Count == 0 && _liste.Count > 1)
+        {
+            _valgt = [_liste[^2].Nr, _liste[^1].Nr];
+        }
+        Regn();
+        _lastet = true;
+    }
+
+    private void Regn()
+    {
+        _rader = _valgt.Count == 2 ? ProsjektRevisjonService.Sammenlign(_innhold[Fra], _innhold[Til], _priser) : [];
+        var ider = EndredeDorer.Select(g => g[0].DorId).ToList();
+        if (_dor is null || !ider.Contains(_dor.Value))
+        {
+            _dor = ider.Count > 0 ? ider[0] : null;
+        }
+    }
+
+    // Huker man av en tredje, byttes den som ble valgt først.
+    private void Huk(int nr)
+    {
+        if (!_valgt.Remove(nr))
+        {
+            _valgt.Add(nr);
+            if (_valgt.Count > 2)
+            {
+                _valgt.RemoveAt(0);
+            }
+        }
+        _likt = false;
+        Regn();
+    }
+
+    private static int Tall(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var n) ? n : 0;
+
+    private void SettPar(int fra, int til)
+    {
+        if (fra < til)
+        {
+            _valgt = [fra, til];
+            Regn();
+        }
+    }
+
+    private void VelgDor(int? id)
+    {
+        _dor = id;
+        _likt = false;
+    }
+
+    private void Apne(string dialog, int nr = 0, string? tekst = null)
+    {
+        _meny = null;
+        _melding = null;
+        _gjorOm = null;
+        (_dialog, _dialogNr, _tekst) = (dialog, nr, tekst);
+        _fokuser = dialog is "ny" or "notat";
+    }
+
+    public void ApneNy(int? fra = null)
+    {
+        Apne("ny", fra ?? Siste);
+        StateHasChanged();
+    }
+
+    private void ApneNotat(ProsjektRevisjon r) => Apne("notat", r.Nr, r.Notat);
+    private void ApneSend(int nr) => Apne("send", nr);
+    private void Lukk() => _dialog = null;
+
+    private async Task Kjor(Func<Task> jobb)
+    {
+        if (_opptatt)
+        {
+            return;
+        }
+        _opptatt = true;
+        try
+        {
+            await jobb();
+        }
+        catch (DbUpdateException)
+        {
+            Db.ChangeTracker.Clear();
+            _melding = "Det ble ikke lagret. Noen andre kan ha endret prosjektet samtidig. Prøv igjen.";
+            await Last();
+            await OnEndret.InvokeAsync();
+        }
+        finally
+        {
+            _dialog = null;
+            _opptatt = false;
+        }
+    }
+
+    private Task LagNy() => Kjor(async () =>
+    {
+        var res = await Revisjoner.NyAsync(ProsjektId, _tekst, BrukerNavn, _dialogNr == Siste ? null : _dialogNr);
+        _valgt = [];
+        await Last();
+        _melding = $"Du er nå i {ProsjektRevisjon.NavnFor(res.Nr)}."
+            + (res.Beholdt.Count > 0 ? $" Dør {string.Join(", ", res.Beholdt)} har bilder eller annen historikk og er tatt med videre." : "");
+        await OnEndret.InvokeAsync();
+        await OnVis.InvokeAsync(res.Nr);
+    });
+
+    private Task LagreNotat() => Kjor(async () =>
+    {
+        await Revisjoner.SettNotatAsync(ProsjektId, _dialogNr, _tekst);
+        await Last();
+        await OnEndret.InvokeAsync();
+    });
+
+    private Task Send() => Kjor(async () =>
+    {
+        await Revisjoner.SendTilMontorerAsync(ProsjektId, _dialogNr);
+        await Last();
+        _melding = $"Montørene bruker nå {ProsjektRevisjon.NavnFor(_dialogNr)}.";
+        await OnEndret.InvokeAsync();
+    });
+
+    private Task Angre(RevRad r, bool heleDoren) => Kjor(async () =>
+    {
+        var (feil, forrige) = await Revisjoner.AngreAsync(ProsjektId, Fra, r.DorId, heleDoren ? null : r.ComponentId, heleDoren ? null : r.Felt);
+        _melding = feil ?? $"Satt tilbake til {ProsjektRevisjon.NavnFor(Fra)}.";
+        _gjorOm = feil is null ? (r.DorId, forrige) : null;
+        await Last();
+        await OnEndret.InvokeAsync();
+    });
+
+    private Task GjorOm() => Kjor(async () =>
+    {
+        if (_gjorOm is not { } g)
+        {
+            return;
+        }
+        var sperret = await Revisjoner.SettDorAsync(ProsjektId, g.DorId, g.Forrige);
+        _melding = sperret is null ? null : "Døren har fått historikk og kan ikke fjernes her.";
+        _gjorOm = null;
+        _dor = g.DorId;
+        await Last();
+        await OnEndret.InvokeAsync();
+    });
+
+    // Forskjellen per vare blir linjer i en endringsmelding (minus = fradrag).
+    private Task LagEndringsmelding() => Kjor(async () =>
+    {
+        var endret = PerVare.Where(r => r.Type != RevType.Lik).ToList();
+        var ider = endret.Select(r => r.ComponentId!.Value).ToList();
+        var varer = await Db.Components.AsNoTracking().Where(c => ider.Contains(c.Id)).ToDictionaryAsync(c => c.Id);
+        var hoved = await Db.Tilbud.AsNoTracking().Where(t => t.ProsjektId == ProsjektId && t.Type == TilbudType.Tilbud)
+            .OrderBy(t => t.Status == EndringsmeldingStatus.Godkjent ? 0 : 1).ThenByDescending(t => t.OpprettetDato).FirstOrDefaultAsync();
+        var tilbud = new Tilbud
+        {
+            ProsjektId = ProsjektId,
+            Tittel = $"Endringsmelding – {ProsjektRevisjon.NavnFor(Til)}",
+            Type = TilbudType.Endringsmelding,
+            OpprinneligTilbudId = hoved?.Id,
+            ForesporselBeskrivelse = $"Endringer fra {ProsjektRevisjon.NavnFor(Fra)} til {ProsjektRevisjon.NavnFor(Til)}.",
+        };
+        foreach (var r in endret)
+        {
+            var c = varer.GetValueOrDefault(r.ComponentId!.Value);
+            tilbud.Linjer.Add(new TilbudLinje
+            {
+                ComponentId = c?.Id,
+                Navn = r.Navn,
+                Innpris = c?.PrisNetto ?? 0,
+                PrisVeiledende = c?.PrisVeiledende,
+                Utpris = _priser.GetValueOrDefault(r.ComponentId.Value),
+                Antall = r.Til - r.Fra,
+                Enhet = c?.Enhet,
+                MontasjeMinutter = c?.MontasjeMinutterProsjekt,
+                Rekkefolge = tilbud.Linjer.Count
+            });
+        }
+        Db.Tilbud.Add(tilbud);
+        await Db.SaveChangesAsync();
+        Db.TilbudHendelser.Add(new TilbudHendelse { TilbudId = tilbud.Id, Beskrivelse = $"Laget fra forskjellen mellom {ProsjektRevisjon.NavnFor(Fra)} og {ProsjektRevisjon.NavnFor(Til)}", UtfortAvBrukerId = BrukerId });
+        await Db.SaveChangesAsync();
+        Nav.NavigateTo($"/tilbud/{tilbud.Id}");
+    });
+
+    // ---------- Visning ----------
+
+    private string Overskrift
+    {
+        get
+        {
+            var diff = Sum(Til) - Sum(Fra);
+            var (a, b) = (ProsjektRevisjon.NavnFor(Fra), ProsjektRevisjon.NavnFor(Til));
+            return EndredeDorer.Count == 0 ? $"{b} er lik {a}" : diff == 0 ? $"{b} koster det samme som {a}" : $"{b} er {Kr(Math.Abs(diff))} {(diff > 0 ? "dyrere" : "billigere")} enn {a}";
+        }
+    }
+
+    private string Oppsummering
+    {
+        get
+        {
+            if (EndredeDorer.Count == 0)
+            {
+                return "Dørene og beslagene er helt like.";
+            }
+            static string? Fl(int n, string en, string flere) => n == 0 ? null : $"{n} {(n == 1 ? en : flere)}";
+            var ny = EndredeDorer.Count(g => g[0].Dor == RevType.Ny);
+            var ut = EndredeDorer.Count(g => g[0].Dor == RevType.Fjernet);
+            var min = _rader.Sum(r => r.Minutter);
+            return string.Join(", ", new[] { Fl(ny, "ny dør", "nye dører"), Fl(EndredeDorer.Count - ny - ut, "endret dør", "endrede dører"), Fl(ut, "fjernet dør", "fjernede dører"),
+                min == 0 ? null : $"{Tid(Math.Abs(min))} {(min > 0 ? "mer" : "mindre")} montasje" }.Where(s => s is not null)) + ". Varer eks. mva.";
+        }
+    }
+
+    private RenderFragment Side(RevRad r, int antall, string tekst, bool til) =>
+        @<div class="@(tekst.Length == 0 ? "tm" : r.Type == RevType.Lik ? "" : r.Type == RevType.Endret ? (til ? "nd" : "") : til ? "ny" : "ut")">
+            @if (tekst.Length == 0) {<text>–</text>}
+            else if (r.Felt == "dør") {@tekst}
+            else if (r.Felt is not null) {<span>@r.Navn <b>@tekst</b></span>}
+            else {<em>@antall ×</em>@if (r.Type == RevType.Fjernet) {<s>@tekst</s>} else {<span>@tekst</span>}}
+        </div>;
+
+    private static string Kr(decimal v) => v.ToString("N0", Nb) + " kr";
+    private static string Pm(decimal v) => v == 0 ? "Ingen" : (v > 0 ? "+" : "−") + Kr(Math.Abs(v));
+    private static string Tid(int min) => min < 60 ? $"{min} min" : min % 60 == 0 ? $"{min / 60} t" : $"{min / 60} t {min % 60} min";
+}

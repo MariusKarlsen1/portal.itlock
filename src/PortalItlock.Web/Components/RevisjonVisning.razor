@@ -1,0 +1,126 @@
+@using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject ProsjektRevisjonService Revisjoner
+
+@* En låst versjon av prosjektet: dørene, beslagene og tilbudene slik de var. Bare til å se på. *@
+<div class="rs">
+    @if (!_lastet)
+    {
+        <p class="rs-m">Laster …</p>
+    }
+    else if (Fane == "tilbud")
+    {
+        <section class="rs-k">
+            <h3>Tilbud laget fra @ProsjektRevisjon.NavnFor(Nr)</h3>
+            @if (_pdfer.Count == 0)
+            {
+                <p class="rs-tom">Det er ikke laget tilbud fra denne versjonen.</p>
+            }
+            @foreach (var p in _pdfer)
+            {
+                <div class="rs-r"><span class="rs-pdf"><Icon Name="file-text" /></span><div><b>@p.Mottaker</b><small>@p.Navn · @p.Dato.ToString("dd.MM.yyyy HH:mm")</small></div><a class="rs-kn s rs-sp" href="@($"/lagretpdf/{p.Id}?vis=1")" target="_blank">Åpne</a></div>
+            }
+        </section>
+    }
+    else if (Fane == "beslagsliste")
+    {
+        <section class="rs-k">
+            <h3>Beslag i @ProsjektRevisjon.NavnFor(Nr)</h3>
+            <div class="rs-rull"><table>
+                <thead><tr><th>Vare</th><th>Leveres av</th><th class="n">Antall</th></tr></thead>
+                <tbody>
+                    @foreach (var g in _dorer.SelectMany(d => d.Varer).Where(v => !v.ErOpsjon).GroupBy(v => (v.ComponentId, v.LevertAv)).OrderBy(g => g.First().Type).ThenBy(g => g.First().Navn))
+                    {
+                        <tr><td><b>@g.First().Navn</b><small>@g.First().Type</small></td><td>@g.Key.LevertAv.Visningsnavn()</td><td class="n">@g.Sum(v => v.Antall) @g.First().Enhet</td></tr>
+                    }
+                </tbody>
+            </table></div>
+        </section>
+    }
+    else
+    {
+        <div class="rs-topp">
+            <input type="search" placeholder="Søk dør, rom eller beslag" aria-label="Søk dør, rom eller beslag" @bind="_sok" @bind:event="oninput" />
+            <span class="rs-m">@_dorer.Count dører</span>
+        </div>
+        @foreach (var d in _dorer.Where(Treff))
+        {
+            var rader = _rader.GetValueOrDefault(d.Id) ?? [];
+            <section class="rs-k" @key="d.Id">
+                <h3>
+                    @d.Dornummer <span class="rs-m">@string.Join(" · ", new[] { d.Rom, d.Etasje, d.Mal, d.Slagretning, d.Brann }.Where(s => !string.IsNullOrWhiteSpace(s)))</span>
+                    @if (rader.Any(r => r.Dor == RevType.Ny)) {<span class="rs-lapp g">Ny dør</span>}
+                    @foreach (var f in rader.Where(r => r.Felt is not null && r.Type == RevType.Endret))
+                    {
+                        <span class="rs-lapp gul">@f.Navn var @f.FraTekst</span>
+                    }
+                </h3>
+                @if (d.Varer.Count == 0)
+                {
+                    <p class="rs-tom">Ingen beslag på døren.</p>
+                }
+                else
+                {
+                    <div class="rs-rull"><table>
+                        <thead><tr><th>Beslag</th><th></th><th>Leveres av</th><th class="n">Antall</th></tr></thead>
+                        <tbody>
+                            @foreach (var v in d.Varer)
+                            {
+                                var x = rader.FirstOrDefault(r => r.ComponentId == v.ComponentId && r.Dor == RevType.Lik);
+                                <tr>
+                                    <td><b>@v.Navn</b><small>@v.Type</small></td>
+                                    <td>@if (v.ErOpsjon) {<span class="rs-lapp">Opsjon</span>} @if (x?.Type == RevType.Ny) {<span class="rs-lapp g">Ny</span>} else if (x?.Type == RevType.Endret && x.Fra != x.Til) {<span class="rs-lapp gul">Var @x.Fra</span>}</td>
+                                    <td>@v.LevertAv.Visningsnavn()</td>
+                                    <td class="n">@v.Antall @v.Enhet</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table></div>
+                }
+            </section>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int ProsjektId { get; set; }
+    [Parameter, EditorRequired] public int Nr { get; set; }
+    [Parameter] public string Fane { get; set; } = "dorer";
+    [Parameter] public string? KundeNavn { get; set; }
+
+    private sealed record Pdf(int Id, string Navn, string Mottaker, DateTime Dato);
+
+    private bool _lastet;
+    private int? _nr;
+    private string _sok = "";
+    private List<RevDor> _dorer = [];
+    private Dictionary<int, List<RevRad>> _rader = [];
+    private List<Pdf> _pdfer = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_nr == Nr)
+        {
+            return;
+        }
+        _nr = Nr;
+        _lastet = false;
+        _dorer = await Revisjoner.InnholdAsync(ProsjektId, Nr);
+        // Det som er endret siden versjonen før merkes.
+        _rader = Nr == 0 ? [] : ProsjektRevisjonService.Sammenlign(await Revisjoner.InnholdAsync(ProsjektId, Nr - 1), _dorer, new Dictionary<int, decimal>())
+            .GroupBy(r => r.DorId).ToDictionary(g => g.Key, g => g.ToList());
+        var tilbud = Db.Tilbud.Where(t => t.ProsjektId == ProsjektId).Select(t => t.Id);
+        _pdfer = (await Db.LagredePdfer.AsNoTracking()
+                .Where(p => (p.EntityType == "Tilbud" || p.EntityType == OrdrebekreftelsePdfService.EntityType) && tilbud.Contains(p.EntityId) && (p.RevisjonNr ?? 0) == Nr)
+                .OrderByDescending(p => p.OpprettetDato).Select(p => new { p.Id, p.Navn, p.Mottaker, p.OpprettetDato }).ToListAsync())
+            .Select(p => new Pdf(p.Id, p.Navn, p.Mottaker ?? KundeNavn ?? "Kunden", p.OpprettetDato)).ToList();
+        _lastet = true;
+    }
+
+    private bool Treff(RevDor d) => string.IsNullOrWhiteSpace(_sok)
+        || $"{d.Dornummer} {d.Romnr} {d.DorTil} {d.Etasje} {string.Join(' ', d.Varer.Select(v => v.Navn))}".Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase);
+}

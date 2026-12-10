@@ -385,6 +385,8 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         // deretter forbehold, produktsammendrag med montering som egen linje og
         // totalsum. Avsenderen er organisasjonen som er logget inn.
         var org = RapportProfil.Fra(tenantContext.Current);
+        // «· Revisjon 2» når prosjektet har revisjoner.
+        var revTekst = await ProsjektRevisjonService.ForTilbudAsync(db, tilbud) is int revNr ? $" · {ProsjektRevisjon.NavnFor(revNr)}" : "";
         var dokumentTittel = tilbud.Type switch { Models.TilbudType.Endringsmelding => "Endringsmelding", Models.TilbudType.Opsjon => "Opsjoner", _ => "Tilbud" };
         var tilbudsnummer = $"T-{tilbud.OpprettetDato.Year}-{tilbud.Id:000}";
         // Kontaktpersonen er den som opprettet tilbudet. Er det ukjent, prosjektlederen.
@@ -478,7 +480,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         void MidtEtikett(ColumnDescriptor c, string tekst) =>
                             c.Item().Text(tekst.ToUpperInvariant()).FontSize(7f).Bold().FontColor(org.Aksent).LetterSpacing(0.08f).AlignCenter();
 
-                        kol.Item().Text($"{dokumentTittel} {tilbudsnummer}").FontSize(13).Bold().FontColor(org.Aksent).AlignCenter();
+                        kol.Item().Text($"{dokumentTittel} {tilbudsnummer}{revTekst}").FontSize(13).Bold().FontColor(org.Aksent).AlignCenter();
                         kol.Item().PaddingTop(6).Text(tilbud.Tittel).FontSize(30).Bold().LineHeight(1.15f).AlignCenter();
                         // Prosjektnavnet vises bare når det ikke er det samme som tittelen.
                         if (tilbud.Prosjekt?.Navn is { } prosjektNavn
@@ -557,7 +559,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         row.RelativeItem().AlignRight().AlignBottom().Column(c =>
                         {
                             c.Item().AlignRight().Text(tilbud.Tittel).FontSize(9).SemiBold();
-                            c.Item().AlignRight().Text($"{dokumentTittel} {tilbudsnummer} · {tilbud.OpprettetDato:dd.MM.yyyy}").FontSize(7.5f).FontColor(Colors.Grey.Darken1);
+                            c.Item().AlignRight().Text($"{dokumentTittel} {tilbudsnummer}{revTekst} · {tilbud.OpprettetDato:dd.MM.yyyy}").FontSize(7.5f).FontColor(Colors.Grey.Darken1);
                         });
                     });
                     col.Item().PaddingTop(6).BorderBottom(2).BorderColor(org.Aksent);
@@ -621,7 +623,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                     {
                         x.ClampLines(1);
                         x.DefaultTextStyle(s => s.FontSize(7).FontColor(Colors.Grey.Darken1));
-                        x.Span($"{dokumentTittel} {tilbudsnummer} · side ");
+                        x.Span($"{dokumentTittel} {tilbudsnummer}{revTekst} · side ");
                         x.CurrentPageNumber();
                         x.Span(" / ");
                         x.TotalPages();

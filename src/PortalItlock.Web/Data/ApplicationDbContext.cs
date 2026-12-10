@@ -83,6 +83,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ProsjektMappe> ProsjektMapper => Set<ProsjektMappe>();
     public DbSet<ProsjektLenke> ProsjektLenker => Set<ProsjektLenke>();
     public DbSet<Plantegning> Plantegninger => Set<Plantegning>();
+    public DbSet<ProsjektRevisjon> ProsjektRevisjoner => Set<ProsjektRevisjon>();
     public DbSet<PlantegningRevisjon> PlantegningRevisjoner => Set<PlantegningRevisjon>();
     public DbSet<PlantegningBrann> PlantegningBranntegninger => Set<PlantegningBrann>();
     public DbSet<ProsjektByggetrinn> ProsjektByggetrinn => Set<ProsjektByggetrinn>();
@@ -938,6 +939,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<Plantegning>().Navigation(p => p.Fil).IsRequired();
         modelBuilder.Entity<PlantegningFil>().ToTable("Plantegninger");
         modelBuilder.Entity<Plantegning>().ToTable("Plantegninger");
+        modelBuilder.Entity<ProsjektRevisjon>()
+            .HasOne(r => r.Prosjekt)
+            .WithMany()
+            .HasForeignKey(r => r.ProsjektId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProsjektRevisjon>().HasIndex(r => new { r.ProsjektId, r.Nr }).IsUnique();
         modelBuilder.Entity<PlantegningRevisjon>()
             .HasOne(r => r.Plantegning)
             .WithMany(p => p.Revisjoner)
