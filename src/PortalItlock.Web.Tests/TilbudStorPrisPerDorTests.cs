@@ -14,7 +14,7 @@ public class TilbudStorPrisPerDorTests
 {
     private sealed class FastTenant : ITenantContext
     {
-        public Tenant? Current { get; } = new() { Id = 1, Navn = "Testfirma AS", ConnectionString = "" };
+        public Tenant? Current { get; init; } = new() { Id = 1, Navn = "Testfirma AS", ConnectionString = "" };
     }
 
     private sealed class TestMiljo(string webRoot) : IWebHostEnvironment
@@ -93,7 +93,7 @@ public class TilbudStorPrisPerDorTests
         using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
         db.Database.EnsureCreated();
         var p = new Prosjekt { Navn = "Testbygg", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Testkunde AS" } };
-        var t = new Tilbud { Prosjekt = p, Tittel = "Lås og beslag", SummerAlleBeslag = true, VisEnhetspris = visEnhetspris, VisRabattIPdf = true, Montasjekost = 8800 };
+        var t = new Tilbud { Prosjekt = p, Tittel = "Lås og beslag", SummerAlleBeslag = true, VisEnhetspris = visEnhetspris, VisRabattIPdf = true, Montasjekost = 8800, GyldigTil = new DateTime(2027, 1, 9), Leveringstid = "4–5 uker", KontaktpersonNavn = "Ola Nordmann" };
         t.Linjer.Add(new TilbudLinje { Navn = "Låskasse", Utpris = 900, Antall = 4, RabattProsent = 10, LevertAv = LevertAv.F, Rekkefolge = 0 });
         t.Linjer.Add(new TilbudLinje { Navn = "Sylinder", Utpris = 700, Antall = 2, LevertAv = LevertAv.F, Rekkefolge = 1 });
         db.Tilbud.Add(t);
@@ -106,5 +106,59 @@ public class TilbudStorPrisPerDorTests
 
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
         if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut) File.WriteAllBytes(Path.Combine(ut, $"rabatt-{visEnhetspris}.pdf"), pdf!);
+    }
+
+    // Forsiden med logo i svart og grått: standardlogoen, opplastet PNG på hvit bunn, ødelagt fil og ingen logo.
+    [Theory]
+    [InlineData("standard")]
+    [InlineData("png")]
+    [InlineData("feil")]
+    [InlineData("ingen")]
+    public async Task Forside_med_logo(string hvilken)
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
+        db.Database.EnsureCreated();
+        var t = new Tilbud { Prosjekt = new Prosjekt { Navn = "Testbygg", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Testkunde AS" } }, Tittel = "Testbygg" };
+        db.Tilbud.Add(t);
+        await db.SaveChangesAsync();
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        await File.WriteAllTextAsync(Path.Combine(webRoot, "itlock-logo.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 312 98\"><rect width=\"200\" height=\"98\" fill=\"#292927\"/><circle cx=\"256\" cy=\"49\" r=\"49\" fill=\"#835e41\"/></svg>");
+        byte[]? logo = hvilken switch { "png" => LagLogo(), "feil" => [1, 2, 3], _ => null };
+        var tenant = new FastTenant { Current = hvilken == "standard" ? null : new Tenant { Id = 1, Navn = "Testfirma AS", ConnectionString = "", LogoData = logo, LogoContentType = "image/png" } };
+        var pdf = await new TilbudPdfService(db, new PdfLogo(new TestMiljo(webRoot)), tenant).GenerateAsync(t.Id);
+
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut) File.WriteAllBytes(Path.Combine(ut, $"logo-{hvilken}.pdf"), pdf!);
+    }
+
+    private static byte[] LagLogo()
+    {
+        using var bmp = new SkiaSharp.SKBitmap(600, 200);
+        using (var lerret = new SkiaSharp.SKCanvas(bmp))
+        {
+            lerret.Clear(SkiaSharp.SKColors.White);
+            using var brun = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#835e41") };
+            using var sort = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Black };
+            lerret.DrawRect(60, 50, 300, 100, sort);
+            lerret.DrawCircle(460, 100, 50, brun);
+        }
+        using var png = SkiaSharp.SKImage.FromBitmap(bmp).Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
+    }
+
+    [Fact]
+    public void Logoen_blir_graa_uten_hvit_boks()
+    {
+        Assert.Equal("<a fill=\"#292929\" b=\"#666666\" c=\"#ffffff\"/>", LogoGraatone.Svg("<a fill=\"#292929\" b=\"#835e41\" c=\"#fff\"/>"));
+        using var bmp = SkiaSharp.SKBitmap.Decode(LogoGraatone.Bilde(LagLogo())!);
+        Assert.Equal(450, bmp.Width);
+        Assert.Equal(0, bmp.GetPixel(320, 5).Alpha);
+        Assert.Equal(255, bmp.GetPixel(10, 50).Alpha);
+        Assert.InRange(bmp.GetPixel(400, 50).Alpha, 120, 200);
     }
 }

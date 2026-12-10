@@ -18,6 +18,29 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
 
     private const decimal MvaSats = 0.25m;
 
+    // Forsidens kolonne: lysegrå, med prikker som blir større ned mot høyre. De stopper
+    // over kontaktpersonen, så teksten nederst står rent.
+    private static readonly Color ForsideGra = Color.FromHex("#EFF1F4");
+    private static readonly string ForsidePrikker = LagForsidePrikker();
+
+    private static string LagForsidePrikker()
+    {
+        var svg = new System.Text.StringBuilder("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"842\" viewBox=\"0 0 160 842\"><g fill=\"#C2C8D0\">");
+        for (var y = 230.0; y <= 638; y += 13.5)
+        {
+            for (var x = 8.0; x <= 158; x += 13.5)
+            {
+                var dy = (y - 638) * 0.8;
+                var r = 3.6 - Math.Sqrt((x - 160) * (x - 160) + dy * dy) / 128;
+                if (r > 0.35)
+                {
+                    svg.Append(CultureInfo.InvariantCulture, $"<circle cx=\"{x:0.0}\" cy=\"{y:0.0}\" r=\"{r:0.0}\"/>");
+                }
+            }
+        }
+        return svg.Append("</g></svg>").ToString();
+    }
+
     // Feilsøking når PDF-en feiler: lager hver dør som et eget lite dokument og melder
     // hvilke dører som feiler. Feiler ingen, er det størrelsen på hele dokumentet.
     public async Task<List<string>> FinnFeilendeDorerAsync(int tilbudId)
@@ -378,13 +401,16 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 page.Margin(0);
                 page.DefaultTextStyle(x => x.FontSize(10).FontColor(Ink));
 
+                // Lysegrå kolonne med prikker som tones inn mot det hvite (forslag 1U i
+                // tilbud-forside-forslag-7.html, tekstoppsett 6).
+                page.Background().AlignLeft().Width(160).Background(ForsideGra).Svg(ForsidePrikker).FitWidth();
+
                 page.Content().Row(row =>
                 {
-                    // Fargekolonnen til venstre
-                    row.ConstantItem(160).Background(org.AksentLys).PaddingVertical(42).PaddingHorizontal(20).Column(kol =>
+                    // Kolonnen til venstre
+                    row.ConstantItem(160).PaddingVertical(42).PaddingHorizontal(20).Column(kol =>
                     {
-                        // Firmanavnet i stedet for en liten logo (ønske fra kunde 2026-11-19).
-                        kol.Item().Text(org.Navn).FontSize(18).Bold().FontColor(org.Aksent).LineHeight(1.1f);
+                        kol.Item().Element(e => org.TegnLogoGraa(e, pdfLogo));
                         kol.Item().ExtendVertical().AlignBottom().Column(bunn =>
                         {
                         if (!string.IsNullOrWhiteSpace(kontaktNavn))
@@ -414,64 +440,77 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         });
                     });
 
-                    // Tittel, kunde, datoer og pris. Prosjektbildet fyller resten av siden
-                    // under, fra kant til kant.
+                    // Tittel, kunde og datoer midtstilt på det hvite. Prosjektbildet fyller resten
+                    // av siden under, fra kant til kant.
                     row.RelativeItem().Column(hvit =>
                     {
-                    hvit.Item().PaddingTop(42).PaddingBottom(forsidebilde is null ? 42 : 0).PaddingHorizontal(40).Column(kol =>
+                    hvit.Item().PaddingTop(forsidebilde is null ? 270 : 100).PaddingBottom(forsidebilde is null ? 42 : 12).PaddingHorizontal(24).Column(kol =>
                     {
-                        kol.Item().Height(150);
-                        Etikett(kol, $"{dokumentTittel} {tilbudsnummer}", org.Aksent);
-                        kol.Item().PaddingTop(6).Text(tilbud.Tittel).FontSize(28).Bold().LineHeight(1.15f);
-                        if (tilbud.Prosjekt is not null)
+                        void Midt(ColumnDescriptor c, string tekst, float storrelse, bool dempet = false, float luft = 0, bool fet = false)
                         {
-                            kol.Item().PaddingTop(4).Text(tilbud.Prosjekt.Navn).FontSize(12).FontColor(Colors.Grey.Darken2);
+                            var t = c.Item().PaddingTop(luft).Text(tekst).FontSize(storrelse).AlignCenter();
+                            if (dempet)
+                            {
+                                t.FontColor(Colors.Grey.Darken2);
+                            }
+                            if (fet)
+                            {
+                                t.SemiBold();
+                            }
                         }
+                        void MidtEtikett(ColumnDescriptor c, string tekst) =>
+                            c.Item().Text(tekst.ToUpperInvariant()).FontSize(7f).Bold().FontColor(org.Aksent).LetterSpacing(0.08f).AlignCenter();
+
+                        MidtEtikett(kol, $"{dokumentTittel} {tilbudsnummer}");
+                        kol.Item().PaddingTop(6).Text(tilbud.Tittel).FontSize(30).Bold().LineHeight(1.15f).AlignCenter();
+                        // Prosjektnavnet vises bare når det ikke er det samme som tittelen.
+                        if (tilbud.Prosjekt?.Navn is { } prosjektNavn
+                            && !string.Equals(prosjektNavn.Trim(), tilbud.Tittel.Trim(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            Midt(kol, prosjektNavn, 12, dempet: true, luft: 4);
+                        }
+                        kol.Item().PaddingVertical(24).AlignCenter().Width(54).Height(3).Background(org.Aksent);
 
                         if (!string.IsNullOrWhiteSpace(mottakerNavn) || !string.IsNullOrWhiteSpace(attNavn))
                         {
-                            kol.Item().PaddingTop(56).Column(til =>
+                            kol.Item().PaddingBottom(34).Column(til =>
                             {
-                                Etikett(til, "Til", org.Aksent);
+                                MidtEtikett(til, "Til");
                                 if (!string.IsNullOrWhiteSpace(mottakerNavn))
                                 {
-                                    til.Item().PaddingTop(2).Text(mottakerNavn).FontSize(12).SemiBold();
+                                    Midt(til, mottakerNavn, 13, luft: 2, fet: true);
                                     if (!string.IsNullOrWhiteSpace(kundeAdresse))
                                     {
-                                        til.Item().Text(kundeAdresse).FontSize(9).FontColor(Colors.Grey.Darken2);
+                                        Midt(til, kundeAdresse, 10, dempet: true);
                                     }
                                 }
                                 if (!string.IsNullOrWhiteSpace(attNavn))
                                 {
-                                    var kontakt = string.Join(" · ", new[] { $"Att: {attNavn}", tilbud.KontaktpersonTelefon }.Where(s => !string.IsNullOrWhiteSpace(s)));
-                                    til.Item().Text(kontakt).FontSize(9).FontColor(Colors.Grey.Darken2);
+                                    Midt(til, string.Join(" · ", new[] { $"Att: {attNavn}", tilbud.KontaktpersonTelefon }.Where(s => !string.IsNullOrWhiteSpace(s))), 10, dempet: true);
                                 }
                             });
                         }
 
-                        kol.Item().PaddingTop(22).Table(t =>
+                        // Gyldig til og levering vises bare når de er fylt ut.
+                        var fakta = new List<(string Navn, string Verdi)> { ("Dato", tilbud.OpprettetDato.ToString("dd.MM.yyyy")) };
+                        if (tilbud.GyldigTil is { } gyldig)
                         {
-                            t.ColumnsDefinition(c =>
+                            fakta.Add(("Gyldig til", gyldig.ToString("dd.MM.yyyy")));
+                        }
+                        if (!string.IsNullOrWhiteSpace(tilbud.Leveringstid))
+                        {
+                            fakta.Add(("Levering", tilbud.Leveringstid.Trim()));
+                        }
+                        kol.Item().PaddingHorizontal(fakta.Count > 2 ? 0 : 55).Row(rad =>
+                        {
+                            for (var i = 0; i < fakta.Count; i++)
                             {
-                                c.RelativeColumn();
-                                c.RelativeColumn();
-                            });
-
-                            void Felt(string etikett, string verdi) => t.Cell().PaddingBottom(10).Column(c =>
-                            {
-                                Etikett(c, etikett, org.Aksent);
-                                c.Item().PaddingTop(1).Text(verdi).FontSize(10).SemiBold();
-                            });
-
-                            Felt("Dato", tilbud.OpprettetDato.ToString("dd.MM.yyyy"));
-                            // Gyldig til og levering vises bare når de er fylt ut.
-                            if (tilbud.GyldigTil is { } gyldig)
-                            {
-                                Felt("Gyldig til", gyldig.ToString("dd.MM.yyyy"));
-                            }
-                            if (!string.IsNullOrWhiteSpace(tilbud.Leveringstid))
-                            {
-                                Felt("Levering", tilbud.Leveringstid);
+                                var (navn, verdi) = fakta[i];
+                                rad.RelativeItem().BorderLeft(i == 0 ? 0 : 1).BorderColor("#E3E6EA").PaddingHorizontal(8).Column(f =>
+                                {
+                                    MidtEtikett(f, navn);
+                                    Midt(f, verdi, 10.5f, luft: 1, fet: true);
+                                });
                             }
                         });
 

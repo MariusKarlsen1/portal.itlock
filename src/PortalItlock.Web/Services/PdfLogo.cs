@@ -13,6 +13,8 @@ public class PdfLogo(IWebHostEnvironment env)
     private readonly Lazy<string> _svgInnhold = new(() =>
         File.ReadAllText(Path.Combine(env.WebRootPath, "itlock-logo.svg")));
 
+    public string Svg => _svgInnhold.Value;
+
     public void Render(IContainer container, float height)
     {
         container.Height(height).Svg(_svgInnhold.Value).FitHeight();
