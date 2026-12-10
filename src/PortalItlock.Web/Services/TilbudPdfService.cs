@@ -553,7 +553,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 {
                     col.Item().Row(row =>
                     {
-                        row.RelativeItem().AlignBottom().Text(org.Navn).FontSize(13).Bold().FontColor(org.Aksent);
+                        row.RelativeItem().AlignBottom().Element(e => org.TegnLogoITemafarge(e, pdfLogo));
                         row.RelativeItem().AlignRight().AlignBottom().Column(c =>
                         {
                             c.Item().AlignRight().Text(tilbud.Tittel).FontSize(9).SemiBold();

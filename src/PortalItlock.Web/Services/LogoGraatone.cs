@@ -4,29 +4,30 @@ using SkiaSharp;
 
 namespace PortalItlock.Web.Services;
 
-// Logoer i samme grå som prikkene på tilbudsforsiden. Alt som er mørkere, blir den fargen.
+// Logoer i én farge, til tilbud: grå som prikkene på forsiden, blå (organisasjonens farge) på
+// sidene etter. Mørke deler får fargen, lysere deler en lysere tone av den.
 public static partial class LogoGraatone
 {
     private const int MaksBredde = 900;
     public const string Farge = "#C2C8D0";
-    private static readonly SKColor Blekk = SKColor.Parse(Farge);
-    private const int Morkest = 199; // lysheten til Farge
 
     [GeneratedRegex("#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])")]
     private static partial Regex Hex();
 
     private static double Lyshet(int r, int g, int b) => 0.299 * r + 0.587 * g + 0.114 * b;
 
-    // Alle farger i en SVG gjort om til samme lyshet i grått. Er hele logoen laget for mørk
-    // bakgrunn (bare lyse farger), blir den svart så den synes.
-    public static string Svg(string svg)
+    // Alle farger i en SVG gjort om til toner av fargen. Er hele logoen laget for mørk
+    // bakgrunn (bare lyse farger), får alt fargen så den synes.
+    public static string Svg(string svg, string farge)
     {
         var verdier = Hex().Matches(svg).Select(m => Graa(m.Value)).ToList();
         var bareLys = verdier.Count > 0 && verdier.All(v => v > 215);
+        var blekk = SKColor.Parse(farge);
         return Hex().Replace(svg, m =>
         {
-            var v = Graa(m.Value);
-            return bareLys || v <= Morkest ? Farge : $"#{v:x2}{v:x2}{v:x2}";
+            var t = bareLys ? 1 : Math.Min(1.0, (255 - Graa(m.Value)) / (255 - Lyshet(blekk.Red, blekk.Green, blekk.Blue)));
+            int Tone(byte del) => (int)Math.Round(255 - (255 - del) * t);
+            return $"#{Tone(blekk.Red):X2}{Tone(blekk.Green):X2}{Tone(blekk.Blue):X2}";
         });
     }
 
@@ -41,14 +42,16 @@ public static partial class LogoGraatone
         return (int)Math.Round(Lyshet(Del(0), Del(2), Del(4)));
     }
 
-    // Et bilde gjort om til grått «blekk»: jo mørkere piksel, jo tettere. Hvit bakgrunn
-    // blir gjennomsiktig, så logoen ikke får en hvit boks rundt seg på den grå kolonnen.
+    // Et bilde gjort om til «blekk» i fargen: jo mørkere piksel, jo tettere. Hvit bakgrunn
+    // blir gjennomsiktig, så logoen ikke får en hvit boks rundt seg.
     // Logoer laget for mørk bakgrunn (mørk boks, eller hvit på gjennomsiktig) snus, så de også
     // blir mørke på lyst. Tomme kanter skjæres bort. Null når bildet ikke kan leses.
-    public static byte[]? Bilde(byte[] data)
+    public static byte[]? Bilde(byte[] data, string farge)
     {
         try
         {
+            var blekk = SKColor.Parse(farge);
+            var fullTetthet = 255 - Lyshet(blekk.Red, blekk.Green, blekk.Blue);
             using var original = SKBitmap.Decode(data);
             if (original is null || original.Width == 0 || original.Height == 0)
             {
@@ -87,7 +90,7 @@ public static partial class LogoGraatone
                         x1 = Math.Max(x1, x);
                         y1 = Math.Max(y1, y);
                     }
-                    bilde.SetPixel(x, y, new SKColor(Blekk.Red, Blekk.Green, Blekk.Blue, (byte)Math.Min(255, tetthet * 255 / (255 - Morkest))));
+                    bilde.SetPixel(x, y, blekk.WithAlpha((byte)Math.Min(255, tetthet * 255 / fullTetthet)));
                 }
             }
             var heleFlaten = bareLys && Enumerable.Range(0, b).All(x => bilde.GetPixel(x, 0).Alpha > 200);

@@ -377,6 +377,7 @@ public sealed class RapportProfil
     public required string Bunntekst { get; init; }
     public required Color Aksent { get; init; }
     public required Color AksentLys { get; init; }
+    private string TemaHex { get; init; } = "#292927";
 
     // Avsenderens kontaktdetaljer hver for seg (null når de ikke er registrert) -
     // brukt der malen viser dem i egne felt, f.eks. forsiden på tilbud.
@@ -412,6 +413,7 @@ public sealed class RapportProfil
             Navn = navn,
             Bunntekst = bunntekst,
             Aksent = Color.FromHex(tema.Primaer),
+            TemaHex = tema.Primaer,
             AksentLys = Color.FromHex(tema.PrimaerLys),
             Tenant = t,
             Adresse = adresse,
@@ -426,19 +428,24 @@ public sealed class RapportProfil
     // Alle andre får logoen de selv har lastet opp, eller firmanavnet sitt.
     public bool BrukerItlockLogo => Tenant is { ErStandard: true, LogoData: null or { Length: 0 } };
 
-    // Organisasjonens egen logo i grått (tilbudsforsiden). Uten logo,
-    // eller når den ikke kan leses, står firmanavnet.
-    public void TegnLogoGraa(IContainer container, PdfLogo standardLogo)
+    // Organisasjonens egen logo i grått, på tilbudsforsiden.
+    public void TegnLogoGraa(IContainer container, PdfLogo standardLogo) =>
+        TegnLogoIFarge(container, standardLogo, LogoGraatone.Farge, 95, 56, 18, slagord: true);
+
+    // Organisasjonens egen logo i temafargen, øverst på sidene i tilbudet.
+    public void TegnLogoITemafarge(IContainer container, PdfLogo standardLogo) =>
+        TegnLogoIFarge(container, standardLogo, TemaHex, 110, 26, 13, slagord: false);
+
+    // Uten logo, eller når den ikke kan leses, står firmanavnet.
+    private void TegnLogoIFarge(IContainer container, PdfLogo standardLogo, string farge, float maksBredde, float maksHoyde, float navnStorrelse, bool slagord)
     {
-        const float maksHoyde = 56;
-        const float maksBredde = 95;
         if (Tenant?.LogoData is { Length: > 0 } data)
         {
             if ((Tenant.LogoContentType ?? "").Contains("svg", StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
-                    var svg = SvgImage.FromText(LogoGraatone.Svg(System.Text.Encoding.UTF8.GetString(data)));
+                    var svg = SvgImage.FromText(LogoGraatone.Svg(System.Text.Encoding.UTF8.GetString(data), farge));
                     container.MaxWidth(maksBredde).MaxHeight(maksHoyde).AlignLeft().Svg(svg).FitArea();
                     return;
                 }
@@ -447,7 +454,7 @@ public sealed class RapportProfil
                     // Ugyldig SVG: firmanavnet under.
                 }
             }
-            else if (LogoGraatone.Bilde(data) is { } graa)
+            else if (LogoGraatone.Bilde(data, farge) is { } graa)
             {
                 container.MaxWidth(maksBredde).MaxHeight(maksHoyde).AlignLeft().Image(graa).FitArea();
                 return;
@@ -455,15 +462,21 @@ public sealed class RapportProfil
         }
         else if (BrukerItlockLogo)
         {
+            var logo = LogoGraatone.Svg(standardLogo.Svg, farge);
+            if (!slagord)
+            {
+                container.MaxWidth(maksBredde).MaxHeight(maksHoyde).AlignLeft().Svg(SvgImage.FromText(logo)).FitArea();
+                return;
+            }
             container.Width(maksBredde).Column(kol =>
             {
-                kol.Item().Svg(LogoGraatone.Svg(standardLogo.Svg)).FitWidth();
-                kol.Item().PaddingTop(4).Height(8).ScaleToFit().Text("LÅS • BESLAG • ADGANGSKONTROLL").FontSize(7).Bold().FontColor(LogoGraatone.Farge);
+                kol.Item().Svg(logo).FitWidth();
+                kol.Item().PaddingTop(4).Height(8).ScaleToFit().Text("LÅS • BESLAG • ADGANGSKONTROLL").FontSize(7).Bold().FontColor(farge);
             });
             return;
         }
 
-        container.Text(Navn).FontSize(18).Bold().FontColor(LogoGraatone.Farge).LineHeight(1.1f);
+        container.Text(Navn).FontSize(navnStorrelse).Bold().FontColor(farge).LineHeight(1.1f);
     }
 
     public void TegnLogo(IContainer container, PdfLogo standardLogo, float hoyde = 30, bool hoyrestilt = false)

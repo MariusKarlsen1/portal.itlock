@@ -154,12 +154,12 @@ public class TilbudStorPrisPerDorTests
     [Fact]
     public void Logoen_blir_graa_uten_hvit_boks()
     {
-        Assert.Equal("<a fill=\"#C2C8D0\" b=\"#C2C8D0\" c=\"#ffffff\"/>", LogoGraatone.Svg("<a fill=\"#292929\" b=\"#835e41\" c=\"#fff\"/>"));
-        using var bmp = SkiaSharp.SKBitmap.Decode(LogoGraatone.Bilde(LagLogo())!);
+        Assert.Equal("<a fill=\"#C2C8D0\" b=\"#C2C8D0\" c=\"#FFFFFF\"/>", LogoGraatone.Svg("<a fill=\"#292929\" b=\"#835e41\" c=\"#fff\"/>", LogoGraatone.Farge));
+        using var bmp = SkiaSharp.SKBitmap.Decode(LogoGraatone.Bilde(LagLogo(), "#1F4E8C")!);
         Assert.Equal(450, bmp.Width);
         Assert.Equal(0, bmp.GetPixel(320, 5).Alpha);
         Assert.Equal(255, bmp.GetPixel(10, 50).Alpha);
-        Assert.InRange(bmp.GetPixel(400, 50).Alpha, 230, 255);
+        Assert.InRange(bmp.GetPixel(400, 50).Alpha, 180, 230);
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public class TilbudStorPrisPerDorTests
             lerret.DrawRect(50, 25, 100, 50, hvit);
         }
         using var png = SkiaSharp.SKImage.FromBitmap(bmp).Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        using var ut = SkiaSharp.SKBitmap.Decode(LogoGraatone.Bilde(png.ToArray())!);
+        using var ut = SkiaSharp.SKBitmap.Decode(LogoGraatone.Bilde(png.ToArray(), "#1F4E8C")!);
         Assert.Equal(100, ut.Width);
         Assert.Equal(50, ut.Height);
         Assert.Equal(255, ut.GetPixel(50, 25).Alpha);
