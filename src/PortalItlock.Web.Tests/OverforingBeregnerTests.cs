@@ -91,10 +91,38 @@ public class OverforingBeregnerTests
         var rader = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
 
         Assert.Equal(3, rader.Length);
-        Assert.StartsWith("ORDER NO;", rader[0]);
-        Assert.Contains(";10045;Testkunde Bygg AS;", rader[1]);
+        // Nøyaktig overskriftene i Tripletex' eksempelfil, og ingen kundeopplysninger ut over nummeret.
+        Assert.Equal("ORDER NO;ORDER DATE;CUSTOMER NO;DELIVERY DATE;ORDER LINE - DESCRIPTION;ORDER LINE - UNIT PRICE;ORDER LINE - COUNT;ORDER LINE - VAT CODE", rader[0]);
+        Assert.Matches(@"^112;\d{4}-\d\d-\d\d;10045;\d{4}-\d\d-\d\d;", rader[1]);
+        Assert.DoesNotContain("Testkunde", csv);
         Assert.EndsWith(";S50-C iLOQ S50 sylinder;900;2;3", rader[1]);
         Assert.EndsWith(";Montasje;890;1,5;3", rader[2]);
-        Assert.StartsWith("112;;", rader[2]);
+        Assert.StartsWith("112;;;;Montasje", rader[2]);
+    }
+
+    [Fact]
+    public void Importfilen_taaler_minus_spesialtegn_og_linjeskift()
+    {
+        var o = Ordre();
+        o.Bestillingsnummer = "AO-4411";
+        var kunde = new Kunde { Navn = "Testkunde Bygg AS", TripletexKundenummer = "10045" };
+        var csv = TripletexOrdreCsvService.Lag(o, kunde,
+        [
+            new("Dør 1–4; hovedinngang\nplan 2", 1, 1000m),
+            new("Fradrag akonto", 1, -1944.5m),
+        ]);
+        var rader = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal(3, rader.Length);
+        Assert.Contains(";COMMENTS;", rader[0]);
+        Assert.Contains(";AO-4411;", rader[1]);
+        Assert.Contains(";Dør 1–4, hovedinngang plan 2;1000;1;3", rader[1]);
+        Assert.EndsWith(";Fradrag akonto;-1944,5;1;3", rader[2]);
+        Assert.All(rader, r => Assert.Equal(rader[0].Count(t => t == ';'), r.Count(t => t == ';')));
+
+        var fil = TripletexOrdreCsvService.TilFil(csv);
+        Assert.Equal((byte)'O', fil[0]);
+        Assert.Contains((byte)0xF8, fil);
+        Assert.DoesNotContain((byte)'?', fil);
     }
 }

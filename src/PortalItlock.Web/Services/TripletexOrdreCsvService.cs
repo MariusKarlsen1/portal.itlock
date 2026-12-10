@@ -12,8 +12,6 @@ public class TripletexOrdreCsvService(ApplicationDbContext db)
     // tilsvarer kode "3". Sjekk MVA-kodeoversikten i Tripletex hvis dette ikke stemmer for din bedrift.
     private const string MvaKode25Prosent = "3";
 
-    private static readonly CultureInfo NorskKultur = CultureInfo.GetCultureInfo("nb-NO");
-
     public async Task<(byte[]? Data, string? Feil)> GenerateAsync(int tilbudId)
     {
         var tilbud = await db.Tilbud
@@ -52,54 +50,16 @@ public class TripletexOrdreCsvService(ApplicationDbContext db)
             return (null, "Tilbudet har ingen varer eller montasjekost levert av itlock å eksportere.");
         }
 
-        var sb = new StringBuilder();
-        sb.Append(string.Join(';',
-            "ORDER NO", "ORDER DATE", "DELIVERY DATE", "CUSTOMER NO", "CUSTOMER NAME", "CUSTOMER EMAIL", "CUSTOMER PHONE",
-            "POSTAL ADDR - LINE 1", "POSTAL ADDR - POSTAL NO", "POSTAL ADDR - CITY",
-            "ORDER LINE - DESCRIPTION", "ORDER LINE - UNIT PRICE", "ORDER LINE - COUNT", "ORDER LINE - VAT CODE"));
-        sb.Append("\r\n");
-
-        var orderNo = tilbud.Id.ToString(CultureInfo.InvariantCulture);
-        var orderDate = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         // Normal leveringstid for itlock er 4-5 uker (jf. standard tilbudsforside) - brukes som forslag,
         // juster gjerne i Tripletex sitt importvindu før du bekrefter.
-        var deliveryDate = DateTime.Today.AddDays(28).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var forsteRad = true;
-
-        void SkrivRad(string beskrivelse, decimal enhetspris, int antall)
-        {
-            string[] felter = forsteRad
-                ?
-                [
-                    orderNo, orderDate, deliveryDate, kunde.TripletexKundenummer!, kunde.Navn, kunde.Epost ?? "", kunde.Telefon ?? "",
-                    kunde.Adresse ?? "", kunde.Postnr ?? "", kunde.Sted ?? "",
-                    beskrivelse, enhetspris.ToString("0.##", NorskKultur), antall.ToString(CultureInfo.InvariantCulture), MvaKode25Prosent
-                ]
-                :
-                [
-                    orderNo, "", "", "", "", "", "",
-                    "", "", "",
-                    beskrivelse, enhetspris.ToString("0.##", NorskKultur), antall.ToString(CultureInfo.InvariantCulture), MvaKode25Prosent
-                ];
-
-            sb.Append(string.Join(';', felter.Select(CsvFelt)));
-            sb.Append("\r\n");
-            forsteRad = false;
-        }
-
-        foreach (var l in linjer)
-        {
-            SkrivRad(l.Navn, l.Utpris, l.Antall);
-        }
-
+        var rader = linjer.Select(l => (l.Navn, l.Utpris, (decimal)l.Antall)).ToList();
         if (montasjekost > 0)
         {
-            SkrivRad("Montasje", montasjekost, 1);
+            rader.Add(("Montasje", montasjekost, 1));
         }
 
-        var bom = new byte[] { 0xEF, 0xBB, 0xBF };
-        var tekst = Encoding.UTF8.GetBytes(sb.ToString());
-        return ([.. bom, .. tekst], null);
+        var csv = Bygg(tilbud.Id, DateTime.Today, DateTime.Today.AddDays(28), kunde.TripletexKundenummer, null, null, rader);
+        return (TilFil(csv), null);
     }
 
     // Importfil for en arbeidsordre: nøyaktig de samme linjene som
@@ -128,6 +88,11 @@ public class TripletexOrdreCsvService(ApplicationDbContext db)
             return (null, "Arbeidsordren har ingen kunde. Velg kunde under Rediger først.");
         }
 
+        if (string.IsNullOrWhiteSpace(kunde.TripletexKundenummer))
+        {
+            return (null, $"Kunden «{kunde.Navn}» mangler kundenummer fra Tripletex. Legg det inn på kundekortet under Rediger, og prøv igjen.");
+        }
+
         var koder = await db.PrisKoder.AsNoTracking().ToListAsync(ct);
         var tidligere = type == TripletexOverforingsType.Sluttfaktura
             ? await OverforingBeregner.TidligereAkontoerAsync(db, ordre, ct)
@@ -145,51 +110,67 @@ public class TripletexOrdreCsvService(ApplicationDbContext db)
         return (Lag(ordre, kunde, linjer), null);
     }
 
+    // Prisen er etter rabatt, og varenummeret står først i teksten. Kolonnen
+    // ORDER LINE - PROD NO brukes ikke, for da oppretter Tripletex varer som mangler.
     public static string Lag(Arbeidsordre ordre, Kunde kunde, IReadOnlyList<TripletexService.OrdreLinjeInput> linjer)
     {
-        var sb = new StringBuilder();
-        sb.Append(string.Join(';',
-            "ORDER NO", "ORDER DATE", "DELIVERY DATE", "CUSTOMER NO", "CUSTOMER NAME", "CUSTOMER EMAIL", "CUSTOMER PHONE",
-            "POSTAL ADDR - LINE 1", "POSTAL ADDR - POSTAL NO", "POSTAL ADDR - CITY",
-            "ORDER LINE - DESCRIPTION", "ORDER LINE - UNIT PRICE", "ORDER LINE - COUNT", "ORDER LINE - VAT CODE"));
-        sb.Append("\r\n");
+        var dato = ordre.FullfortDato ?? DateTime.Today;
+        return Bygg(ordre.Id, dato, dato, kunde.TripletexKundenummer ?? "",
+            ArbeidsordreOkonomiBeregner.OrdreReferanse(ordre), ArbeidsordreOkonomiBeregner.KommentarTilKunde(ordre),
+            linjer.Select(l => (
+                string.IsNullOrWhiteSpace(l.Varenummer) ? l.Beskrivelse : $"{l.Varenummer} {l.Beskrivelse}",
+                Math.Round(l.EnhetsprisEksMva * (1 - l.RabattProsent / 100m), 2),
+                l.Antall)).ToList());
+    }
 
-        var orderNo = ordre.Id.ToString(CultureInfo.InvariantCulture);
-        var dato = (ordre.FullfortDato ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var forste = true;
-        foreach (var l in linjer)
+    // Tripletex' eksempelfil for ordreimport: disse kolonnene, i denne rekkefølgen.
+    // Ordreopplysningene står bare på første linje. Navn, adresse og e-post tas
+    // ikke med, for da overskriver importen kunden i Tripletex.
+    private static string Bygg(int ordreNr, DateTime ordreDato, DateTime leveringsDato, string kundenummer,
+        string? referanse, string? kommentar, IReadOnlyList<(string Tekst, decimal Pris, decimal Antall)> linjer)
+    {
+        var kolonner = new List<(string Navn, string? Verdi)>
         {
-            // Importen har ingen egen rabattkolonne, så rabatten ligger i prisen.
-            // Varenummeret står først i teksten.
-            var pris = Math.Round(l.EnhetsprisEksMva * (1 - l.RabattProsent / 100m), 2);
-            var tekst = string.IsNullOrWhiteSpace(l.Varenummer) ? l.Beskrivelse : $"{l.Varenummer} {l.Beskrivelse}";
-            string[] felter = forste
-                ?
-                [
-                    orderNo, dato, dato, kunde.TripletexKundenummer ?? "", kunde.Navn, kunde.Epost ?? "", kunde.Telefon ?? "",
-                    kunde.Adresse ?? "", kunde.Postnr ?? "", kunde.Sted ?? "",
-                    tekst, pris.ToString("0.##", NorskKultur), l.Antall.ToString("0.##", NorskKultur), MvaKode25Prosent
-                ]
-                :
-                [
-                    orderNo, "", "", "", "", "", "", "", "", "",
-                    tekst, pris.ToString("0.##", NorskKultur), l.Antall.ToString("0.##", NorskKultur), MvaKode25Prosent
-                ];
-            sb.Append(string.Join(';', felter.Select(CsvFelt)));
-            sb.Append("\r\n");
-            forste = false;
+            ("ORDER NO", ordreNr.ToString(CultureInfo.InvariantCulture)),
+            ("ORDER DATE", ordreDato.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ("CUSTOMER NO", kundenummer.Trim()),
+            ("DELIVERY DATE", leveringsDato.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+        };
+        // Tas bare med når de er fylt ut, ellers er filen helt lik eksempelet.
+        if (!string.IsNullOrWhiteSpace(referanse))
+        {
+            kolonner.Add(("REFERENCE NO", referanse));
+        }
+        if (!string.IsNullOrWhiteSpace(kommentar))
+        {
+            kolonner.Add(("COMMENTS", kommentar));
         }
 
+        var sb = new StringBuilder();
+        void Rad(IEnumerable<string?> felter) => sb.Append(string.Join(';', felter.Select(f => CsvFelt(f ?? "")))).Append("\r\n");
+
+        Rad([.. kolonner.Select(k => k.Navn), "ORDER LINE - DESCRIPTION", "ORDER LINE - UNIT PRICE", "ORDER LINE - COUNT", "ORDER LINE - VAT CODE"]);
+        for (var i = 0; i < linjer.Count; i++)
+        {
+            var l = linjer[i];
+            Rad([.. kolonner.Select((k, nr) => i == 0 || nr == 0 ? k.Verdi : ""), l.Tekst, Tall(l.Pris), Tall(l.Antall), MvaKode25Prosent]);
+        }
         return sb.ToString();
     }
 
+    // Komma som desimaltegn, men vanlig minustegn (nb-NO gir «−», som ikke leses som minus).
+    private static string Tall(decimal verdi) => verdi.ToString("0.##", CultureInfo.InvariantCulture).Replace('.', ',');
+
+    // Som en CSV lagret fra norsk Excel: ANSI uten BOM. Med BOM foran blir den første
+    // overskriften feil, og «ORDER NO» kan mangle ved import.
+    public static byte[] TilFil(string csv) => Encoding.Latin1.GetBytes(csv
+        .Replace('–', '-').Replace('—', '-').Replace('−', '-').Replace('’', '\'').Replace('‘', '\'')
+        .Replace('“', '\'').Replace('”', '\'').Replace("…", "...").Replace('•', '-').Replace("€", "EUR"));
+
     private static string CsvFelt(string verdi)
     {
-        if (verdi.Contains(';') || verdi.Contains('"') || verdi.Contains('\n'))
-        {
-            return $"\"{verdi.Replace("\"", "\"\"")}\"";
-        }
-
-        return verdi;
+        // Ett felt er alltid én linje uten semikolon, så kolonnene ikke forskyves.
+        verdi = verdi.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ').Replace(';', ',').Trim();
+        return verdi.Contains('"') ? $"\"{verdi.Replace("\"", "\"\"")}\"" : verdi;
     }
 }
