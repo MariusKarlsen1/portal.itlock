@@ -13,6 +13,14 @@ window.servicerundeTilDor = function () {
     }
 };
 
+// Ruller bare så langt som trengs for at hele elementet skal synes.
+window.scrollTilSynlig = function (id) {
+    var el = document.getElementById(id);
+    if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+};
+
 window.scrollTilElement = function (id) {
     var el = document.getElementById(id);
     if (el) {
