@@ -80,4 +80,31 @@ public class TilbudStorPrisPerDorTests
         Assert.EndsWith("0 feilet.", sjekk[0]);
         Assert.Single(sjekk);
     }
+
+    // Produktsammendrag med «Vis rabatt»: rabatten og montasjen skal med både med og uten enhetspris.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sammendrag_med_rabatt_og_montasje(bool visEnhetspris)
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
+        db.Database.EnsureCreated();
+        var p = new Prosjekt { Navn = "Testbygg", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Testkunde AS" } };
+        var t = new Tilbud { Prosjekt = p, Tittel = "Lås og beslag", SummerAlleBeslag = true, VisEnhetspris = visEnhetspris, VisRabattIPdf = true, Montasjekost = 8800 };
+        t.Linjer.Add(new TilbudLinje { Navn = "Låskasse", Utpris = 900, Antall = 4, RabattProsent = 10, LevertAv = LevertAv.F, Rekkefolge = 0 });
+        t.Linjer.Add(new TilbudLinje { Navn = "Sylinder", Utpris = 700, Antall = 2, LevertAv = LevertAv.F, Rekkefolge = 1 });
+        db.Tilbud.Add(t);
+        await db.SaveChangesAsync();
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        await File.WriteAllTextAsync(Path.Combine(webRoot, "itlock-logo.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>");
+        var pdf = await new TilbudPdfService(db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(t.Id);
+
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut) File.WriteAllBytes(Path.Combine(ut, $"rabatt-{visEnhetspris}.pdf"), pdf!);
+    }
 }

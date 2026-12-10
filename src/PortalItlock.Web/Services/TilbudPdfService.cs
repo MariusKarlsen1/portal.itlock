@@ -585,7 +585,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         var visLevering = linjer.Any(l => l.LevertAv != LevertAv.F);
         var visOverflate = linjer.Any(l => !string.IsNullOrWhiteSpace(l.Component?.Overflate));
         var totaltAntallKolonner = (visVarenummer ? 1 : 0) + 1 + 1 + (visOverflate ? 1 : 0) + 1 + (visLevering ? 1 : 0)
-            + (tilbud.VisEnhetspris ? (visRabatt ? 1 : 0) + 2 : 0);
+            + (visRabatt ? 1 : 0) + (tilbud.VisEnhetspris ? 2 : 0);
 
         col.Item().Text("Produktsammendrag").FontSize(16).Bold().FontColor(Ink);
 
@@ -608,14 +608,15 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 {
                     columns.RelativeColumn(1f);
                 }
+                // «Vis rabatt» gjelder også når enhetsprisene er skjult.
+                if (visRabatt)
+                {
+                    columns.RelativeColumn(1f);
+                }
                 if (tilbud.VisEnhetspris)
                 {
-                    if (visRabatt)
-                    {
-                        columns.RelativeColumn(1f);
-                    }
-                    columns.RelativeColumn(1.5f);
-                    columns.RelativeColumn(1.5f);
+                    columns.RelativeColumn(2.2f); // plass til «117 600,00 kr» på én linje
+                    columns.RelativeColumn(2.2f);
                 }
             });
 
@@ -638,12 +639,12 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 {
                     Hode().Text("Lev.").FontSize(8).Bold().FontColor(Ink);
                 }
+                if (visRabatt)
+                {
+                    Hode().AlignRight().Text("Rabatt").FontSize(8).Bold().FontColor(Ink);
+                }
                 if (tilbud.VisEnhetspris)
                 {
-                    if (visRabatt)
-                    {
-                        Hode().Text("Rabatt").FontSize(8).Bold().FontColor(Ink);
-                    }
                     Hode().AlignRight().Text("Pris").FontSize(8).Bold().FontColor(Ink);
                     Hode().AlignRight().Text("Totalt").FontSize(8).Bold().FontColor(Ink);
                 }
@@ -766,84 +767,66 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                     delsum += l.Utpris * l.Antall;
                     delsumVarer++;
                 }
+                if (visRabatt)
+                {
+                    Rad().AlignRight().Text(rabattFor(l) > 0 ? $"{rabattFor(l).ToString("0.#", Kultur)} %" : "–");
+                }
                 if (tilbud.VisEnhetspris)
                 {
                     var visPrisPaLinje = l.LevertAv == LevertAv.F;
-                    if (visRabatt)
-                    {
-                        Rad().Text(rabattFor(l) > 0 ? $"{rabattFor(l).ToString("0.#", Kultur)} %" : "-");
-                    }
                     Rad().AlignRight().Text(visPrisPaLinje ? FormatKr(l.Utpris) : "–");
                     Rad().AlignRight().Text(visPrisPaLinje ? FormatKr(l.Utpris * l.Antall) : "–");
                 }
             }
             SkrivDelsum();
 
-            // Montering som egen linje nederst i sammendraget, eller én linje
-            // per kode (arbeid, kjøring, småmateriell osv.) når det er valgt.
-            // Uten enhetspriser vises ingen beløp per linje – heller ikke montering.
-            if (montasjekost > 0 && tilbud.VisEnhetspris)
+            // Montering nederst i sammendraget som en vanlig linje med antall 1, eller én
+            // linje per kode (arbeid, kjøring, småmateriell osv.) når det er valgt. Timer, km
+            // og timepris på kodene er interne og vises ikke for kunden. Uten enhetspriser
+            // står linjen uten beløp.
+            void MontRad(string kode, string navn, decimal belop)
             {
-                IContainer Mont(uint span = 1) => table.Cell().ColumnSpan(span)
-                    .BorderBottom(0.5f).BorderColor(SandBorder).PaddingVertical(5).PaddingHorizontal(6);
+                IContainer Mont() => table.Cell().BorderBottom(0.5f).BorderColor(SandBorder).PaddingVertical(5).PaddingHorizontal(6);
 
-                void MontRad(string tekst, decimal belop)
+                if (visVarenummer)
                 {
-                    if (tilbud.VisEnhetspris)
-                    {
-                        Mont((uint)(totaltAntallKolonner - 1)).Text(tekst);
-                        Mont().AlignRight().Text(FormatKr(belop));
-                    }
-                    else
-                    {
-                        Mont((uint)totaltAntallKolonner).Row(r =>
-                        {
-                            r.RelativeItem().Text(tekst);
-                            r.AutoItem().Text(FormatKr(belop));
-                        });
-                    }
+                    Mont().Text(kode);
                 }
+                Mont().Text(navn);
+                Mont().Text("");
+                if (visOverflate)
+                {
+                    Mont().Text("");
+                }
+                Mont().Text("1");
+                if (visLevering)
+                {
+                    Mont().Text("");
+                }
+                if (visRabatt)
+                {
+                    Mont().AlignRight().Text("–");
+                }
+                if (tilbud.VisEnhetspris)
+                {
+                    Mont().AlignRight().Text(FormatKr(belop));
+                    Mont().AlignRight().Text(FormatKr(belop));
+                }
+            }
 
+            if (montasjekost > 0)
+            {
                 if (kodeRader.Count > 0)
                 {
-                    // Som en vanlig varelinje: koden (Tripletex-varenummeret),
-                    // navnet, antall 1 og summen. Timer, km og timepris er
-                    // interne og vises ikke for kunden.
                     foreach (var (kode, navn, belop) in kodeRader)
                     {
-                        if (!tilbud.VisEnhetspris)
-                        {
-                            MontRad(visVarenummer ? $"{kode}  {navn}" : navn, belop);
-                            continue;
-                        }
-
-                        if (visVarenummer)
-                        {
-                            Mont().Text(kode);
-                        }
-                        Mont().Text(navn);
-                        Mont().Text("");
-                        if (visOverflate)
-                        {
-                            Mont().Text("");
-                        }
-                        Mont().Text("1");
-                        if (visLevering)
-                        {
-                            Mont().Text("");
-                        }
-                        if (visRabatt)
-                        {
-                            Mont().Text("-");
-                        }
-                        Mont().AlignRight().Text(FormatKr(belop));
-                        Mont().AlignRight().Text(FormatKr(belop));
+                        MontRad(kode, navn, belop);
                     }
                 }
                 else
                 {
                     var navn = tilbud.BrukerKodelinjer ? "Montering og tillegg" : "Montering og igangsetting";
-                    MontRad(monteringTimer > 0 && !tilbud.BrukerKodelinjer ? $"{navn} ({monteringTimer.ToString("0.#", Kultur)} t)" : navn, montasjekost);
+                    MontRad("", monteringTimer > 0 && !tilbud.BrukerKodelinjer ? $"{navn} ({monteringTimer.ToString("0.#", Kultur)} t)" : navn, montasjekost);
                 }
             }
         });
