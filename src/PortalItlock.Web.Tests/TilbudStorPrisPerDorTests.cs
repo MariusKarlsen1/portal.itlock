@@ -129,7 +129,7 @@ public class TilbudStorPrisPerDorTests
         await File.WriteAllTextAsync(Path.Combine(webRoot, "itlock-logo.svg"),
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 312 98\"><rect width=\"200\" height=\"98\" fill=\"#292927\"/><circle cx=\"256\" cy=\"49\" r=\"49\" fill=\"#835e41\"/></svg>");
         byte[]? logo = hvilken switch { "png" => LagLogo(), "feil" => [1, 2, 3], _ => null };
-        var tenant = new FastTenant { Current = hvilken == "standard" ? null : new Tenant { Id = 1, Navn = "Testfirma AS", ConnectionString = "", LogoData = logo, LogoContentType = "image/png" } };
+        var tenant = new FastTenant { Current = hvilken == "standard" ? new Tenant { Id = 1, Navn = "itlock AS", ConnectionString = "", ErStandard = true } : new Tenant { Id = 1, Navn = "Testfirma AS", ConnectionString = "", LogoData = logo, LogoContentType = "image/png" } };
         var pdf = await new TilbudPdfService(db, new PdfLogo(new TestMiljo(webRoot)), tenant).GenerateAsync(t.Id);
 
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
@@ -160,5 +160,37 @@ public class TilbudStorPrisPerDorTests
         Assert.Equal(0, bmp.GetPixel(320, 5).Alpha);
         Assert.Equal(255, bmp.GetPixel(10, 50).Alpha);
         Assert.InRange(bmp.GetPixel(400, 50).Alpha, 120, 200);
+    }
+
+    [Fact]
+    public void Bare_itlock_selv_faar_itlock_logoen()
+    {
+        static Tenant Org(bool standard, byte[]? logo = null) => new() { Id = 2, Navn = "Annet firma AS", ConnectionString = "", ErStandard = standard, LogoData = logo };
+        Assert.True(RapportProfil.Fra(Org(true)).BrukerItlockLogo);
+        Assert.False(RapportProfil.Fra(Org(true, LagLogo())).BrukerItlockLogo);
+        Assert.False(RapportProfil.Fra(Org(false)).BrukerItlockLogo);
+        Assert.False(RapportProfil.Fra(Org(false, [1, 2, 3])).BrukerItlockLogo);
+        Assert.False(RapportProfil.Fra(null).BrukerItlockLogo);
+        Assert.Equal("Annet firma AS", RapportProfil.Fra(Org(false)).Navn);
+    }
+
+    // Hvit logo på mørk boks, og hvit logo på gjennomsiktig: begge skal bli mørke og synlige.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Lys_logo_blir_synlig(bool morkBoks)
+    {
+        using var bmp = new SkiaSharp.SKBitmap(200, 100);
+        using (var lerret = new SkiaSharp.SKCanvas(bmp))
+        {
+            lerret.Clear(morkBoks ? SkiaSharp.SKColors.Black : SkiaSharp.SKColors.Transparent);
+            using var hvit = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.White };
+            lerret.DrawRect(50, 25, 100, 50, hvit);
+        }
+        using var png = SkiaSharp.SKImage.FromBitmap(bmp).Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        using var ut = SkiaSharp.SKBitmap.Decode(LogoGraatone.Bilde(png.ToArray())!);
+        Assert.Equal(100, ut.Width);
+        Assert.Equal(50, ut.Height);
+        Assert.Equal(255, ut.GetPixel(50, 25).Alpha);
     }
 }

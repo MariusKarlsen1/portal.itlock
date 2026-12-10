@@ -422,8 +422,12 @@ public sealed class RapportProfil
         };
     }
 
-    // Logoen i svart og grått, i full bredde (tilbudsforsiden). Uten logo, eller når den
-    // ikke kan leses, står firmanavnet i organisasjonens farge.
+    // itlock-logoen som følger med portalen er bare itlock sin egen (standardorganisasjonen).
+    // Alle andre får logoen de selv har lastet opp, eller firmanavnet sitt.
+    public bool BrukerItlockLogo => Tenant is { ErStandard: true, LogoData: null or { Length: 0 } };
+
+    // Organisasjonens egen logo i svart og grått, i full bredde (tilbudsforsiden). Uten logo,
+    // eller når den ikke kan leses, står firmanavnet.
     public void TegnLogoGraa(IContainer container, PdfLogo standardLogo)
     {
         const float maksHoyde = 70;
@@ -448,7 +452,7 @@ public sealed class RapportProfil
                 return;
             }
         }
-        else if (Tenant is null || Tenant.ErStandard)
+        else if (BrukerItlockLogo)
         {
             container.Column(kol =>
             {
@@ -458,7 +462,7 @@ public sealed class RapportProfil
             return;
         }
 
-        container.Text(Navn).FontSize(18).Bold().FontColor(Aksent).LineHeight(1.1f);
+        container.Text(Navn).FontSize(18).Bold().FontColor("#292927").LineHeight(1.1f);
     }
 
     public void TegnLogo(IContainer container, PdfLogo standardLogo, float hoyde = 30, bool hoyrestilt = false)

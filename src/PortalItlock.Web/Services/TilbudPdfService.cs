@@ -376,7 +376,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         var kontaktNavn = prosjektleder?.Navn ?? (org.ErStandard ? FirmaInfo.Kontaktperson : null);
         var kontaktEpost = prosjektleder?.Epost ?? org.Epost;
         // Mottakeren under «Til»: prosjektets kunde (som før), en annen kunde,
-        // fritekst eller ingen. «Att:» med kontaktperson hører bare til prosjektets kunde.
+        // fritekst eller ingen. «v/» med kontaktperson hører bare til prosjektets kunde.
         var kunde = tilbud.PdfMottaker switch
         {
             TilbudMottaker.Kunde => tilbud.Prosjekt?.Kunde,
@@ -461,7 +461,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         void MidtEtikett(ColumnDescriptor c, string tekst) =>
                             c.Item().Text(tekst.ToUpperInvariant()).FontSize(7f).Bold().FontColor(org.Aksent).LetterSpacing(0.08f).AlignCenter();
 
-                        MidtEtikett(kol, $"{dokumentTittel} {tilbudsnummer}");
+                        kol.Item().Text($"{dokumentTittel} {tilbudsnummer}").FontSize(13).Bold().FontColor(org.Aksent).AlignCenter();
                         kol.Item().PaddingTop(6).Text(tilbud.Tittel).FontSize(30).Bold().LineHeight(1.15f).AlignCenter();
                         // Prosjektnavnet vises bare når det ikke er det samme som tittelen.
                         if (tilbud.Prosjekt?.Navn is { } prosjektNavn
@@ -486,7 +486,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                                 }
                                 if (!string.IsNullOrWhiteSpace(attNavn))
                                 {
-                                    Midt(til, string.Join(" · ", new[] { $"Att: {attNavn}", tilbud.KontaktpersonTelefon }.Where(s => !string.IsNullOrWhiteSpace(s))), 10, dempet: true);
+                                    Midt(til, string.Join(" · ", new[] { $"v/ {attNavn}", tilbud.KontaktpersonTelefon }.Where(s => !string.IsNullOrWhiteSpace(s))), 10, dempet: true);
                                 }
                             });
                         }
