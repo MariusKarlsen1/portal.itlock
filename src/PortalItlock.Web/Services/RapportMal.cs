@@ -426,11 +426,12 @@ public sealed class RapportProfil
     // Alle andre får logoen de selv har lastet opp, eller firmanavnet sitt.
     public bool BrukerItlockLogo => Tenant is { ErStandard: true, LogoData: null or { Length: 0 } };
 
-    // Organisasjonens egen logo i svart og grått, i full bredde (tilbudsforsiden). Uten logo,
+    // Organisasjonens egen logo i grått (tilbudsforsiden). Uten logo,
     // eller når den ikke kan leses, står firmanavnet.
     public void TegnLogoGraa(IContainer container, PdfLogo standardLogo)
     {
-        const float maksHoyde = 70;
+        const float maksHoyde = 56;
+        const float maksBredde = 95;
         if (Tenant?.LogoData is { Length: > 0 } data)
         {
             if ((Tenant.LogoContentType ?? "").Contains("svg", StringComparison.OrdinalIgnoreCase))
@@ -438,7 +439,7 @@ public sealed class RapportProfil
                 try
                 {
                     var svg = SvgImage.FromText(LogoGraatone.Svg(System.Text.Encoding.UTF8.GetString(data)));
-                    container.MaxHeight(maksHoyde).AlignLeft().Svg(svg).FitArea();
+                    container.MaxWidth(maksBredde).MaxHeight(maksHoyde).AlignLeft().Svg(svg).FitArea();
                     return;
                 }
                 catch (Exception)
@@ -448,21 +449,21 @@ public sealed class RapportProfil
             }
             else if (LogoGraatone.Bilde(data) is { } graa)
             {
-                container.MaxHeight(maksHoyde).AlignLeft().Image(graa).FitArea();
+                container.MaxWidth(maksBredde).MaxHeight(maksHoyde).AlignLeft().Image(graa).FitArea();
                 return;
             }
         }
         else if (BrukerItlockLogo)
         {
-            container.Column(kol =>
+            container.Width(maksBredde).Column(kol =>
             {
                 kol.Item().Svg(LogoGraatone.Svg(standardLogo.Svg)).FitWidth();
-                kol.Item().PaddingTop(5).Height(9).ScaleToFit().Text("LÅS • BESLAG • ADGANGSKONTROLL").FontSize(7).Bold().FontColor("#292927");
+                kol.Item().PaddingTop(4).Height(8).ScaleToFit().Text("LÅS • BESLAG • ADGANGSKONTROLL").FontSize(7).Bold().FontColor(LogoGraatone.Farge);
             });
             return;
         }
 
-        container.Text(Navn).FontSize(18).Bold().FontColor("#292927").LineHeight(1.1f);
+        container.Text(Navn).FontSize(18).Bold().FontColor(LogoGraatone.Farge).LineHeight(1.1f);
     }
 
     public void TegnLogo(IContainer container, PdfLogo standardLogo, float hoyde = 30, bool hoyrestilt = false)

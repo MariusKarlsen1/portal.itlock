@@ -154,12 +154,12 @@ public class TilbudStorPrisPerDorTests
     [Fact]
     public void Logoen_blir_graa_uten_hvit_boks()
     {
-        Assert.Equal("<a fill=\"#292929\" b=\"#666666\" c=\"#ffffff\"/>", LogoGraatone.Svg("<a fill=\"#292929\" b=\"#835e41\" c=\"#fff\"/>"));
+        Assert.Equal("<a fill=\"#C2C8D0\" b=\"#C2C8D0\" c=\"#ffffff\"/>", LogoGraatone.Svg("<a fill=\"#292929\" b=\"#835e41\" c=\"#fff\"/>"));
         using var bmp = SkiaSharp.SKBitmap.Decode(LogoGraatone.Bilde(LagLogo())!);
         Assert.Equal(450, bmp.Width);
         Assert.Equal(0, bmp.GetPixel(320, 5).Alpha);
         Assert.Equal(255, bmp.GetPixel(10, 50).Alpha);
-        Assert.InRange(bmp.GetPixel(400, 50).Alpha, 120, 200);
+        Assert.InRange(bmp.GetPixel(400, 50).Alpha, 230, 255);
     }
 
     [Fact]
@@ -192,5 +192,22 @@ public class TilbudStorPrisPerDorTests
         Assert.Equal(100, ut.Width);
         Assert.Equal(50, ut.Height);
         Assert.Equal(255, ut.GetPixel(50, 25).Alpha);
+    }
+
+    [Fact]
+    public void Kontaktperson_er_den_som_opprettet_tilbudet()
+    {
+        var itlock = RapportProfil.Fra(new Tenant { Id = 1, Navn = "itlock AS", ConnectionString = "", ErStandard = true, Epost = "post@test.invalid" });
+        var annet = RapportProfil.Fra(new Tenant { Id = 2, Navn = "Annet AS", ConnectionString = "", Epost = "post@annet.invalid" });
+        var ola = new Bruker { Navn = "Ola Nordmann", Epost = "ola@test.invalid" };
+        var kari = new Bruker { Navn = "Kari Nordmann", Epost = "kari@test.invalid" };
+        var skjult = new Bruker { Navn = "Skjult", Epost = "skjult@test.invalid", ErSkjult = true };
+        var leder = new Bruker { Navn = FirmaInfo.Kontaktperson, Epost = "post@test.invalid" };
+
+        Assert.Equal(("Ola Nordmann", "ola@test.invalid"), TilbudPdfService.Kontaktperson(itlock, ola, kari));
+        Assert.Equal(("Kari Nordmann", "kari@test.invalid"), TilbudPdfService.Kontaktperson(annet, skjult, kari));
+        Assert.Equal((FirmaInfo.Kontaktperson, FirmaInfo.Epost), TilbudPdfService.Kontaktperson(itlock, leder, null));
+        Assert.Equal((FirmaInfo.Kontaktperson, FirmaInfo.Epost), TilbudPdfService.Kontaktperson(itlock, null, null));
+        Assert.Equal((null, "post@annet.invalid"), TilbudPdfService.Kontaktperson(annet, skjult, null));
     }
 }

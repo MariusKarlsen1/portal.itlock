@@ -4,10 +4,13 @@ using SkiaSharp;
 
 namespace PortalItlock.Web.Services;
 
-// Logoer i svart og grått, til tilbudsforsiden.
+// Logoer i samme grå som prikkene på tilbudsforsiden. Alt som er mørkere, blir den fargen.
 public static partial class LogoGraatone
 {
     private const int MaksBredde = 900;
+    public const string Farge = "#C2C8D0";
+    private static readonly SKColor Blekk = SKColor.Parse(Farge);
+    private const int Morkest = 199; // lysheten til Farge
 
     [GeneratedRegex("#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])")]
     private static partial Regex Hex();
@@ -23,7 +26,7 @@ public static partial class LogoGraatone
         return Hex().Replace(svg, m =>
         {
             var v = Graa(m.Value);
-            return bareLys ? "#292927" : $"#{v:x2}{v:x2}{v:x2}";
+            return bareLys || v <= Morkest ? Farge : $"#{v:x2}{v:x2}{v:x2}";
         });
     }
 
@@ -38,7 +41,7 @@ public static partial class LogoGraatone
         return (int)Math.Round(Lyshet(Del(0), Del(2), Del(4)));
     }
 
-    // Et bilde gjort om til svart «blekk»: jo mørkere piksel, jo tettere. Hvit bakgrunn
+    // Et bilde gjort om til grått «blekk»: jo mørkere piksel, jo tettere. Hvit bakgrunn
     // blir gjennomsiktig, så logoen ikke får en hvit boks rundt seg på den grå kolonnen.
     // Logoer laget for mørk bakgrunn (mørk boks, eller hvit på gjennomsiktig) snus, så de også
     // blir mørke på lyst. Tomme kanter skjæres bort. Null når bildet ikke kan leses.
@@ -84,7 +87,7 @@ public static partial class LogoGraatone
                         x1 = Math.Max(x1, x);
                         y1 = Math.Max(y1, y);
                     }
-                    bilde.SetPixel(x, y, new SKColor(0x29, 0x29, 0x27, (byte)tetthet));
+                    bilde.SetPixel(x, y, new SKColor(Blekk.Red, Blekk.Green, Blekk.Blue, (byte)Math.Min(255, tetthet * 255 / (255 - Morkest))));
                 }
             }
             var heleFlaten = bareLys && Enumerable.Range(0, b).All(x => bilde.GetPixel(x, 0).Alpha > 200);

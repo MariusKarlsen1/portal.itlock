@@ -23,9 +23,24 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
     private static readonly Color ForsideGra = Color.FromHex("#EFF1F4");
     private static readonly string ForsidePrikker = LagForsidePrikker();
 
+    // Plattformeierens skjulte bruker vises aldri for kunder. For itlock selv brukes den
+    // personlige e-posten i stedet for fellesadressen når kontaktpersonen er daglig leder.
+    public static (string? Navn, string? Epost) Kontaktperson(RapportProfil org, Bruker? oppretter, Bruker? prosjektleder)
+    {
+        static bool Synlig(Bruker? b) => b is { ErSkjult: false } && !EpostHjelper.ErLik(b.Epost, FirmaInfo.EierEpost);
+        var person = Synlig(oppretter) ? oppretter : Synlig(prosjektleder) ? prosjektleder : null;
+        var navn = person?.Navn ?? (org.ErStandard ? FirmaInfo.Kontaktperson : null);
+        var epost = person?.Epost ?? org.Epost;
+        if (org.ErStandard && navn == FirmaInfo.Kontaktperson && (person is null || EpostHjelper.ErLik(epost, org.Epost)))
+        {
+            epost = FirmaInfo.Epost;
+        }
+        return (navn, epost);
+    }
+
     private static string LagForsidePrikker()
     {
-        var svg = new System.Text.StringBuilder("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"842\" viewBox=\"0 0 160 842\"><g fill=\"#C2C8D0\">");
+        var svg = new System.Text.StringBuilder($"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"842\" viewBox=\"0 0 160 842\"><g fill=\"{LogoGraatone.Farge}\">");
         for (var y = 230.0; y <= 638; y += 13.5)
         {
             for (var x = 8.0; x <= 158; x += 13.5)
@@ -372,9 +387,11 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         var org = RapportProfil.Fra(tenantContext.Current);
         var dokumentTittel = tilbud.Type switch { Models.TilbudType.Endringsmelding => "Endringsmelding", Models.TilbudType.Opsjon => "Opsjoner", _ => "Tilbud" };
         var tilbudsnummer = $"T-{tilbud.OpprettetDato.Year}-{tilbud.Id:000}";
-        var prosjektleder = tilbud.Prosjekt?.Prosjektleder;
-        var kontaktNavn = prosjektleder?.Navn ?? (org.ErStandard ? FirmaInfo.Kontaktperson : null);
-        var kontaktEpost = prosjektleder?.Epost ?? org.Epost;
+        // Kontaktpersonen er den som opprettet tilbudet. Er det ukjent, prosjektlederen.
+        var oppretter = tilbud.OpprettetAvBrukerId is int opprettetAv
+            ? await db.Brukere.AsNoTracking().FirstOrDefaultAsync(b => b.Id == opprettetAv && b.Aktiv && b.SlettetDato == null)
+            : null;
+        var (kontaktNavn, kontaktEpost) = Kontaktperson(org, oppretter, tilbud.Prosjekt?.Prosjektleder);
         // Mottakeren under «Til»: prosjektets kunde (som før), en annen kunde,
         // fritekst eller ingen. «v/» med kontaktperson hører bare til prosjektets kunde.
         var kunde = tilbud.PdfMottaker switch
