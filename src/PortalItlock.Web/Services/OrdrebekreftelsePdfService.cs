@@ -98,7 +98,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
             LeveringLinjer(kunde, tilbud.KontaktpersonNavn, prosjekt?.Adresse, prosjekt?.Postnr, prosjekt?.Sted),
             [
                 ("kundenr", kunde?.TripletexKundenummer ?? kunde?.Id.ToString()),
-                ("deres", tilbud.KontaktpersonNavn ?? kunde?.Kontaktperson),
+                ("deres", new[] { tilbud.KontaktpersonNavn, tilbud.KundeId is null ? prosjekt?.Kontaktperson : null, kunde?.Kontaktperson }.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))),
                 ("var", varReferanse),
                 ("levmate", arbeid.Count > 0 ? "Levering og montering" : "Levering"),
                 ("levtid", string.IsNullOrWhiteSpace(tilbud.Leveringstid) ? null : tilbud.Leveringstid),
@@ -120,6 +120,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
     {
         var ordre = await db.Arbeidsordre
             .Include(a => a.Kunde)
+            .Include(a => a.Tilbud)
             .Include(a => a.Prosjekt).ThenInclude(p => p!.Kunde)
             .Include(a => a.Prosjekt).ThenInclude(p => p!.Prosjektleder)
             .Include(a => a.Varer).ThenInclude(v => v.Component)
@@ -161,7 +162,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
             LeveringLinjer(kunde, null, ordre.Adresse ?? ordre.Prosjekt?.Adresse, ordre.Postnr ?? ordre.Prosjekt?.Postnr, ordre.Sted ?? ordre.Prosjekt?.Sted),
             [
                 ("kundenr", kunde?.TripletexKundenummer ?? kunde?.Id.ToString()),
-                ("deres", string.IsNullOrWhiteSpace(ordre.Referanse) ? kunde?.Kontaktperson : ordre.Referanse.Trim()),
+                ("deres", ArbeidsordreOkonomiBeregner.DeresReferanse(ordre)),
                 ("bestnr", string.IsNullOrWhiteSpace(ordre.Bestillingsnummer) ? null : ordre.Bestillingsnummer.Trim()),
                 ("var", varReferanse),
                 ("levmate", ordre.Type == ArbeidsordreType.Hentes ? "Hentes av kunden" : arbeid.Count > 0 && !ordre.ErDirektesalg ? "Levering og montering" : "Levering"),

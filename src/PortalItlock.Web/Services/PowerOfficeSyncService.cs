@@ -166,7 +166,7 @@ public sealed class PowerOfficeSyncService(ApplicationDbContext db, PowerOfficeS
         var (opprettet, ordreFeil) = await po.OpprettOrdreAsync(new PowerOfficeService.Ordre(
             poKundeId,
             OrdreReferanse(ordre.Id),
-            string.IsNullOrWhiteSpace(ordre.Referanse) ? ArbeidsordreOkonomiBeregner.TripletexReferanse(ordre) : ordre.Referanse.Trim(),
+            ArbeidsordreOkonomiBeregner.DeresReferanse(ordre),
             string.IsNullOrWhiteSpace(ordre.Bestillingsnummer)
                 ? $"Arbeidsordre {ordre.Id}{(string.IsNullOrWhiteSpace(ordre.Tittel) ? "" : $" - {ordre.Tittel}")}"
                 : ordre.Bestillingsnummer.Trim(),

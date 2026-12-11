@@ -236,9 +236,15 @@ public static class ArbeidsordreOkonomiBeregner
         return Tom(ordre.Bestillingsnummer) ?? Tom(ordre.KommentarTilKunde);
     }
 
-    // Kundens referanse slik den står under Rediger, ellers kontaktpersonen.
-    public static string? KundensReferanse(Arbeidsordre ordre) =>
-        string.IsNullOrWhiteSpace(ordre.Referanse) ? TripletexReferanse(ordre) : ordre.Referanse.Trim();
+    // «Deres referanse» på ordrebekreftelsen: den som bestilte, og kundens
+    // egen referanse etter navnet når den er fylt inn.
+    public static string? DeresReferanse(Arbeidsordre ordre)
+    {
+        var navn = TripletexReferanse(ordre);
+        var referanse = string.IsNullOrWhiteSpace(ordre.Referanse) ? null : ordre.Referanse.Trim();
+        return navn is null || referanse is null ? navn ?? referanse
+            : referanse.Contains(navn, StringComparison.OrdinalIgnoreCase) ? referanse : $"{navn} / {referanse}";
+    }
 
     public static string? OrdreReferanse(Arbeidsordre ordre)
     {
@@ -246,9 +252,9 @@ public static class ArbeidsordreOkonomiBeregner
         var deler = new[]
         {
             Tom(ordre.Bestillingsnummer) is { } b ? $"Best.nr. {b}" : null,
-            Tom(ordre.Referanse),
+            DeresReferanse(ordre),
         }.Where(s => s is not null).ToList();
-        return deler.Count > 0 ? string.Join(" · ", deler) : TripletexReferanse(ordre);
+        return deler.Count > 0 ? string.Join(" · ", deler) : null;
     }
 
     public static string? TripletexVarKontakt(Arbeidsordre ordre)

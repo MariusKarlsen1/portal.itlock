@@ -29,6 +29,35 @@ public class ArbeidsordreDirekteTests
     };
 
     [Fact]
+    public void Bestilleren_star_pa_ordren_ogsa_nar_kundens_referanse_er_fylt_inn()
+    {
+        var o = Ordre();
+        o.Kontaktperson = "Kari Nordmann";
+        Assert.Equal("Kari Nordmann", ArbeidsordreOkonomiBeregner.DeresReferanse(o));
+        o.Referanse = "4510";
+        o.Bestillingsnummer = "AO 12";
+        Assert.Equal("Kari Nordmann / 4510", ArbeidsordreOkonomiBeregner.DeresReferanse(o));
+        Assert.Equal("Best.nr. AO 12 · Kari Nordmann / 4510", ArbeidsordreOkonomiBeregner.OrdreReferanse(o));
+        o.Referanse = "Kari Nordmann, 4510";
+        Assert.Equal("Kari Nordmann, 4510", ArbeidsordreOkonomiBeregner.DeresReferanse(o));
+        o.Kontaktperson = "-";
+        o.Referanse = null;
+        Assert.Null(ArbeidsordreOkonomiBeregner.DeresReferanse(o));
+    }
+
+    [Fact]
+    public void Minus_antall_trekkes_fra_med_riktig_pris()
+    {
+        var o = Ordre();
+        o.Varer.Add(new ArbeidsordreVare { Navn = "Retur", Antall = -1, Kostpris = 2210, Utpris = 3383, Listepris = 3980, RabattProsent = 15 });
+        var (linjer, feil) = TripletexSyncService.ByggOrdrelinjer(o, Koder, TripletexOverforingsType.AlleLinjer, null, null, 0, []);
+        Assert.Null(feil);
+        var retur = Assert.Single(linjer, l => l.Antall < 0);
+        Assert.Equal(-3383m, retur.Antall * retur.EnhetsprisEksMva * (1 - retur.RabattProsent / 100m));
+        Assert.Equal(3 * 3383m, o.Varer.Sum(v => v.Utpris * v.Antall));
+    }
+
+    [Fact]
     public void Forte_timer_og_kjoring_blir_linjer_med_ordrens_timepris()
     {
         var a = ArbeidsordreOkonomiBeregner.DirekteArbeidLinjer(Ordre(), Koder);
