@@ -317,12 +317,13 @@ public class KrediteringService(ApplicationDbContext db, LagerService lager)
             KommentarTilKunde = samme ? o.KommentarTilKunde : null
         };
 
+        ny.TekstlinjerJson = o.TekstlinjerJson;
         foreach (var v in o.Varer.OrderBy(v => v.Id))
         {
             ny.Varer.Add(new ArbeidsordreVare
             {
                 ComponentId = v.ComponentId, Navn = v.Navn, Antall = v.Antall, Kostpris = v.Kostpris,
-                Utpris = v.Utpris, Listepris = v.Listepris, RabattProsent = v.RabattProsent, LagtTilDato = DateTime.Now
+                Utpris = v.Utpris, Listepris = v.Listepris, RabattProsent = v.RabattProsent, LagtTilDato = DateTime.Now, Rekkefolge = v.Rekkefolge
             });
         }
 

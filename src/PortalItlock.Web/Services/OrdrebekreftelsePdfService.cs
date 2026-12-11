@@ -29,7 +29,12 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
     public sealed record Resultat(byte[] Pdf, string Ordrenummer, int Versjon);
 
     // Én linje i tabellen. Rabatt er null når linjen ikke har rabatt (kolonnen står tom).
-    private sealed record PdfLinje(string Nummer, string Navn, string? Under, string Antall, decimal Pris, decimal? Rabatt, decimal Total);
+    private sealed record PdfLinje(string Nummer, string Navn, string? Under, string Antall, decimal Pris, decimal? Rabatt, decimal Total, LinjeSlag Slag = LinjeSlag.Vare)
+    {
+        public static PdfLinje Egen(LinjeSlag slag, string tekst, decimal total = 0) => new("", tekst, null, "", 0, null, total, slag);
+    }
+
+    private enum LinjeSlag { Vare, Gruppe, Tekst, Delsum }
 
     private sealed record Innhold(
         string Ordrenummer, string? Erstatter, List<string> KundeLinjer, List<string> LeveringLinjer,
@@ -148,16 +153,61 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
         var org = RapportProfil.Fra(tenantContext.Current);
         var kunde = ordre.Kunde ?? ordre.Prosjekt?.Kunde;
         var arbeid = ArbeidsordreOkonomiBeregner.DirekteArbeidLinjer(ordre, koder);
-        var linjer = ordre.Varer.Where(v => v.Antall != 0).OrderBy(v => v.Id).Select(v =>
+        PdfLinje Vare(ArbeidsordreVare v)
         {
             var medRabatt = v.RabattProsent > 0 && v.Listepris is > 0;
             return new PdfLinje(v.Component?.Produktkode ?? "", v.Navn,
                 string.Join(" · ", new[] { v.Component?.Overflate, v.Component?.Leverandor }.Where(s => !string.IsNullOrWhiteSpace(s))),
                 v.Antall.ToString(Kultur), medRabatt ? v.Listepris!.Value : v.Utpris, medRabatt ? v.RabattProsent : null, v.Utpris * v.Antall);
-        }).ToList();
-        linjer.AddRange(arbeid.Where(a => a.Sum != 0).Select(a => new PdfLinje(a.Kode, a.Navn, null,
-            a.Antall.ToString("0.##", Kultur), a.Utpris, a.Rabatt > 0 ? a.Rabatt : null, a.Sum)));
-        var totaltEks = linjer.Sum(l => l.Total);
+        }
+        PdfLinje Arbeid(ArbeidsordreOkonomiBeregner.ArbeidLinje a) => new(a.Kode, a.Navn, null,
+            a.Antall.ToString("0.##", Kultur) + (a.Plan is not null && a.Enhet is "t" or "tur" ? " " + a.Enhet : ""), a.Utpris, a.Rabatt > 0 ? a.Rabatt : null, a.Sum);
+
+        var linjer = new List<PdfLinje>();
+        decimal? delsum = null;
+        void SluttGruppe()
+        {
+            if (delsum is { } d)
+            {
+                linjer.Add(PdfLinje.Egen(LinjeSlag.Delsum, "Delsum", d));
+            }
+            delsum = null;
+        }
+        foreach (var rad in Ordrelinjer.Rader(ordre))
+        {
+            if (rad.Vare is { } v)
+            {
+                if (v.Antall != 0)
+                {
+                    linjer.Add(Vare(v));
+                    delsum += v.Utpris * v.Antall;
+                }
+            }
+            else if (rad.ErGruppe)
+            {
+                SluttGruppe();
+                linjer.Add(PdfLinje.Egen(LinjeSlag.Gruppe, rad.Tekst!.Tekst));
+                delsum = 0;
+            }
+            else if (!string.IsNullOrWhiteSpace(rad.Tekst!.Tekst))
+            {
+                linjer.Add(PdfLinje.Egen(LinjeSlag.Tekst, rad.Tekst.Tekst));
+            }
+        }
+        SluttGruppe();
+        linjer.AddRange(arbeid.Where(a => a.Plan is null && a.Sum != 0).Select(Arbeid));
+
+        // Montering og tillegg. Ved tid medgått er det et overslag til det er ført timer.
+        var fast = MonteringBeregner.ErFastpris(ordre);
+        var montering = fast || arbeid.Count == 0 ? MonteringBeregner.Linjer(ordre, koder) : [];
+        if (montering.Count > 0)
+        {
+            var navn = montering.Any(m => m.Plan == "montering") ? "Montering" : "Tillegg";
+            linjer.Add(PdfLinje.Egen(LinjeSlag.Gruppe, fast ? navn : $"{navn} (overslag)"));
+            linjer.AddRange(montering.Select(Arbeid));
+            linjer.Add(PdfLinje.Egen(LinjeSlag.Delsum, "Delsum", montering.Sum(m => m.Sum)));
+        }
+        var totaltEks = linjer.Where(l => l.Slag == LinjeSlag.Vare).Sum(l => l.Total);
         var varReferanse = ordre.Prosjekt?.Prosjektleder?.Navn ?? bruker?.Navn;
 
         var innhold = new Innhold(
@@ -170,7 +220,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
                 ("deres", ArbeidsordreOkonomiBeregner.DeresReferanse(ordre)),
                 ("bestnr", string.IsNullOrWhiteSpace(ordre.Bestillingsnummer) ? null : ordre.Bestillingsnummer.Trim()),
                 ("var", varReferanse),
-                ("levmate", ordre.Type == ArbeidsordreType.Hentes ? "Hentes av kunden" : arbeid.Count > 0 && !ordre.ErDirektesalg ? "Levering og montering" : "Levering"),
+                ("levmate", ordre.Type == ArbeidsordreType.Hentes ? "Hentes av kunden" : (arbeid.Count > 0 || montering.Count > 0) && !ordre.ErDirektesalg ? "Levering og montering" : "Levering"),
                 ("levtid", ordre.PlanlagtDato is { } d ? d.ToString("dd.MM.yyyy") : null),
                 ("betaling", null),
                 ("ordre", $"{ordre.KortNr} {ordre.Tittel}"),
@@ -343,10 +393,25 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
                         h.Cell().Element(H).AlignRight().Text("Totalt").Bold();
                     });
                     // Annenhver grå og hvit rad, så linjene er lette å følge.
+                    // Med grupper og tekst er radene hvite, ellers forsvinner inndelingen.
                     var radNr = 0;
+                    var medGrupper = i.Linjer.Any(l => l.Slag != LinjeSlag.Vare);
                     foreach (var l in i.Linjer)
                     {
-                        var gra = radNr++ % 2 == 0;
+                        if (l.Slag == LinjeSlag.Delsum)
+                        {
+                            t.Cell().ColumnSpan(5).BorderTop(0.5f).BorderColor("#D9DDE3").PaddingVertical(4).PaddingHorizontal(3).AlignRight().Text(l.Navn).SemiBold();
+                            t.Cell().BorderTop(0.5f).BorderColor("#D9DDE3").PaddingVertical(4).PaddingHorizontal(3).AlignRight().Text(Kr(l.Total)).SemiBold();
+                            continue;
+                        }
+                        if (l.Slag != LinjeSlag.Vare)
+                        {
+                            var celle = t.Cell().ColumnSpan(6).PaddingTop(l.Slag == LinjeSlag.Gruppe ? 9 : 2).PaddingBottom(3).PaddingHorizontal(3);
+                            if (l.Slag == LinjeSlag.Gruppe) celle.Text(l.Navn).FontSize(10).Bold();
+                            else celle.Text(l.Navn).Italic();
+                            continue;
+                        }
+                        var gra = radNr++ % 2 == 0 && !medGrupper;
                         IContainer C(IContainer c) => (gra ? c.Background(RadGra) : c).PaddingVertical(5).PaddingHorizontal(3);
                         t.Cell().Element(C).Text(l.Nummer);
                         t.Cell().Element(C).Column(c =>

@@ -54,6 +54,11 @@ public class Tilbud
     // Teksten i «Forespørsel / beskrivelse» (Info) står øverst på side 2 i PDF-en.
     public bool VisForesporselIPdf { get; set; } = true;
 
+    // Oppsettet på PDF-en: «Enkelt tilbud» uten forside, eller med forside som før.
+    public bool PdfEnkel { get; set; }
+    public bool EnkelVisMva { get; set; } = true;
+    public bool EnkelVisDelsum { get; set; } = true;
+
     // Hvem som står under «Til» på forsiden av PDF-en. Kunde = prosjektets kunde
     // (som før). Tilbud sendes ofte til mange, så det kan være en annen kunde,
     // fritekst eller ingen mottaker.

@@ -90,7 +90,7 @@ public static class ArbeidsordreOkonomiBeregner
         }
 
         // Varene først, så arbeidet (på direkte ordrer ligger arbeidet sist).
-        var varer = ordre.Varer.Select(v => new OkonomiLinje(
+        var varer = Ordrelinjer.Varer(ordre).Select(v => new OkonomiLinje(
                 v.Navn, v.ComponentId, v.Component?.Inntektskonto?.Nummer, v.Component?.Inntektskonto?.Navn,
                 v.Antall, v.Antall * v.Utpris,
                 // Rabatt vises bare når den er satt på ordrelinjen.
@@ -143,7 +143,9 @@ public static class ArbeidsordreOkonomiBeregner
 
     // Én arbeidslinje på en ordre direkte på ordren: timer per arbeidskode og
     // kjøring/tillegg montøren har ført, med eventuell overstyring.
-    public sealed record ArbeidLinje(string Kode, string Navn, decimal FortAntall, decimal Antall, decimal Kostpris, decimal Utpris, decimal Rabatt, bool Overstyrt, bool ErTimer)
+    public sealed record ArbeidLinje(string Kode, string Navn, decimal FortAntall, decimal Antall, decimal Kostpris, decimal Utpris, decimal Rabatt, bool Overstyrt, bool ErTimer,
+        // Satt på linjene fra «Montering og tillegg» (montering, rigg, kjoring, feste, pl).
+        string? Plan = null, string? Enhet = null)
     {
         public decimal Sum => Math.Round(Antall * Utpris * (1 - Rabatt / 100m), 2);
         public decimal Kost => Math.Round(Antall * Kostpris, 2);
@@ -152,15 +154,18 @@ public static class ArbeidsordreOkonomiBeregner
     public static List<ArbeidLinje> DirekteArbeidLinjer(Arbeidsordre ordre, IReadOnlyList<PrisKode> koder)
     {
         var standard = Montasjekode(koder);
+        // Fastpris på montering og tillegg: postene faktureres slik de står, og det som
+        // er ført på de samme postene kommer ikke i tillegg.
+        var plan = MonteringBeregner.ErFastpris(ordre) ? MonteringBeregner.Plan(ordre) : null;
         var auto = new List<(string Kode, string Navn, decimal Antall, decimal Kost, decimal Ut, bool Timer)>();
-        foreach (var g in Fakturerbare(ordre)
+        foreach (var g in (plan is { Montering: true } ? [] : Fakturerbare(ordre))
             .GroupBy(t => koder.FirstOrDefault(k => k.Id == t.PrisKodeId && k.Type == PrisKodeType.Arbeid) ?? standard)
             .Where(g => g.Key is not null))
         {
             var ut = ordre.Timepris is { } tp && g.Key!.Id == standard?.Id ? tp : g.Key!.Salgspris;
             auto.Add((g.Key.Kode, g.Key.Navn, Math.Round(g.Sum(t => t.TotalTimer), 2), g.Key.Kostpris, ut, true));
         }
-        foreach (var g in ordre.KodeLinjer.GroupBy(k => (k.Kode, k.Navn)))
+        foreach (var g in ordre.KodeLinjer.Where(k => plan is not { Kjoring: true } || k.Type != PrisKodeType.Kjoring).GroupBy(k => (k.Kode, k.Navn)))
         {
             var antall = g.Sum(k => k.Antall);
             auto.Add((g.Key.Kode, g.Key.Navn, antall,
@@ -179,6 +184,7 @@ public static class ArbeidsordreOkonomiBeregner
                 return new ArbeidLinje(g.Key, f.Navn, antall, o?.Antall ?? antall, o?.Kostpris ?? f.Kost, o?.Utpris ?? f.Ut,
                     o?.Rabatt ?? 0, o is not null && !o.ErTom, f.Timer);
             })
+            .Concat(plan is null ? [] : MonteringBeregner.Linjer(ordre, koder))
             .ToList();
     }
 
@@ -186,7 +192,7 @@ public static class ArbeidsordreOkonomiBeregner
     public static List<OkonomiLinje> DirekteArbeid(Arbeidsordre ordre, IReadOnlyList<PrisKode> koder) =>
         DirekteArbeidLinjer(ordre, koder)
             .Where(l => l.Sum != 0)
-            .Select(l => new OkonomiLinje(l.Navn, null, null, null, l.Antall, l.Sum, l.Kode, Innpris: l.Kostpris))
+            .Select(l => new OkonomiLinje(l.Navn, null, null, null, l.Antall, l.Sum, l.Kode.Length > 0 ? l.Kode : null, Innpris: l.Kostpris))
             .ToList();
 
     public static decimal DirekteArbeidKost(Arbeidsordre ordre, IReadOnlyList<PrisKode> koder) =>

@@ -212,6 +212,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<double?>("Longitude")
                         .HasColumnType("REAL");
 
+                    b.Property<string>("MonteringJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("MontorFerdigmeldtAvBrukerId")
                         .HasColumnType("INTEGER");
 
@@ -270,6 +273,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Sted")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TekstlinjerJson")
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("TilbudId")
@@ -538,6 +544,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<decimal>("RabattProsent")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("Rekkefolge")
+                        .HasColumnType("INTEGER");
 
                     b.Property<decimal>("Utpris")
                         .HasColumnType("TEXT");
@@ -8427,6 +8436,12 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("EgendefinerteDorer")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("EnkelVisDelsum")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("EnkelVisMva")
+                        .HasColumnType("INTEGER");
+
                     b.Property<decimal?>("EstimertTimerOverride")
                         .HasColumnType("TEXT");
 
@@ -8513,6 +8528,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<string>("OpsjonSortering")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("PdfEnkel")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("PdfMottaker")
                         .HasColumnType("INTEGER");

@@ -32,4 +32,7 @@ public class ArbeidsordreVare
     // Lageret varen ble tatt fra (montørens bil). Da er den allerede ført som
     // forbruk på prosjektet, og endret antall eller fjerning justerer lageret.
     public int? FraLagerId { get; set; }
+
+    // Plassen blant ordrelinjene (se Ordrelinjer). 0 = sist.
+    public int Rekkefolge { get; set; }
 }

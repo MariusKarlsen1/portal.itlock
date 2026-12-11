@@ -409,6 +409,21 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         var attNavn = tilbud.PdfMottaker is TilbudMottaker.Kunde or TilbudMottaker.Ingen ? tilbud.KontaktpersonNavn : null;
         var bunnLinje = string.Join(" · ", new[] { org.Navn, org.Adresse, org.OrgNr is null ? null : $"Org.nr {org.OrgNr}" }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
+        if (tilbud.PdfEnkel)
+        {
+            // Enkelt tilbud: montasjen fra tilbudet som linjer nederst, uavhengig av «pris per dør».
+            var monteringLinjer = KodeRader(tilbud, montasjeAndel).Select(k => (k.Navn, k.Belop)).ToList();
+            if (monteringLinjer.Count == 0 && infoMontasje > 0)
+            {
+                monteringLinjer.Add((tilbud.BrukerKodelinjer ? "Montering og tillegg" : "Montering og igangsetting", infoMontasje));
+            }
+            var tilLinjer = new List<string?> { mottakerNavn };
+            tilLinjer.AddRange((kundeAdresse ?? "").Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            return TilbudEnkelPdf.Lag(org, pdfLogo, tilbud, dokumentTittel == "Opsjoner" ? "Opsjon" : dokumentTittel, revTekst, bunnLinje,
+                tilLinjer.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList(), attNavn, kontaktNavn,
+                linjer, monteringLinjer, visRabatt, RabattFor, utprisVarer + infoMontasje);
+        }
+
         static void Etikett(ColumnDescriptor c, string tekst, Color farge) =>
             c.Item().Text(tekst.ToUpperInvariant()).FontSize(7f).Bold().FontColor(farge).LetterSpacing(0.08f);
 

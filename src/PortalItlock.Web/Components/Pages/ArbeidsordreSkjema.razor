@@ -521,14 +521,23 @@ else if (_ordre is not null)
 
     @if (VisOrdrelinjer)
     {
-        var arbeid = ArbeidLinjer;
+        var arbeid = ArbeidLinjer.Where(a => a.Plan is null).ToList();
+        var rader = Ordrelinjer.Rader(_ordre);
+        var harGrupper = rader.Any(r => r.ErGruppe);
+        var montPlan = MonteringBeregner.Plan(_ordre) ?? new MonteringPlan();
+        var mont = MonteringBeregner.Linjer(_ordre, _prisKoder);
+        var montFast = MonteringBeregner.ErFastpris(_ordre);
+        // Overslaget teller med til det er ført timer eller kjøring på ordren.
+        var montTeller = montFast || arbeid.Count == 0;
+        var sumMont = montTeller ? mont.Sum(m => m.Sum) : 0;
         var sumVarer = _ordre.Varer.Sum(v => v.Utpris * v.Antall);
         var kostVarer = _ordre.Varer.Sum(v => v.Kostpris * v.Antall);
         var sumArbeid = arbeid.Sum(a => a.Sum);
-        var sumEks = sumVarer + sumArbeid;
-        var db = sumEks - kostVarer - arbeid.Sum(a => a.Kost);
+        var sumEks = sumVarer + sumArbeid + sumMont;
+        var db = sumEks - kostVarer - arbeid.Sum(a => a.Kost) - (montTeller ? mont.Sum(m => m.Kost) : 0);
         <div class="@FaneKlasse("ordrelinjer")">
             <div class="ol-grid">
+                <div class="ol-venstre">
                 <section class="ol-boks ol-hoved">
                     <div class="ol-hode"><h3>Ordrelinjer</h3><small>@(ErSalgsordre ? "Varene som skal leveres og faktureres." : "Timer og kjøring som føres kommer med av seg selv, og alt kan overstyres.")</small></div>
                     @if (KanEndreOrdre)
@@ -592,32 +601,52 @@ else if (_ordre is not null)
                                 }
                             </div>
                             <div class="ol-fri">
-                                <span class="ol-tittel">Fritekstlinje</span>
                                 <div>
-                                    <input class="ol-fritekst" @bind="_olFritekst" @bind:event="oninput" placeholder="F.eks. Rigg/drift" @onkeydown="@(async e => { if (e.Key == "Enter") await LeggTilFriLinje(); })" />
-                                    <button type="button" class="oh-kn" title="Legger til en linje du kan skrive i og sette pris på i tabellen" @onclick="LeggTilFriLinje"><Icon Name="plus" />Legg til linje</button>
+                                    <button type="button" class="oh-kn" title="Overskrift med delsum for linjene under" @onclick="@(() => LeggTilTekstlinje(OrdreTekstType.Gruppe))"><Icon Name="plus" />Gruppe</button>
+                                    <button type="button" class="oh-kn" title="Tekst til kunden, uten antall og pris" @onclick="@(() => LeggTilTekstlinje(OrdreTekstType.Tekst))"><Icon Name="plus" />Tekst</button>
+                                    <button type="button" class="oh-kn" title="En vare som ikke ligger i vareregisteret" @onclick="LeggTilFriLinje"><Icon Name="plus" />Fri vare</button>
                                 </div>
                             </div>
                         </div>
                     }
                     <div class="ol-tabell">
-                        <table>
+                        <table id="ordrelinjer-tabell">
                             <thead>
-                                <tr><th>Vare / arbeid</th><th>Antall</th><th>Kostpris</th><th>Utpris</th><th>Rabatt</th><th class="n">Totalt</th><th></th></tr>
+                                <tr><th class="ol-gripth"></th><th>Vare / arbeid</th><th>Antall</th><th>Kostpris</th><th>Utpris</th><th>Rabatt</th><th class="n">Totalt</th><th></th></tr>
                             </thead>
                             <tbody>
-                                @if (_ordre.Varer.Count == 0 && arbeid.Count == 0)
+                                @if (rader.Count == 0 && arbeid.Count == 0)
                                 {
-                                    <tr><td colspan="7" class="ol-tom">Ingen linjer ennå. Søk over for å legge til varer eller priskoder.</td></tr>
+                                    <tr><td colspan="8" class="ol-tom">Ingen linjer ennå. Søk over for å legge til varer eller priskoder.</td></tr>
                                 }
-                                @if (_ordre.Varer.Count > 0)
+                                @if (_ordre.Varer.Count > 0 && !harGrupper)
                                 {
-                                    <tr class="ol-grad"><td colspan="7"><div><span>Varer</span><small>@_ordre.Varer.Count @(_ordre.Varer.Count == 1 ? "linje" : "linjer")</small><span class="ol-ds"><small>Delsum</small>@Belop(sumVarer)</span></div></td></tr>
+                                    <tr class="ol-grad"><td colspan="8"><div><span>Varer</span><small>@_ordre.Varer.Count @(_ordre.Varer.Count == 1 ? "linje" : "linjer")</small><span class="ol-ds"><small>Delsum</small>@Belop(sumVarer)</span></div></td></tr>
                                 }
-                                @foreach (var v in _ordre.Varer.OrderBy(v => v.Id))
+                                @foreach (var rad in rader)
                                 {
-                                    var vare = v;
-                                    <tr @key="vare.Id">
+                                    @if (rad.Tekst is { } tl)
+                                    {
+                                        <tr @key="@("t" + tl.Id)" class="@(rad.ErGruppe ? "ol-grad ol-grprad" : "")" data-linje-id="@rad.Id">
+                                            @GripCelle(rad.Id, tl.Tekst)
+                                            <td colspan="5">
+                                                @if (rad.ErGruppe)
+                                                {
+                                                    <input class="ol-navn ol-grpnavn" value="@tl.Tekst" placeholder="Navn på gruppen" aria-label="Navn på gruppen" disabled="@(!KanEndreOrdre)" @onchange="@(e => SettTekstlinje(tl.Id, e))" />
+                                                }
+                                                else
+                                                {
+                                                    <textarea class="ol-tekst" rows="@Math.Max(1, tl.Tekst.Split('\n').Length)" value="@tl.Tekst" placeholder="Skriv tekst til kunden" aria-label="Tekst til kunden" disabled="@(!KanEndreOrdre)" @onchange="@(e => SettTekstlinje(tl.Id, e))"></textarea>
+                                                }
+                                            </td>
+                                            <td class="n ol-tot">@if (rad.ErGruppe) {<span class="ol-ds"><small>Delsum</small>@Belop(Ordrelinjer.Delsum(rader, rad.Id))</span>}</td>
+                                            <td class="n">@if (KanEndreOrdre) {<button type="button" class="ol-fjern" title="Fjern" aria-label="Fjern linjen" @onclick="@(() => FjernTekstlinje(tl.Id))"><Icon Name="x" /></button>}</td>
+                                        </tr>
+                                        continue;
+                                    }
+                                    var vare = rad.Vare!;
+                                    <tr @key="vare.Id" data-linje-id="@vare.Id">
+                                        @GripCelle(vare.Id, vare.Navn)
                                         <td>
                                             <div class="ol-komp">
                                                 @if (vare.ComponentId is { } kid)
@@ -642,13 +671,14 @@ else if (_ordre is not null)
                                 }
                                 @if (arbeid.Count > 0)
                                 {
-                                    <tr class="ol-grad"><td colspan="7"><div><span>Timer og kjøring</span><small>fra timeføringen, kan overstyres</small><span class="ol-ds"><small>Delsum</small>@Belop(sumArbeid)</span></div></td></tr>
+                                    <tr class="ol-grad"><td colspan="8"><div><span>Timer og kjøring</span><small>fra timeføringen, kan overstyres</small><span class="ol-ds"><small>Delsum</small>@Belop(sumArbeid)</span></div></td></tr>
                                 }
                                 @foreach (var a in arbeid)
                                 {
                                     var linje = a;
                                     var pk = _prisKoder.FirstOrDefault(k => k.Kode == linje.Kode);
                                     <tr @key="@("a-" + linje.Kode)">
+                                        <td></td>
                                         <td>
                                             <div class="ol-komp">
                                                 <span class="ol-kode @OlKodeKlasse(pk?.Type)">@linje.Kode</span>
@@ -676,12 +706,24 @@ else if (_ordre is not null)
                         </table>
                     </div>
                 </section>
+                @if (!ErSalgsordre)
+                {
+                    @MonteringBoks(montPlan, mont, montFast, montTeller)
+                }
+                </div>
                 <div class="ol-side">
                     <section class="ol-boks">
                         <div class="ol-hode"><h3>Sum</h3></div>
                         <div class="ol-sum">
                             <div><span>Varer</span><b>@Belop(sumVarer)</b></div>
-                            <div><span>Timer og kjøring</span><b>@Belop(sumArbeid)</b></div>
+                            @if (!ErSalgsordre || arbeid.Count > 0)
+                            {
+                                <div><span>Timer og kjøring</span><b>@Belop(sumArbeid)</b></div>
+                            }
+                            @if (sumMont != 0)
+                            {
+                                <div><span>Montering og tillegg@(montFast ? "" : " (overslag)")</span><b>@Belop(sumMont)</b></div>
+                            }
                             <div class="ol-sum-t"><span>Sum eks. mva</span><span>@Belop(sumEks)</span></div>
                             <div><span>Mva 25 %</span><b>@Belop(sumEks * 0.25m)</b></div>
                             <div><span>Sum inkl. mva</span><b>@Belop(sumEks * 1.25m)</b></div>
@@ -734,6 +776,23 @@ else if (_ordre is not null)
             _ => true
         }).Where(r => dbSok.Length == 0 || r.Navn.Contains(dbSok, StringComparison.OrdinalIgnoreCase) || (r.Undertekst ?? "").Contains(dbSok, StringComparison.OrdinalIgnoreCase))
         .OrderBy(r => r.Plukket).ToList();
+        // Gruppene fra ordrelinjene som overskrifter.
+        var dbGruppe = new Dictionary<int, (int Nr, string Navn)>();
+        if (_ordre is not null && VisOrdrelinjer)
+        {
+            var gNr = 0;
+            var gNavn = "";
+            foreach (var r in Ordrelinjer.Rader(_ordre))
+            {
+                if (r.ErGruppe) { gNr++; gNavn = r.Tekst!.Tekst; }
+                else if (r.Vare is { } gv) { dbGruppe[gv.Id] = (gNr, gNavn); }
+            }
+            if (gNr > 0)
+            {
+                dbVis = dbVis.OrderBy(r => r.Vare is { } v ? dbGruppe.GetValueOrDefault(v.Id).Nr : 0).ToList();
+            }
+        }
+        var dbSisteGruppe = 0;
         var dbMangler = dbRader.Count(r => r.Mangler);
     }
     <section class="ordre-section db">
@@ -821,7 +880,7 @@ else if (_ordre is not null)
         else
         {
             <div class="db-tabwrap">
-                <table class="db-tab">
+                <table class="db-tab @(dbGruppe.Values.Any(g => g.Nr > 0) ? "db-grupper" : "")">
                     <thead>
                         <tr>
                             <th>Vare</th>
@@ -834,6 +893,15 @@ else if (_ordre is not null)
                     <tbody>
                         @foreach (var r in dbVis)
                         {
+                            var dbG = r.Vare is { } gVare ? dbGruppe.GetValueOrDefault(gVare.Id) : default;
+                            @if (dbG.Nr != dbSisteGruppe)
+                            {
+                                dbSisteGruppe = dbG.Nr;
+                                @if (!string.IsNullOrWhiteSpace(dbG.Navn))
+                                {
+                                    <tr @key="@($"g{dbG.Nr}")" class="db-grp"><td colspan="5">@dbG.Navn</td></tr>
+                                }
+                            }
                             <tr @key="r.Nokkel" class="@(r.Plukket ? "ok" : "")">
                                 <td class="db-navn">
                                     <b>@r.Navn</b>
@@ -3045,7 +3113,6 @@ else if (_ordre is not null)
     }
 
     private string _olSok = "";
-    private string _olFritekst = "";
     private List<Component> _olVarer = [];
     private List<PrisKode> _olKoder = [];
     private Dictionary<int, int> _olLager = [];
@@ -3179,12 +3246,265 @@ else if (_ordre is not null)
         {
             return;
         }
-        // Uten tekst legges en tom linje til; navn og pris skrives inn i tabellen.
-        var navn = string.IsNullOrWhiteSpace(_olFritekst) ? "Fri linje" : _olFritekst.Trim();
-        _ordre.Varer.Add(new ArbeidsordreVare { ArbeidsordreId = _ordre.Id, Navn = navn, Antall = 1 });
-        _olFritekst = "";
+        // Navn og pris skrives inn i tabellen.
+        _ordre.Varer.Add(new ArbeidsordreVare { ArbeidsordreId = _ordre.Id, Navn = "Fri vare", Antall = 1 });
         await Db.SaveChangesAsync();
     }
+
+    private async Task LeggTilTekstlinje(OrdreTekstType type)
+    {
+        if (!KanEndreOrdre || _ordre is null)
+        {
+            return;
+        }
+        Ordrelinjer.LeggTil(_ordre, type);
+        await Db.SaveChangesAsync();
+    }
+
+    private async Task EndreTekstlinjer(Action<List<OrdreTekstlinje>> endre)
+    {
+        if (!KanEndreOrdre || _ordre is null)
+        {
+            return;
+        }
+        var linjer = OrdreTekstlinje.Les(_ordre.TekstlinjerJson);
+        endre(linjer);
+        _ordre.TekstlinjerJson = OrdreTekstlinje.Skriv(linjer);
+        await Db.SaveChangesAsync();
+    }
+
+    private Task SettTekstlinje(int id, ChangeEventArgs e) => EndreTekstlinjer(l =>
+    {
+        if (l.FirstOrDefault(x => x.Id == id) is { } t)
+        {
+            t.Tekst = (e.Value?.ToString() ?? "").Replace("\r\n", "\n").Trim();
+        }
+    });
+
+    private Task FjernTekstlinje(int id) => EndreTekstlinjer(l => l.RemoveAll(x => x.Id == id));
+
+    private RenderFragment GripCelle(int id, string navn) => @<td class="drag-handle-cell">@if (KanEndreOrdre) {<button type="button" class="ol-grip" data-flytt-tast="@id" title="Dra for å flytte" aria-label="@($"Flytt {navn}. Bruk pil opp og ned.")"><Icon Name="grip" /></button>}</td>;
+
+    // Kalles fra tilbudlinjer.js når en linje slippes på plassen til en annen.
+    [JSInvokable]
+    public Task FullforDrag(int draggetLinjeId, int? maalLinjeId) =>
+        FlyttLinje(rader => maalLinjeId is { } maal && Ordrelinjer.Flytt(rader, draggetLinjeId, maal));
+
+    [JSInvokable]
+    public Task FlyttMedTast(int linjeId, int retning) => FlyttLinje(rader => Ordrelinjer.FlyttHakk(rader, linjeId, retning));
+
+    private async Task FlyttLinje(Func<List<Ordrelinjer.Rad>, bool> flytt)
+    {
+        if (!KanEndreOrdre || _ordre is null)
+        {
+            return;
+        }
+        var rader = Ordrelinjer.Rader(_ordre);
+        if (flytt(rader))
+        {
+            Ordrelinjer.Lagre(_ordre, rader);
+            await Db.SaveChangesAsync();
+            StateHasChanged();
+        }
+    }
+
+    // ---------- Montering og tillegg ----------
+
+    private bool _montMeny;
+    private bool _montUtregning;
+
+    private async Task EndrePlan(Action<MonteringPlan> endre)
+    {
+        if (!KanEndreOrdre || _ordre is null || ErSalgsordre)
+        {
+            return;
+        }
+        var p = MonteringPlan.Les(_ordre.MonteringJson) ?? new MonteringPlan();
+        var gamle = p.Montering ? p.Timer : (decimal?)null;
+        endre(p);
+        // En vare som nettopp er lagt til, har ikke varekortet (montasjetiden) lastet ennå.
+        foreach (var v in _ordre.Varer.Where(v => v.ComponentId is not null && v.Component is null && v.Id != 0))
+        {
+            await Db.Entry(v).Reference(x => x.Component).LoadAsync();
+        }
+        if (p.Montering && p.Kilde != "e")
+        {
+            p.Timer = MonteringBeregner.TimerFraVarene(p, _ordre.Varer);
+        }
+        if (p.Montering && (_ordre.EstimerteTimer is null || _ordre.EstimerteTimer == gamle))
+        {
+            _ordre.EstimerteTimer = p.Timer;
+        }
+        _ordre.MonteringJson = p.Skriv();
+        await Db.SaveChangesAsync();
+    }
+
+    // Varene er endret: timene følger med når de hentes fra varene.
+    private Task OppdaterMontering() =>
+        _ordre is not null && MonteringBeregner.Plan(_ordre) is { Montering: true } p && p.Kilde != "e" ? EndrePlan(_ => { }) : Task.CompletedTask;
+
+    private async Task SettOppgjor(ArbeidsordreType type)
+    {
+        if (!KanEndreOrdre || _ordre is null)
+        {
+            return;
+        }
+        _ordre.Type = type;
+        await Db.SaveChangesAsync();
+    }
+
+    private Task SettPlanTall(ChangeEventArgs e, Action<MonteringPlan, decimal> sett) =>
+        Tall(e) is { } v && v >= 0 ? EndrePlan(p => sett(p, v)) : Task.CompletedTask;
+
+    private Task VelgTillegg(string hva, bool pa) => EndrePlan(p =>
+    {
+        var kode = MonteringBeregner.Kode(_prisKoder, hva);
+        var kunde = _ordre!.Kunde ?? _ordre.Prosjekt?.Kunde;
+        switch (hva)
+        {
+            case "montering":
+                p.Montering = pa;
+                if (pa && p.Timepris == 0)
+                {
+                    p.Timekost = _ordre.KostprisTime ?? kode?.Kostpris ?? 0;
+                    p.Timepris = _ordre.Timepris ?? kunde?.FastTimeprisMontasje ?? kode?.Salgspris ?? 0;
+                    _ordre.Timepris ??= kunde?.FastTimeprisMontasje;
+                }
+                break;
+            case "rigg":
+                p.Rigg = pa;
+                break;
+            case "kjoring":
+                p.Kjoring = pa;
+                if (pa && p.KjoringPris == 0)
+                {
+                    p.KjoringAntall = Math.Max(1, Math.Ceiling((p.Montering ? p.Timer : 0) / 7.5m));
+                    p.KjoringKost = kode?.Kostpris ?? 0;
+                    p.KjoringPris = kode?.Salgspris ?? 0;
+                }
+                break;
+            case "feste":
+                p.Feste = pa;
+                break;
+            case "pl":
+                p.Pl = pa;
+                if (pa && p.PlPris == 0)
+                {
+                    var m = MonteringBeregner.Kode(_prisKoder, "montering");
+                    p.PlTimer = 1;
+                    p.PlKost = kode?.Kostpris ?? m?.Kostpris ?? 0;
+                    p.PlPris = kunde?.FastTimeprisProsjektledelse ?? kode?.Salgspris ?? m?.Salgspris ?? 0;
+                }
+                break;
+        }
+    });
+
+    private RenderFragment PlanFelt(string navn, decimal verdi, string enhet, Action<MonteringPlan, decimal> sett) => @<label class="mo-felt">@navn<span><input inputmode="decimal" value="@verdi.ToString("0.##", Kultur)" disabled="@(!KanEndreOrdre)" @onchange="@(e => SettPlanTall(e, sett))" />@enhet</span></label>;
+
+    private RenderFragment PlanValg(bool fast, Action<MonteringPlan, bool> sett) => @<span class="mo-sg" role="group">
+        <button type="button" class="@(fast ? "" : "pa")" aria-pressed="@(fast ? "false" : "true")" disabled="@(!KanEndreOrdre)" @onclick="@(() => EndrePlan(p => sett(p, false)))">Prosent</button>
+        <button type="button" class="@(fast ? "pa" : "")" aria-pressed="@(fast ? "true" : "false")" disabled="@(!KanEndreOrdre)" @onclick="@(() => EndrePlan(p => sett(p, true)))">Fast sum</button>
+    </span>;
+
+    private RenderFragment MonteringBoks(MonteringPlan p, List<ArbeidsordreOkonomiBeregner.ArbeidLinje> linjer, bool fast, bool teller) => @<section class="ol-boks mo-boks">
+        <div class="ol-hode mo-hode">
+            <h3>Montering og tillegg</h3>
+            <span class="mo-sg" role="group" aria-label="Oppgjør">
+                <button type="button" class="@(fast ? "pa" : "")" aria-pressed="@(fast ? "true" : "false")" disabled="@(!KanEndreOrdre)" @onclick="@(() => SettOppgjor(ArbeidsordreType.Fastpris))">Fastpris</button>
+                <button type="button" class="@(fast ? "" : "pa")" aria-pressed="@(fast ? "false" : "true")" disabled="@(!KanEndreOrdre)" @onclick="@(() => SettOppgjor(ArbeidsordreType.TidMedgatt))">Tid medgått</button>
+            </span>
+        </div>
+        @foreach (var (hva, navn, pa) in new[] { ("montering", "Montering", p.Montering), ("rigg", "Rigg/drift", p.Rigg), ("kjoring", "Kjøring", p.Kjoring), ("feste", "Festemateriell", p.Feste), ("pl", "Prosjektledelse", p.Pl) })
+        {
+            var nokkel = hva;
+            <div class="mo-rad" @key="nokkel">
+                <div class="mo-topp">
+                    <label><input type="checkbox" checked="@pa" disabled="@(!KanEndreOrdre)" @onchange="@(e => VelgTillegg(nokkel, e.Value is true))" />@navn</label>
+                    @if (pa && nokkel == "montering")
+                    {
+                        <span class="mo-lappwrap">
+                            <button type="button" class="mo-lapp @(p.Kilde == "e" ? "egne" : "")" aria-expanded="@(_montMeny ? "true" : "false")" disabled="@(!KanEndreOrdre)" @onclick="@(() => _montMeny = !_montMeny)">@(p.Kilde == "e" ? "Egne timer" : "Hentet fra varene")<Icon Name="chevron-down" /></button>
+                            @if (_montMeny)
+                            {
+                                <div class="mo-bak" @onclick="@(() => _montMeny = false)"></div>
+                                <div class="mo-meny">
+                                    @foreach (var (kilde, tekst) in new[] { ("a", "Montasjetid arbeidsordre"), ("p", "Montasjetid prosjekt"), ("e", "Skriv timene selv") })
+                                    {
+                                        <button type="button" class="@(p.Kilde == kilde ? "pa" : "")" @onclick="@(async () => { _montMeny = false; await EndrePlan(x => x.Kilde = kilde); })">@tekst</button>
+                                    }
+                                </div>
+                            }
+                        </span>
+                    }
+                    <b>@(linjer.FirstOrDefault(l => l.Plan == nokkel) is { } ml ? Belop(ml.Sum) + " kr" : pa ? "0,00 kr" : "")</b>
+                </div>
+                @if (pa)
+                {
+                    <div class="mo-felter">
+                        @switch (nokkel)
+                        {
+                            case "montering":
+                                @PlanFelt("Antall timer", p.Timer, "t", (x, v) => { x.Timer = v; x.Kilde = "e"; })
+                                @PlanFelt("Timekost", p.Timekost, "kr", (x, v) => x.Timekost = v)
+                                @PlanFelt("Timepris", _ordre!.Timepris ?? p.Timepris, "kr", (x, v) => { x.Timepris = v; _ordre!.Timepris = v; })
+                                break;
+                            case "rigg":
+                                @PlanValg(p.RiggFast, (x, f) => x.RiggFast = f)
+                                @if (p.RiggFast) { @PlanFelt("Sum", p.RiggSum, "kr", (x, v) => x.RiggSum = v) } else { @PlanFelt("Av monteringen", p.RiggProsent, "%", (x, v) => x.RiggProsent = v) }
+                                break;
+                            case "kjoring":
+                                @PlanFelt("Antall turer", p.KjoringAntall, "tur", (x, v) => x.KjoringAntall = v)
+                                @PlanFelt("Kost", p.KjoringKost, "kr", (x, v) => x.KjoringKost = v)
+                                @PlanFelt("Pris", p.KjoringPris, "kr", (x, v) => x.KjoringPris = v)
+                                break;
+                            case "feste":
+                                @PlanValg(p.FesteFast, (x, f) => x.FesteFast = f)
+                                @if (p.FesteFast) { @PlanFelt("Sum", p.FesteSum, "kr", (x, v) => x.FesteSum = v) } else { @PlanFelt("Av varene", p.FesteProsent, "%", (x, v) => x.FesteProsent = v) }
+                                break;
+                            default:
+                                @PlanFelt("Antall timer", p.PlTimer, "t", (x, v) => x.PlTimer = v)
+                                @PlanFelt("Timekost", p.PlKost, "kr", (x, v) => x.PlKost = v)
+                                @PlanFelt("Timepris", p.PlPris, "kr", (x, v) => x.PlPris = v)
+                                break;
+                        }
+                    </div>
+                    @if (nokkel == "montering" && p.Kilde != "e")
+                    {
+                        <button type="button" class="mo-lenke" aria-expanded="@(_montUtregning ? "true" : "false")" @onclick="@(() => _montUtregning = !_montUtregning)">@(_montUtregning ? "Skjul utregningen" : "Se utregningen")</button>
+                        @if (_montUtregning)
+                        {
+                            <table class="mo-ut">
+                                <thead><tr><th>Vare</th><th class="n">Antall</th><th class="n">Min. per stk</th></tr></thead>
+                                <tbody>
+                                    @foreach (var v in Ordrelinjer.Varer(_ordre!).Where(v => v.Antall > 0))
+                                    {
+                                        var min = MonteringBeregner.MinutterFor(p, v);
+                                        <tr @key="v.Id"><td>@v.Navn</td><td class="n">@v.Antall</td><td class="n"><input inputmode="numeric" class="@(min is null ? "mangler" : "")" value="@min" aria-label="@($"Minutter per stk, {v.Navn}")" disabled="@(!KanEndreOrdre)" @onchange="@(e => SettMinutter(v.Id, e))" /></td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                    }
+                }
+            </div>
+        }
+        @if (p.Montering || linjer.Count > 0)
+        {
+            <p class="mo-hint">@(fast ? "Faktureres slik det står her. Timer og kjøring som føres, kommer ikke i tillegg." : teller ? "Timene er et overslag. Fakturaen følger timene montøren fører." : "Timer eller kjøring er ført på ordren, så overslaget er ikke med i summen lenger.")</p>
+        }
+    </section>;
+
+    private Task SettMinutter(int vareId, ChangeEventArgs e) => EndrePlan(p =>
+    {
+        if (string.IsNullOrWhiteSpace(e.Value?.ToString()))
+        {
+            p.Minutter.Remove(vareId);
+        }
+        else if (Tall(e) is { } v and >= 0 and < 10000)
+        {
+            p.Minutter[vareId] = (int)Math.Round(v);
+        }
+    });
 
     private void VisOrdrebekreftelse(LagretPdf pdf)
     {
@@ -3636,6 +3956,7 @@ else if (_ordre is not null)
         _vareSok = "";
         _vareSokResultater = [];
         await Db.SaveChangesAsync();
+        await OppdaterMontering();
         await SikreVarerAsync();
     }
 
@@ -3657,6 +3978,7 @@ else if (_ordre is not null)
         }
 
         await AutoLagre();
+        await OppdaterMontering();
         await SikreVarerAsync();
     }
 
@@ -3729,6 +4051,7 @@ else if (_ordre is not null)
         Db.ArbeidsordreVarer.Remove(v);
         _ordre!.Varer.Remove(v);
         await Db.SaveChangesAsync();
+        await OppdaterMontering();
         await SikreVarerAsync();
     }
 
@@ -4351,6 +4674,8 @@ else if (_ordre is not null)
         _kartInitialisert = false;
     }
 
+    private bool _dragKoblet;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
@@ -4375,6 +4700,19 @@ else if (_ordre is not null)
         {
             await JS.InvokeVoidAsync("kart.init", "ordre-kart-visning", new[] { LagKartPunkt() });
             _kartInitialisert = true;
+        }
+
+        // Dra ordrelinjene. Koblingen gjøres på nytt når tabellen har vært borte.
+        var visLinjer = _ordre is not null && VisOrdrelinjer;
+        if (visLinjer && !_dragKoblet)
+        {
+            _dragKoblet = true;
+            _skannerDotNetRef ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("tilbudlinjer.kobleManuellDrag", "ordrelinjer-tabell", _skannerDotNetRef);
+        }
+        else if (!visLinjer)
+        {
+            _dragKoblet = false;
         }
 
         if (_skannerSkalStarte && _visSkannerModal)
@@ -5166,7 +5504,7 @@ else if (_ordre is not null)
         }
 
         // Minuslinjer er fradrag og skal ikke plukkes.
-        foreach (var v in _ordre?.Varer.Where(v => v.Antall >= 0) ?? [])
+        foreach (var v in _ordre is null ? [] : Ordrelinjer.Varer(_ordre).Where(v => v.Antall >= 0))
         {
             var tillegg = v.LagtTilAvBrukerId is not null;
             var plukket = v.Plukket || v.FraLagerId is not null;

@@ -102,6 +102,9 @@ public class Arbeidsordre
     // per kode (ArbeidOverstyringJson, se ArbeidsordreOkonomiBeregner).
     public bool ErDirekte { get; set; }
     public string? ArbeidOverstyringJson { get; set; }
+    // Gruppeoverskrifter og tekstlinjer (OrdreTekstlinje), og montering og tillegg (MonteringPlan).
+    public string? TekstlinjerJson { get; set; }
+    public string? MonteringJson { get; set; }
 
     public bool ErTilKontroll => MontorFerdigmeldtDato is not null
         && Status is not (ArbeidsordreStatus.Ferdig or ArbeidsordreStatus.Fakturert);

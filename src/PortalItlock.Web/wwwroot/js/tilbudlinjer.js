@@ -10,6 +10,17 @@ window.tilbudlinjer = (function () {
         }
         tabell.dataset.dragKoblet = "1";
 
+        // Pil opp og ned på håndtaket flytter linjen ett hakk (ordrelinjer).
+        tabell.addEventListener('keydown', e => {
+            const knapp = e.target.closest('[data-flytt-tast]');
+            if (!knapp || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) {
+                return;
+            }
+            e.preventDefault();
+            dotNetRef.invokeMethodAsync('FlyttMedTast', parseInt(knapp.dataset.flyttTast, 10), e.key === 'ArrowUp' ? -1 : 1)
+                .then(() => setTimeout(() => tabell.querySelector(`[data-flytt-tast="${knapp.dataset.flyttTast}"]`)?.focus(), 60));
+        });
+
         tabell.addEventListener('pointerdown', e => {
             if (e.button !== 0) {
                 return;
