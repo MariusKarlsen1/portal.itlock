@@ -58,6 +58,10 @@ public class Tilbud
     public bool PdfEnkel { get; set; }
     public bool EnkelVisMva { get; set; } = true;
     public bool EnkelVisDelsum { get; set; } = true;
+    public bool EnkelVisBelop { get; set; } = true;
+    // Egne valg, så det som er valgt for PDF-en med forside ikke følger med.
+    public bool EnkelVisVarenr { get; set; }
+    public bool EnkelVisDorer { get; set; }
 
     // Hvem som står under «Til» på forsiden av PDF-en. Kunde = prosjektets kunde
     // (som før). Tilbud sendes ofte til mange, så det kan være en annen kunde,

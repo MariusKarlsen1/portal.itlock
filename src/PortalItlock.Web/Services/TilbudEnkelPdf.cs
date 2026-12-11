@@ -27,15 +27,17 @@ public static class TilbudEnkelPdf
         List<string> kundeLinjer, string? deresKontakt, string? varKontakt, List<TilbudLinje> linjer,
         List<(string Navn, decimal Belop)> montering, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, decimal totaltEks, Action<ColumnDescriptor>? dorer = null)
     {
-        // De samme valgene som på PDF-en med forside.
-        var visLinjer = tilbud.SummerAlleBeslag && (linjer.Count > 0 || montering.Count > 0);
-        var visPriser = tilbud.VisEnhetspris;
-        var visMva = tilbud.EnkelVisMva && visPriser;
-        var visDelsum = tilbud.EnkelVisDelsum && visPriser;
+        var visLinjer = linjer.Count > 0 || montering.Count > 0;
+        var visPris = tilbud.VisEnhetspris;
+        var visBelop = tilbud.EnkelVisBelop;
+        var visDelsum = tilbud.EnkelVisDelsum;
+        // Uten beløp på linjene er beløpskolonnene bare til delsummene.
+        var belopKol = visBelop || (visDelsum && linjer.Any(l => l.ErGruppering));
+        var visMva = tilbud.EnkelVisMva && belopKol;
         // Med mva på linjene står summen i tabellen, under kolonnene den hører til.
         var sumITabellen = visMva && visLinjer && dorer is null;
-        var tall = (uint)(2 + (visPriser ? 1 : 0) + (visRabatt ? 1 : 0)); // kolonnene før beløp eks. mva
-        var alle = tall + (visPriser ? 1u : 0u) + (visMva ? 2u : 0u);
+        var tall = (uint)(2 + (visPris ? 1 : 0) + (visRabatt ? 1 : 0)); // kolonnene før beløp eks. mva
+        var alle = tall + (belopKol ? 1u : 0u) + (visMva ? 2u : 0u);
         var mva = Math.Round(totaltEks * Mva, 2);
         static string Kr(decimal v) => v.ToString("N2", Kultur);
         static string Inkl(decimal v) => Kr(v + Math.Round(v * Mva, 2));
@@ -97,9 +99,9 @@ public static class TilbudEnkelPdf
                     {
                         c.RelativeColumn();
                         c.ConstantColumn(46);
-                        if (visPriser) c.ConstantColumn(62);
+                        if (visPris) c.ConstantColumn(62);
                         if (visRabatt) c.ConstantColumn(40);
-                        if (visPriser) c.ConstantColumn(68);
+                        if (belopKol) c.ConstantColumn(68);
                         if (visMva) { c.ConstantColumn(60); c.ConstantColumn(70); }
                     });
                     t.Header(h =>
@@ -116,9 +118,9 @@ public static class TilbudEnkelPdf
                         }
                         H("Beskrivelse", hoyre: false);
                         H("Antall");
-                        if (visPriser) H("Enh.pris", "eks. mva");
+                        if (visPris) H("Enh.pris", "eks. mva");
                         if (visRabatt) H("Rabatt");
-                        if (visPriser) H("Beløp", "eks. mva");
+                        if (belopKol) H("Beløp", "eks. mva");
                         if (visMva) { H("Mva", "25 %"); H("Beløp", "inkl. mva"); }
                     });
 
@@ -133,16 +135,16 @@ public static class TilbudEnkelPdf
                         t.Cell().PaddingVertical(3).Text(x =>
                         {
                             x.Span(navn);
-                            if (!string.IsNullOrWhiteSpace(varenr) && !tilbud.SkjulVarenummerISammendrag)
+                            if (!string.IsNullOrWhiteSpace(varenr) && tilbud.EnkelVisVarenr)
                             {
                                 x.Span($"\n{varenr.Trim()}").FontSize(7.5f).FontColor(Dempet);
                             }
                         });
                         Tall(antall);
-                        if (visPriser) Tall(Kr(pris));
+                        if (visPris) Tall(Kr(pris));
                         if (visRabatt) Tall(rabatt);
-                        if (visPriser) Tall(Kr(belop));
-                        if (visMva) { Tall(Kr(Math.Round(belop * Mva, 2))); Tall(Inkl(belop)); }
+                        if (belopKol) Tall(visBelop ? Kr(belop) : "");
+                        if (visMva) { Tall(visBelop ? Kr(Math.Round(belop * Mva, 2)) : ""); Tall(visBelop ? Inkl(belop) : ""); }
                     }
                     void Gruppe(string navn, string? tekst)
                     {

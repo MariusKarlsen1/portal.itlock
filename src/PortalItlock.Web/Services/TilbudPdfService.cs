@@ -312,8 +312,9 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             .GroupBy(l => l.ComponentId!.Value)
             .ToDictionary(g => g.Key, g => (g.FirstOrDefault(l => l.LevertAv == LevertAv.F) ?? g.First()).Utpris);
 
+        var medDorer = tilbud.PdfEnkel ? tilbud.EnkelVisDorer : tilbud.VisAlleDorerFraBeslagsliste;
         var dorer = new List<Dor>();
-        if (tilbud.VisAlleDorerFraBeslagsliste)
+        if (medDorer)
         {
             dorer = await db.Dorer.AsNoTracking()
                 .Where(d => d.ProsjektId == tilbud.ProsjektId && (dorFilter == null || dorFilter.Contains(d.Id)))
@@ -358,7 +359,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         var dorTimepris = tilbud.BrukerKodelinjer && KodeLinjeBeregner.MontasjeLinjer(tilbud.KodeLinjer).FirstOrDefault() is { } montLinje
             ? montLinje.Salgspris
             : tilbud.Timepris;
-        if (tilbud.VisPrisPerDor && tilbud.VisAlleDorerFraBeslagsliste && dorTimepris > 0)
+        if (tilbud.VisPrisPerDor && medDorer && dorTimepris > 0)
         {
             var minutterPerVare = linjer.Where(l => l.ComponentId.HasValue && l.LevertAv == LevertAv.F)
                 .GroupBy(l => l.ComponentId!.Value)
@@ -411,9 +412,8 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
 
         if (tilbud.PdfEnkel)
         {
-            // Enkelt tilbud har de samme valgene som med forside. Står montasjen på dørene,
-            // er den ikke blant linjene.
-            var enkelDorer = tilbud.VisAlleDorerFraBeslagsliste && dorer.Any(d => d.Komponenter.Any(k => k.Component is not null));
+            // Står montasjen på dørene, er den ikke blant linjene.
+            var enkelDorer = medDorer && dorer.Any(d => d.Komponenter.Any(k => k.Component is not null));
             var enkelMontasjePaDorer = enkelDorer && montasjePerDor.Count > 0;
             var enkelKoder = KodeRader(tilbud, montasjeAndel);
             var monteringLinjer = enkelMontasjePaDorer ? [] : enkelKoder.Select(k => (k.Navn, k.Belop)).ToList();
@@ -424,7 +424,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             void EnkelDorer(ColumnDescriptor col)
             {
                 // Uten varelinjene over begynner dørene på første side.
-                if (tilbud.SummerAlleBeslag && linjer.Count + monteringLinjer.Count > 0)
+                if (linjer.Count + monteringLinjer.Count > 0)
                 {
                     col.Item().PageBreak();
                 }

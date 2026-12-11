@@ -8436,10 +8436,19 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("EgendefinerteDorer")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("EnkelVisBelop")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("EnkelVisDelsum")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("EnkelVisDorer")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("EnkelVisMva")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("EnkelVisVarenr")
                         .HasColumnType("INTEGER");
 
                     b.Property<decimal?>("EstimertTimerOverride")
