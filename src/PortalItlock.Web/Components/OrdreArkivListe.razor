@@ -152,7 +152,7 @@ else
                 {
                     var dager = DagerSiden(r);
                     <tr @key="r.Id" class="prosjekt-tr" @onclick="@(() => Nav.NavigateTo($"/arbeidsordre/{r.Id}"))">
-                        <td class="pa-nr">@r.Id</td>
+                        <td class="pa-nr">@(r.Nummer ?? r.Id.ToString())</td>
                         <td class="prosjekt-td-navn">@r.Tittel@if (r.ErDirektesalg) {<small class="pa-sub">Salgsordre · kun varer</small>}</td>
                         <td>@if (r.ProsjektNavn is null) { <span class="pr-tom">—</span> } else { @r.ProsjektNavn }</td>
                         <td>@if (r.KundeNavn is null) { <span class="pr-tom">—</span> } else { @r.KundeNavn }</td>
@@ -208,6 +208,8 @@ else
                                     <button type="button" class="pa-kn pa-kn-p" title="Marker som fakturert" @onclick="@(() => _bekrefterId = r.Id)"><Icon Name="check" />Fakturert</button>
                                 }
                             }
+                            <RadMeny Fast="true" Navn="@r.Tittel" RedigerHref="@($"/arbeidsordre/{r.Id}")" OnKopier="@(() => _kopier = r)" OnKrediter="@(() => _krediter = r)"
+                                     KrediterSperret="@(!ErFakturert ? "Ordren er ikke fakturert ennå" : r.HeltKreditert == true ? "Hele ordren er kreditert" : null)" />
                         </td>
                     </tr>
                 }
@@ -241,7 +243,29 @@ else
 </div>
 </div>
 
+@if (_kopier is { } kop)
+{
+    <KopierOrdreDialog OrdreId="kop.Id" Tittel="@kop.Tittel" KundeId="kop.KundeId" OnLukk="@(() => _kopier = null)" />
+}
+@if (_krediter is { } kred)
+{
+    <KrediterDialog OrdreId="kred.Id" BrukerId="_brukerId" BrukerNavn="@_brukerNavn" OnLukk="@(() => _krediter = null)" OnKreditert="Kreditert" />
+}
+
 @code {
+    [CascadingParameter] private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
+    private OrdreRad? _kopier;
+    private OrdreRad? _krediter;
+    private int? _brukerId;
+    private string? _brukerNavn;
+
+    private async Task Kreditert(string melding)
+    {
+        _krediter = null;
+        _melding = melding;
+        await LastAsync();
+    }
+
     // "ferdigmeldte" eller "fakturert"
     [Parameter, EditorRequired] public string Arkiv { get; set; } = "ferdigmeldte";
 
@@ -255,6 +279,8 @@ else
     private sealed class OrdreRad
     {
         public int Id { get; set; }
+        public string? Nummer { get; set; }
+        public int? KundeId { get; set; }
         public string Tittel { get; set; } = "";
         public string? ProsjektNavn { get; set; }
         public string? KundeNavn { get; set; }
@@ -336,7 +362,8 @@ else
                     || (r.ProsjektNavn?.Contains(sok, StringComparison.CurrentCultureIgnoreCase) ?? false)
                     || (r.KundeNavn?.Contains(sok, StringComparison.CurrentCultureIgnoreCase) ?? false)
                     || r.Montorer.Any(m => m.Contains(sok, StringComparison.CurrentCultureIgnoreCase))
-                    || r.Id.ToString() == sok.TrimStart('#'));
+                    || (r.Nummer ?? r.Id.ToString()).StartsWith(sok.TrimStart('#'))
+                    || $"AO-{r.Id}".Equals(sok, StringComparison.OrdinalIgnoreCase));
             q = _sortering switch
             {
                 "venter" or "eldste" => q.OrderBy(r => r.Dato ?? DateTime.MaxValue),
@@ -378,6 +405,11 @@ else
         {
             _sortering = "venter";
         }
+        if (AuthStateTask is not null && int.TryParse((await AuthStateTask).User.FindFirst("BrukerId")?.Value, out var bid))
+        {
+            _brukerId = bid;
+            _brukerNavn = await Db.Brukere.Where(b => b.Id == bid).Select(b => b.Navn).FirstOrDefaultAsync();
+        }
         await LastAsync();
         if (ErFakturert)
         {
@@ -411,6 +443,8 @@ else
         _rader = ordre.Select(a => new OrdreRad
         {
             Id = a.Id,
+            Nummer = a.Nummer,
+            KundeId = a.KundeId ?? a.Prosjekt?.KundeId,
             Tittel = a.Tittel,
             ProsjektNavn = a.Prosjekt?.Navn,
             KundeNavn = (a.Kunde ?? a.Prosjekt?.Kunde)?.Navn,
