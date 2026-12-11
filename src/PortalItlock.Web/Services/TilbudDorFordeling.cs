@@ -7,14 +7,15 @@ namespace PortalItlock.Web.Services;
 /// <summary>
 /// Fordeler prosjektets dører på tilbudene. Et tilbud kan gjelde bare noen dører
 /// (Tilbud.EgendefinerteDorer). Et tilbud uten dørvalg gjelder alle dørene som ikke
-/// er valgt i et annet tilbud. En dør ligger bare i ett tilbud om gangen; avslåtte
+/// er valgt i et annet tilbud til samme kunde. Flere kunder kan få tilbud på de samme
+/// dørene, men til hver kunde ligger en dør bare ett sted. En dør ligger bare i ett tilbud om gangen; avslåtte
 /// tilbud, endringsmeldinger og opsjonstilbud teller ikke.
 /// Når prosjektet er delt opp (minst ett tilbud har dørvalg), kan montøren bare
 /// starte på dører som ligger i et godkjent tilbud, eller som er frigitt manuelt.
 /// </summary>
 public static class TilbudDorFordeling
 {
-    public sealed record TilbudInfo(int Id, EndringsmeldingStatus Status, HashSet<int>? Dorer);
+    public sealed record TilbudInfo(int Id, EndringsmeldingStatus Status, HashSet<int>? Dorer, int? KundeId = null);
 
     public enum LaasType { Fri, VenterPaGodkjenning, IkkeTilbudt }
 
@@ -35,7 +36,7 @@ public static class TilbudDorFordeling
     public static bool ErRelevant(TilbudType type, EndringsmeldingStatus status) =>
         type == TilbudType.Tilbud && status != EndringsmeldingStatus.Avslatt;
 
-    public static TilbudInfo Info(Tilbud t) => new(t.Id, t.Status, TilbudPdfService.LesEgendefinerteDorer(t.EgendefinerteDorer));
+    public static TilbudInfo Info(Tilbud t) => new(t.Id, t.Status, TilbudPdfService.LesEgendefinerteDorer(t.EgendefinerteDorer), t.ForKundeId);
 
     public static bool ErDeltOpp(IEnumerable<TilbudInfo> tilbud) => tilbud.Any(t => t.Dorer is not null);
 
@@ -46,7 +47,7 @@ public static class TilbudDorFordeling
         {
             return valgt.Where(alleDorer.Contains).ToHashSet();
         }
-        var andreValgt = alle.Where(o => o.Id != t.Id && o.Dorer is not null).SelectMany(o => o.Dorer!).ToHashSet();
+        var andreValgt = alle.Where(o => o.Id != t.Id && o.KundeId == t.KundeId && o.Dorer is not null).SelectMany(o => o.Dorer!).ToHashSet();
         return alleDorer.Where(d => !andreValgt.Contains(d)).ToHashSet();
     }
 
@@ -55,7 +56,7 @@ public static class TilbudDorFordeling
     public static Dictionary<int, TilbudInfo> Opptatt(TilbudInfo t, IReadOnlyCollection<TilbudInfo> alle, IReadOnlyCollection<int> alleDorer)
     {
         var res = new Dictionary<int, TilbudInfo>();
-        foreach (var o in alle.Where(o => o.Id != t.Id).OrderByDescending(o => o.Status == EndringsmeldingStatus.Godkjent).ThenBy(o => o.Id))
+        foreach (var o in alle.Where(o => o.Id != t.Id && o.KundeId == t.KundeId).OrderByDescending(o => o.Status == EndringsmeldingStatus.Godkjent).ThenBy(o => o.Id))
         {
             if (o.Dorer is null && t.Dorer is null)
             {
@@ -105,9 +106,9 @@ public static class TilbudDorFordeling
     public static async Task<List<TilbudInfo>> HentTilbudAsync(ApplicationDbContext db, int prosjektId) =>
         (await db.Tilbud.AsNoTracking()
             .Where(t => t.ProsjektId == prosjektId && t.Type == TilbudType.Tilbud && t.Status != EndringsmeldingStatus.Avslatt)
-            .Select(t => new { t.Id, t.Status, t.EgendefinerteDorer })
+            .Select(t => new { t.Id, t.Status, t.EgendefinerteDorer, KundeId = t.KundeId ?? t.Prosjekt!.KundeId })
             .ToListAsync())
-        .Select(t => new TilbudInfo(t.Id, t.Status, TilbudPdfService.LesEgendefinerteDorer(t.EgendefinerteDorer)))
+        .Select(t => new TilbudInfo(t.Id, t.Status, TilbudPdfService.LesEgendefinerteDorer(t.EgendefinerteDorer), t.KundeId))
         .ToList();
 
     public static async Task<Dictionary<int, DorLaas>> LaaserAsync(ApplicationDbContext db, int prosjektId)
@@ -123,9 +124,9 @@ public static class TilbudDorFordeling
     {
         var tilbud = (await db.Tilbud.AsNoTracking()
             .Where(t => prosjektIder.Contains(t.ProsjektId) && t.Type == TilbudType.Tilbud && t.Status != EndringsmeldingStatus.Avslatt)
-            .Select(t => new { t.ProsjektId, t.Id, t.Status, t.EgendefinerteDorer }).ToListAsync())
+            .Select(t => new { t.ProsjektId, t.Id, t.Status, t.EgendefinerteDorer, KundeId = t.KundeId ?? t.Prosjekt!.KundeId }).ToListAsync())
             .GroupBy(t => t.ProsjektId)
-            .ToDictionary(g => g.Key, g => g.Select(t => new TilbudInfo(t.Id, t.Status, TilbudPdfService.LesEgendefinerteDorer(t.EgendefinerteDorer))).ToList());
+            .ToDictionary(g => g.Key, g => g.Select(t => new TilbudInfo(t.Id, t.Status, TilbudPdfService.LesEgendefinerteDorer(t.EgendefinerteDorer), t.KundeId)).ToList());
         var dorer = await db.Dorer.AsNoTracking().Where(d => prosjektIder.Contains(d.ProsjektId))
             .Select(d => new { d.ProsjektId, d.Id, Frigitt = d.FrigittForMontasjeDato != null }).ToListAsync();
         var res = new Dictionary<int, DorLaas>();

@@ -61,7 +61,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
 
         var org = RapportProfil.Fra(tenantContext.Current);
         var prosjekt = tilbud.Prosjekt;
-        var kunde = prosjekt?.Kunde;
+        var kunde = tilbud.ForKunde;
         var varer = tilbud.Linjer.Where(l => l.LevertAv == LevertAv.F && !l.ErGruppering && l.Antall != 0)
             .OrderBy(l => l.Rekkefolge).ToList();
         var sumVarer = varer.Sum(l => l.Utpris * l.Antall);

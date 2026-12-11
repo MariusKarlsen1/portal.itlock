@@ -27,7 +27,7 @@
             var godkjent = IPerioden.Count(r => r.Status == EndringsmeldingStatus.Godkjent);
             var gamle = venter.Count(r => Dager(r) > 30);
             <div class="rr-kpis">
-                <div class="rr-kpi"><small>Tilbudsreserve</small><b>@RapportPeriode.Kr(venter.Sum(r => r.Sum))</b><span>venter på svar fra kunde</span></div>
+                <div class="rr-kpi"><small>Tilbudsreserve</small><b>@RapportPeriode.Kr(venter.Where(r => r.Teller).Sum(r => r.Sum))</b><span>venter på svar fra kunde</span></div>
                 <div class="rr-kpi"><small>Tilbud som venter</small><b>@venter.Count</b><span>@(venter.Count == 0 ? "–" : $"snitt {RapportPeriode.Kr(venter.Average(r => r.Sum))}")</span></div>
                 <div class="rr-kpi @(gamle > 0 ? "varsel" : "")"><small>Eldste venter</small><b>@(venter.Count == 0 ? "–" : $"{venter.Max(Dager)} dager")</b><span>@(gamle == 0 ? "ingen over 30 dager" : $"{gamle} over 30 dager")</span></div>
                 <div class="rr-kpi"><small>Vinnerandel</small><b>@(besvart == 0 ? "–" : RapportPeriode.Prosent(godkjent, besvart))</b><span>@godkjent av @besvart besvarte tilbud</span></div>
@@ -82,7 +82,7 @@
                                         <td><a href="@($"/tilbud/{r.TilbudId}")">@r.Tittel</a><small><a href="@($"/prosjekter/{r.ProsjektId}")">@r.ProsjektNavn</a></small></td>
                                         <td><span class="rr-pille @StatusCss(r.Status)">@r.Status.Visningsnavn()</span></td>
                                         <td class="n">@if (folgOpp){<b class="tr-rod">@dager dager</b>}else{<span class="dempet">@dager dager</span>}</td>
-                                        <td class="n"><b>@RapportPeriode.Kr(r.Sum)</b></td>
+                                        <td class="n"><b>@RapportPeriode.Kr(r.Sum)</b>@if (!r.Teller) {<small style="display:block">samme jobb, ikke i summen</small>}</td>
                                         <td class="n">@if (folgOpp){<a class="rr-knapp liten" href="@($"/tilbud/{r.TilbudId}")">Følg opp ›</a>}</td>
                                     </tr>
                                 }
@@ -90,7 +90,7 @@
                             <tfoot>
                                 <tr>
                                     <td colspan="5">Sum (@liste.Count tilbud)</td>
-                                    <td class="n">@RapportPeriode.Kr(liste.Sum(r => r.Sum))</td>
+                                    <td class="n">@RapportPeriode.Kr(liste.Where(r => r.Teller).Sum(r => r.Sum))</td>
                                     <td></td>
                                 </tr>
                             </tfoot>
@@ -110,7 +110,7 @@
 
     private sealed record Rad(
         int TilbudId, string Tittel, DateTime SendtDato, decimal Sum, EndringsmeldingStatus Status,
-        int ProsjektId, string ProsjektNavn, string? KundeNavn);
+        int ProsjektId, string ProsjektNavn, string? KundeNavn, bool Teller);
 
     private List<Rad> _rader = [];
 
@@ -164,13 +164,16 @@
     {
         await TilbudSendtFiks.SikreAsync(Db);
         _rader = await Db.Tilbud
-            .Where(t => t.SendtDato != null)
+            .Where(t => t.SendtDato != null && !t.IkkeValgt)
             .Include(t => t.Prosjekt).ThenInclude(p => p!.Kunde)
             .OrderByDescending(t => t.SendtDato)
             .Select(t => new Rad(
                 t.Id, t.Tittel, t.SendtDato!.Value, t.SendtSum ?? 0, t.Status,
-                t.ProsjektId, t.Prosjekt!.Navn, t.Prosjekt!.Kunde == null ? null : t.Prosjekt!.Kunde!.Navn))
+                t.ProsjektId, t.Prosjekt!.Navn, t.KundeId != null ? t.Kunde!.Navn : t.Prosjekt!.Kunde == null ? null : t.Prosjekt!.Kunde!.Navn, true))
             .ToListAsync();
+        // Samme jobb til flere kunder: alle står i listen, men bare én er med i summen.
+        var ikkeTellende = await TilbudKunder.IkkeTellendeAsync(Db);
+        _rader = _rader.Select(r => r with { Teller = !ikkeTellende.Contains(r.TilbudId) }).ToList();
     }
 
     // Tilbudene er allerede lastet; periodevalget filtrerer bare på sendt-dato.

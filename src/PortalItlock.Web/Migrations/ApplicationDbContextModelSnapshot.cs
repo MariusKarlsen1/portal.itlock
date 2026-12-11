@@ -6601,6 +6601,28 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("ProsjektRoller");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.ProsjektTilbudKunde", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("KundeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ProsjektId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KundeId");
+
+                    b.HasIndex("ProsjektId", "KundeId")
+                        .IsUnique();
+
+                    b.ToTable("ProsjektTilbudKunder");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.ProsjektVedlegg", b =>
                 {
                     b.Property<int>("Id")
@@ -8300,6 +8322,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<DateTime?>("GyldigTil")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("IkkeValgt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("KontaktpersonEpost")
                         .HasColumnType("TEXT");
 
@@ -8308,6 +8333,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<string>("KontaktpersonTelefon")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("KundeId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Leveringstid")
                         .HasColumnType("TEXT");
@@ -8434,6 +8462,8 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("KundeId");
 
                     b.HasIndex("OpprinneligTilbudId");
 
@@ -10864,6 +10894,25 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Prosjekt");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.ProsjektTilbudKunde", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Kunde", "Kunde")
+                        .WithMany()
+                        .HasForeignKey("KundeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PortalItlock.Web.Models.Prosjekt", "Prosjekt")
+                        .WithMany()
+                        .HasForeignKey("ProsjektId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Kunde");
+
+                    b.Navigation("Prosjekt");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.ProsjektVedlegg", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.ProsjektMappe", "Mappe")
@@ -11260,6 +11309,11 @@ namespace PortalItlock.Web.Migrations
 
             modelBuilder.Entity("PortalItlock.Web.Models.Tilbud", b =>
                 {
+                    b.HasOne("PortalItlock.Web.Models.Kunde", "Kunde")
+                        .WithMany()
+                        .HasForeignKey("KundeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PortalItlock.Web.Models.Tilbud", "OpprinneligTilbud")
                         .WithMany()
                         .HasForeignKey("OpprinneligTilbudId")
@@ -11270,6 +11324,8 @@ namespace PortalItlock.Web.Migrations
                         .HasForeignKey("ProsjektId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Kunde");
 
                     b.Navigation("OpprinneligTilbud");
 

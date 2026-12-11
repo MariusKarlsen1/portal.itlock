@@ -356,7 +356,7 @@ public partial class KundeSkjema
         get
         {
             var vunnet = TilbudIAr.Count(t => t.Status == EndringsmeldingStatus.Godkjent);
-            var avgjort = vunnet + TilbudIAr.Count(t => t.Status == EndringsmeldingStatus.Avslatt);
+            var avgjort = vunnet + TilbudIAr.Count(t => t.Status == EndringsmeldingStatus.Avslatt && !t.IkkeValgt);
             return avgjort == 0 ? null : vunnet * 100 / avgjort;
         }
     }
@@ -654,7 +654,7 @@ public partial class KundeSkjema
         await TilbudSendtFiks.SikreAsync(Db);
         _tilbudListe = await Db.Tilbud
             .AsNoTracking()
-            .Where(t => t.Prosjekt!.KundeId == Id)
+            .Where(t => (t.KundeId ?? t.Prosjekt!.KundeId) == Id)
             .Include(t => t.Prosjekt)
             .OrderByDescending(t => t.OpprettetDato)
             .ToListAsync();

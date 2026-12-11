@@ -394,11 +394,11 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             ? await db.Brukere.AsNoTracking().FirstOrDefaultAsync(b => b.Id == opprettetAv && b.Aktiv && b.SlettetDato == null)
             : null;
         var (kontaktNavn, kontaktEpost) = Kontaktperson(org, oppretter, tilbud.Prosjekt?.Prosjektleder);
-        // Mottakeren under «Til»: prosjektets kunde (som før), en annen kunde,
+        // Mottakeren under «Til»: tilbudets kunde (som før), en annen kunde,
         // fritekst eller ingen. «v/» med kontaktperson hører bare til prosjektets kunde.
         var kunde = tilbud.PdfMottaker switch
         {
-            TilbudMottaker.Kunde => tilbud.Prosjekt?.Kunde,
+            TilbudMottaker.Kunde => tilbud.ForKunde,
             TilbudMottaker.AnnenKunde when tilbud.PdfMottakerKundeId is int mk => await db.Kunder.AsNoTracking().FirstOrDefaultAsync(k => k.Id == mk),
             _ => null
         };

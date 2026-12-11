@@ -24,7 +24,7 @@ public class TripletexOrdreCsvService(ApplicationDbContext db)
             return (null, "Fant ikke tilbudet.");
         }
 
-        var kunde = tilbud.Prosjekt?.Kunde;
+        var kunde = tilbud.ForKunde;
         if (kunde is null)
         {
             return (null, "Tilbudet må være koblet til et prosjekt med kunde for å kunne eksporteres.");

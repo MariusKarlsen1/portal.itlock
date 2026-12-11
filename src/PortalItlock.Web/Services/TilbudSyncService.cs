@@ -19,7 +19,7 @@ public class TilbudSyncService(ApplicationDbContext db)
             return;
         }
 
-        var tilbudListe = await db.Tilbud.Include(t => t.Linjer).Where(t => t.ProsjektId == prosjektId && t.Type != TilbudType.Opsjon).ToListAsync();
+        var tilbudListe = await db.Tilbud.Include(t => t.Linjer).Include(t => t.Prosjekt).Where(t => t.ProsjektId == prosjektId && t.Type != TilbudType.Opsjon).ToListAsync();
         if (tilbudListe.Count == 0)
         {
             return;

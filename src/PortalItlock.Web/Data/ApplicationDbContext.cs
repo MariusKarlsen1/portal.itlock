@@ -83,6 +83,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ProsjektMappe> ProsjektMapper => Set<ProsjektMappe>();
     public DbSet<ProsjektLenke> ProsjektLenker => Set<ProsjektLenke>();
     public DbSet<Plantegning> Plantegninger => Set<Plantegning>();
+    public DbSet<ProsjektTilbudKunde> ProsjektTilbudKunder => Set<ProsjektTilbudKunde>();
     public DbSet<ProsjektRevisjon> ProsjektRevisjoner => Set<ProsjektRevisjon>();
     public DbSet<PlantegningRevisjon> PlantegningRevisjoner => Set<PlantegningRevisjon>();
     public DbSet<PlantegningBrann> PlantegningBranntegninger => Set<PlantegningBrann>();
@@ -1567,6 +1568,21 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .WithMany()
             .HasForeignKey(f => f.TilOppfolgingHosBrukerId)
             .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<Tilbud>()
+            .HasOne(t => t.Kunde)
+            .WithMany()
+            .HasForeignKey(t => t.KundeId)
+            .OnDelete(DeleteBehavior.SetNull);
+        // Kunden følger alltid med, så ingen steder viser prosjektets kunde ved en feil.
+        modelBuilder.Entity<Tilbud>().Navigation(t => t.Kunde).AutoInclude();
+
+        modelBuilder.Entity<ProsjektTilbudKunde>(e =>
+        {
+            e.HasOne(x => x.Prosjekt).WithMany().HasForeignKey(x => x.ProsjektId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Kunde).WithMany().HasForeignKey(x => x.KundeId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ProsjektId, x.KundeId }).IsUnique();
+        });
 
         modelBuilder.Entity<Tilbud>()
             .HasOne(t => t.OpprinneligTilbud)

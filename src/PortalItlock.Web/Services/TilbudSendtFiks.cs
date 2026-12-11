@@ -16,7 +16,7 @@ public static class TilbudSendtFiks
     {
         var mangler = await db.Tilbud
             .Where(t => (t.Status == EndringsmeldingStatus.Godkjent || t.Status == EndringsmeldingStatus.Avslatt)
-                && (t.SendtDato == null || t.SendtSum == null))
+                && !t.IkkeValgt && (t.SendtDato == null || t.SendtSum == null))
             .Include(t => t.Linjer)
             .Include(t => t.KodeLinjer)
             .AsSplitQuery()

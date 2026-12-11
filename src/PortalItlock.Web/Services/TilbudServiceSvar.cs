@@ -9,7 +9,7 @@ namespace PortalItlock.Web.Services;
 // til å vise når kunden svarte.
 public static class TilbudServiceSvar
 {
-    public sealed record Svar(int TilbudId, bool Godkjent, DateTime Dato);
+    public sealed record Svar(int TilbudId, bool Godkjent, DateTime Dato, bool Teller = true);
 
     public static async Task<List<Svar>> HentAsync(ApplicationDbContext db)
     {
@@ -29,16 +29,18 @@ public static class TilbudServiceSvar
             .Select(g => new { TilbudId = g.Key, Dato = g.Max(h => h.Tidspunkt) })
             .ToDictionaryAsync(x => x.TilbudId, x => x.Dato);
 
+        // Samme jobb til flere kunder teller bare én gang.
+        var ikkeTellende = await TilbudKunder.IkkeTellendeAsync(db);
         return tilbud.Select(t => t.Status == EndringsmeldingStatus.Godkjent
                 ? new Svar(t.Id, true, godkjentDato.TryGetValue(t.Id, out var d) ? d : (t.OppdatertDato ?? t.OpprettetDato).ToLocalTime())
-                : new Svar(t.Id, false, (t.AvslattDato ?? t.OppdatertDato ?? t.OpprettetDato).ToLocalTime()))
+                : new Svar(t.Id, false, (t.AvslattDato ?? t.OppdatertDato ?? t.OpprettetDato).ToLocalTime(), !ikkeTellende.Contains(t.Id)))
             .ToList();
     }
 
     // Andel godkjent av alle besvarte tilbud (valgt år, eller alle år).
     public static (int Godkjent, int Besvart) Vinnerrate(List<Svar> svar, int? ar)
     {
-        var aktuelle = svar.Where(s => ar is null || s.Dato.Year == ar).ToList();
+        var aktuelle = svar.Where(s => s.Teller).Where(s => ar is null || s.Dato.Year == ar).ToList();
         return (aktuelle.Count(s => s.Godkjent), aktuelle.Count);
     }
 

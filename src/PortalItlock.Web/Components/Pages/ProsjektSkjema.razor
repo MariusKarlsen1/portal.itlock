@@ -245,7 +245,33 @@ else
         <div class="pk-laast" role="status">
             <Icon Name="lock" />
             <span>@if (RevisjonsFaner.Contains(_activeTab)) {<b>@ProsjektRevisjon.NavnFor(laastNr) er låst.</b><text> Du ser prosjektet slik det var før @ProsjektRevisjon.NavnFor(laastNr + 1).</text>} else {<b>Denne fanen er felles for alle versjonene.</b><text> Du ser på @ProsjektRevisjon.NavnFor(laastNr), men endringer her gjelder hele prosjektet.</text>}</span>
+            @if (KanRedigereProsjekt && RevisjonsFaner.Contains(_activeTab))
+            {
+                <button type="button" class="ph-knapp ph-knapp-liten" @onclick="@(() => SporNyRevisjon(null))"><Icon Name="edit" />Endre</button>
+            }
             <button type="button" class="ph-knapp ph-knapp-liten" @onclick="@(() => VisRevisjon(SisteRevisjon))">Gå til @ProsjektRevisjon.NavnFor(SisteRevisjon)</button>
+        </div>
+    }
+    @if (_sporRevisjon && _visRevisjonNr is int sporNr)
+    {
+        @* Låste versjoner endres aldri. Vil man endre, lages en ny revisjon som starter likt. *@
+        <div class="dor-modal-overlay" @onclick="LukkSporRevisjon">
+            <div class="tb-modal" role="dialog" aria-modal="true" aria-label="Ny revisjon" @onclick:stopPropagation="true">
+                <h3>Ønsker du en ny revisjon?</h3>
+                <p class="tbk-hjelp">@ProsjektRevisjon.NavnFor(sporNr) er låst. @ProsjektRevisjon.NavnFor(SisteRevisjon + 1) starter som en kopi av den, og du gjør endringene der. De andre versjonene blir stående som de er.</p>
+                <div class="tb-modal-knapper">
+                    <button type="button" class="tb-kn" disabled="@_lagerRevisjon" @onclick="LukkSporRevisjon">Nei</button>
+                    <button type="button" class="tb-kn tb-kn-p" disabled="@_lagerRevisjon" @onclick="LagRevisjonFraLaast">@(_lagerRevisjon ? "Lager …" : $"Ja, lag {ProsjektRevisjon.NavnFor(SisteRevisjon + 1)}")</button>
+                </div>
+            </div>
+        </div>
+    }
+    @if (_revBeskjed is not null && _visRevisjonNr is null)
+    {
+        <div class="pk-laast" role="status">
+            <Icon Name="layers" />
+            <span>@_revBeskjed</span>
+            <button type="button" class="ph-knapp ph-knapp-liten" @onclick="@(() => _revBeskjed = null)">Lukk</button>
         </div>
     }
     @if (Id.HasValue && _activeTab == "revisjoner")
@@ -261,7 +287,8 @@ else
     {
         @if (_activeTab is "status" or "dorer" or "montering" or "beslagsliste" or "tilbud")
         {
-            <RevisjonVisning ProsjektId="Id.Value" Nr="vistNr" Fane="@_activeTab" KundeNavn="@KundeNavn" />
+            <RevisjonVisning ProsjektId="Id.Value" Nr="vistNr" Fane="@_activeTab" KundeNavn="@KundeNavn"
+                             OnEndre="@(KanRedigereProsjekt ? EventCallback.Factory.Create<int?>(this, SporNyRevisjon) : default)" />
         }
         else
         {
@@ -1847,14 +1874,47 @@ else
     {
         @* S1: knapper øverst, tabell annenhver grå/hvit. Beløpet regnes alltid fra tilbudet
            (samme som «Totalt eks. mva» der), og datoene for sendt og godkjent blir stående. *@
-        var synligeTilbud = _tilbud.Where(t => _tilbudChip == "" || t.Status.ToString() == _tilbudChip).ToList();
+        var kunder = TilbudKundeListe;
+        var kundeTilbud = TilbudForKunde(ValgtTilbudKunde);
+        var synligeTilbud = kundeTilbud.Where(t => _tilbudChip == "" || t.Status.ToString() == _tilbudChip).ToList();
         <div class="prosjekt-layout tilbud-layout">
+            @* Kundene som får tilbud på jobben. Trykk på en for å se tilbudene til den. *@
+            <div class="tbk-hode">
+                <span class="tbk-hint"><Icon Name="help-circle" />@(!kunder.Any(k => k.Id != 0) ? "Legg til kunden som skal ha tilbud." : "Velg en kunde for å se eller lage tilbud.")</span>
+                <button type="button" class="tb-kn" @onclick="ApneNyTilbudKunde"><Icon Name="plus" />Legg til kunde</button>
+            </div>
+            @if (kunder.Any(k => k.Id != 0))
+            {
+                <div class="tbk-liste">
+                    @foreach (var k in kunder)
+                    {
+                        var kunde = k;
+                        var hans = TilbudForKunde(kunde.Id);
+                        var siste = hans.FirstOrDefault(x => x.Status == EndringsmeldingStatus.Godkjent) ?? hans.FirstOrDefault();
+                        <div @key="kunde.Id" class="tbk-rad @(kunde.Id == ValgtTilbudKunde ? "pa" : "")">
+                            <button type="button" class="tbk-velg" aria-pressed="@(kunde.Id == ValgtTilbudKunde ? "true" : "false")" @onclick="@(() => VelgTilbudKunde(kunde.Id))">
+                                <span class="tbk-ik"><Icon Name="building" /></span>
+                                <span class="tbk-t"><b>@kunde.Navn</b><small>@(siste is null ? "Ingen tilbud ennå" : $"{hans.Count} tilbud, siste {TilbudBeregningHelper.BeregnTotaltUtenMva(siste).ToString("N0", Kultur)} kr")</small></span>
+                                @if (siste is not null)
+                                {
+                                    <span class="tb-p @TilbudPill(siste)">@TilbudStatusTekst(siste)</span>
+                                }
+                            </button>
+                            @if (siste is null && _tilbudKunder.Any(x => x.KundeId == kunde.Id) && kunde.Id != _form.KundeId)
+                            {
+                                <button type="button" class="tbk-fjern" title="Ta bort @kunde.Navn" aria-label="Ta bort @kunde.Navn" @onclick="@(() => FjernTilbudKunde(kunde.Id))"><Icon Name="x" /></button>
+                            }
+                        </div>
+                    }
+                </div>
+                @if (kunder.Count > 1) {<h3 class="tbk-navn">@kunder.FirstOrDefault(k => k.Id == ValgtTilbudKunde).Navn</h3>}
+            }
             <div class="tb-topp">
-                <button type="button" class="tb-chip @(_tilbudChip == "" ? "pa" : "")" @onclick='@(() => _tilbudChip = "")'>Alle <em>@_tilbud.Count</em></button>
+                <button type="button" class="tb-chip @(_tilbudChip == "" ? "pa" : "")" @onclick='@(() => _tilbudChip = "")'>Alle <em>@kundeTilbud.Count</em></button>
                 @foreach (var st in new[] { EndringsmeldingStatus.Utkast, EndringsmeldingStatus.SendtTilKunde, EndringsmeldingStatus.Godkjent, EndringsmeldingStatus.Avslatt })
                 {
                     var status = st;
-                    var antall = _tilbud.Count(t => t.Status == status);
+                    var antall = kundeTilbud.Count(t => t.Status == status);
                     @if (antall > 0)
                     {
                         <button type="button" class="tb-chip @(_tilbudChip == status.ToString() ? "pa" : "")" @onclick="@(() => _tilbudChip = status.ToString())">@TilbudStatusTekst(status) <em>@antall</em></button>
@@ -1863,16 +1923,16 @@ else
                 <span class="tb-hoyre">
                     <button type="button" class="tb-kn" @onclick="NyttOpsjonstilbud" title="Tilbud på varene som ligger under «Opsjon beslag» på dørene"><Icon Name="plus" />Opsjoner</button>
                     <button type="button" class="tb-kn" @onclick="StartEndringsmelding"><Icon Name="plus" />Endringsmelding / tillegg</button>
-                    <button type="button" class="tb-kn tb-kn-p" @onclick="NyttTilbud"><Icon Name="plus" />Nytt tilbud</button>
+                    <button type="button" class="tb-kn tb-kn-p" @onclick="StartNyttTilbud"><Icon Name="plus" />Nytt tilbud</button>
                 </span>
             </div>
 
-            @if (_tilbud.Count > 0)
+            @if (kundeTilbud.Count > 0)
             {
                 <div class="tb-k">
                     <div class="tb-scroll">
                         <table class="tb-tab">
-                            <thead><tr><th>Tilbud</th><th>Type</th><th class="h">Beløp eks. mva</th><th>Sendt</th><th>Godkjent</th><th>Status</th><th></th><th></th></tr></thead>
+                            <thead><tr><th>Tilbud</th><th>Type</th>@if (_revisjoner.Count > 0) {<th>Versjon</th>}<th class="h">Beløp eks. mva</th><th>Sendt</th><th>Godkjent</th><th>Status</th><th></th><th></th></tr></thead>
                             <tbody>
                                 @foreach (var t in synligeTilbud)
                                 {
@@ -1880,17 +1940,18 @@ else
                                     <tr @key="t.Id" @onclick="@(() => Nav.NavigateTo($"/tilbud/{tilbud.Id}"))">
                                         <td class="tb-tittel"><b>@t.Tittel</b><small>@(t.Type == TilbudType.Endringsmelding && t.OpprinneligTilbud is not null ? $"Tillegg til: {t.OpprinneligTilbud.Tittel}" : $"T-{t.OpprettetDato.Year}-{t.Id:000}")</small></td>
                                         <td>@(t.Type switch { TilbudType.Endringsmelding => "Endringsmelding", TilbudType.Opsjon => "Opsjoner", _ => "Hovedtilbud" })</td>
+                                        @if (_revisjoner.Count > 0) {<td><span class="tbk-ver">@ProsjektRevisjon.NavnFor(_tilbudVersjon.GetValueOrDefault(t.Id, SisteRevisjon))</span></td>}
                                         <td class="h tb-n"><b>@TilbudBeregningHelper.BeregnTotaltUtenMva(t).ToString("N0", Kultur) kr</b></td>
                                         <td class="tb-n">@if (t.SendtDato is { } sendt) {@sendt.ToString("dd.MM.yyyy")} else {<span class="tb-tom">–</span>}</td>
                                         <td class="tb-n">@if (t.GodkjentDato is { } godkjent) {@godkjent.ToString("dd.MM.yyyy")} else {<span class="tb-tom">–</span>}</td>
-                                        <td><span class="tb-p @TilbudPill(t.Status)">@if (t.Status == EndringsmeldingStatus.Godkjent) {<Icon Name="check" />} @TilbudStatusTekst(t.Status)</span></td>
+                                        <td><span class="tb-p @TilbudPill(t)">@if (t.Status == EndringsmeldingStatus.Godkjent) {<Icon Name="check" />} @TilbudStatusTekst(t)</span></td>
                                         <td class="h"><RadMeny Navn="@t.Tittel" RedigerHref="@($"/tilbud/{tilbud.Id}")" OnSlett="@(() => { _slettTilbudId = tilbud.Id; _slettTilbudNavn = tilbud.Tittel; })" /></td>
                                         <td class="tb-pil"><Icon Name="chevron-right" /></td>
                                     </tr>
                                 }
                                 @if (synligeTilbud.Count == 0)
                                 {
-                                    <tr><td colspan="8" class="tb-ingen">Ingen tilbud med denne statusen.</td></tr>
+                                    <tr><td colspan="@(_revisjoner.Count > 0 ? 9 : 8)" class="tb-ingen">Ingen tilbud med denne statusen.</td></tr>
                                 }
                             </tbody>
                         </table>
@@ -1898,7 +1959,7 @@ else
                     <div class="tb-fot">
                         @foreach (var (navn, status) in new[] { ("Godkjent", EndringsmeldingStatus.Godkjent), ("Sendt, venter svar", EndringsmeldingStatus.SendtTilKunde), ("Utkast", EndringsmeldingStatus.Utkast) })
                         {
-                            var liste = _tilbud.Where(t => t.Status == status).ToList();
+                            var liste = kundeTilbud.Where(t => t.Status == status).ToList();
                             @if (liste.Count > 0)
                             {
                                 <span>@navn <b>@liste.Sum(TilbudBeregningHelper.BeregnTotaltUtenMva).ToString("N0", Kultur) kr</b></span>
@@ -1910,7 +1971,7 @@ else
             }
             else
             {
-                <p class="list-empty">Ingen tilbud opprettet ennå.</p>
+                <p class="list-empty">@(kunder.Count > 1 ? $"{kunder.First(k => k.Id == ValgtTilbudKunde).Navn} har ikke fått tilbud ennå." : "Ingen tilbud opprettet ennå.")</p>
             }
 
             @if (_velgOpprinnelig)
@@ -1922,7 +1983,7 @@ else
                             Gjelder tilbud
                             <select @bind="_valgtOpprinneligTilbudId">
                                 <option value="">(ikke koblet til et bestemt tilbud)</option>
-                                @foreach (var t in _tilbud.Where(x => x.Type == TilbudType.Tilbud))
+                                @foreach (var t in kundeTilbud.Where(x => x.Type == TilbudType.Tilbud))
                                 {
                                     <option value="@t.Id">@t.Tittel · T-@t.OpprettetDato.Year-@t.Id.ToString("000")</option>
                                 }
@@ -1931,6 +1992,51 @@ else
                         <div class="tb-modal-knapper">
                             <button type="button" class="tb-kn" @onclick="@(() => _velgOpprinnelig = false)">Avbryt</button>
                             <button type="button" class="tb-kn tb-kn-p" @onclick="NyEndringsmelding"><Icon Name="plus" />Opprett</button>
+                        </div>
+                    </div>
+                </div>
+            }
+            @if (_nyttTilbudDlg)
+            {
+                <div class="dor-modal-overlay" @onclick="@(() => _nyttTilbudDlg = false)">
+                    <div class="tb-modal" role="dialog" aria-modal="true" aria-label="Nytt tilbud" @onclick:stopPropagation="true">
+                        <h3>Nytt tilbud</h3>
+                        <p class="tbk-hjelp">Hvem skal ha tilbudet? Velger du flere, får hver kunde sitt eget.</p>
+                        <div class="tbk-huk">
+                            @foreach (var k in kunder)
+                            {
+                                var id = k.Id;
+                                <label @key="id"><input type="checkbox" checked="@_nyttTilbudTil.Contains(id)" @onchange="@(() => { if (!_nyttTilbudTil.Remove(id)) { _nyttTilbudTil.Add(id); } })" />@k.Navn</label>
+                            }
+                        </div>
+                        <div class="tb-modal-knapper">
+                            <button type="button" class="tb-kn" @onclick="@(() => _nyttTilbudDlg = false)">Avbryt</button>
+                            <button type="button" class="tb-kn tb-kn-p" disabled="@(_nyttTilbudTil.Count == 0 || _lagerTilbud)" @onclick="LagNyeTilbud"><Icon Name="plus" />Lag tilbud</button>
+                        </div>
+                    </div>
+                </div>
+            }
+            @if (_nyKundeDlg)
+            {
+                var iListen = kunder.Select(k => k.Id).ToHashSet();
+                var treff = _kunder.Where(k => !iListen.Contains(k.Id) && (_nyKundeSok.Trim().Length == 0 || k.Navn.Contains(_nyKundeSok.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+                <div class="dor-modal-overlay" @onclick="@(() => _nyKundeDlg = false)">
+                    <div class="tb-modal" role="dialog" aria-modal="true" aria-label="Legg til kunde" @onclick:stopPropagation="true">
+                        <h3>Legg til kunde</h3>
+                        <input class="tbk-sok" type="search" placeholder="Søk etter kunde" aria-label="Søk etter kunde" @bind="_nyKundeSok" @bind:event="oninput" />
+                        <div class="tbk-treff">
+                            @foreach (var k in treff.Take(50))
+                            {
+                                var id = k.Id;
+                                <button type="button" @key="id" @onclick="@(() => LeggTilTilbudKunde(id))"><b>@k.Navn</b>@if (!string.IsNullOrWhiteSpace(k.Sted)) {<small>@k.Sted</small>}</button>
+                            }
+                            @if (treff.Count == 0)
+                            {
+                                <p class="tbk-hjelp">Fant ingen kunde. Opprett kunden under Kunder først.</p>
+                            }
+                        </div>
+                        <div class="tb-modal-knapper">
+                            <button type="button" class="tb-kn" @onclick="@(() => _nyKundeDlg = false)">Avbryt</button>
                         </div>
                     </div>
                 </div>
@@ -2899,6 +3005,10 @@ else
         _ => s.Visningsnavn()
     };
 
+    private static string TilbudStatusTekst(Tilbud t) => t.IkkeValgt ? t.StatusNavn : TilbudStatusTekst(t.Status);
+
+    private static string TilbudPill(Tilbud t) => t.IkkeValgt ? "s-gra" : TilbudPill(t.Status);
+
     private static string TilbudPill(EndringsmeldingStatus s) => s switch
     {
         EndringsmeldingStatus.SendtTilKunde => "s-gul",
@@ -3462,8 +3572,62 @@ else
         _revKlar = true;
     }
 
+    // Vil man endre noe i en låst versjon, spør vi om en ny revisjon som starter derfra.
+    private bool _sporRevisjon, _lagerRevisjon;
+    private int? _sporDorId;
+    private string? _revBeskjed;
+
+    private void SporNyRevisjon(int? dorId)
+    {
+        _sporDorId = dorId;
+        _sporRevisjon = true;
+    }
+
+    private void LukkSporRevisjon()
+    {
+        if (!_lagerRevisjon)
+        {
+            _sporRevisjon = false;
+        }
+    }
+
+    private async Task LagRevisjonFraLaast()
+    {
+        if (_lagerRevisjon || _visRevisjonNr is not int fra || !KanRedigereProsjekt)
+        {
+            return;
+        }
+        _lagerRevisjon = true;
+        StateHasChanged();
+        try
+        {
+            var res = await Revisjoner.NyAsync(Id!.Value, null, _naverendeBruker?.Navn, fra);
+            await RevisjonEndret();
+            _visRevisjonNr = null;
+            _revBeskjed = $"Du er nå i {ProsjektRevisjon.NavnFor(res.Nr)}, laget fra {ProsjektRevisjon.NavnFor(fra)}."
+                + (res.Beholdt.Count > 0 ? $" Dør {string.Join(", ", res.Beholdt)} har bilder eller annen historikk og er tatt med videre." : "");
+            if (_sporDorId is int dorId && _dorer.FirstOrDefault(d => d.Id == dorId) is { } dor)
+            {
+                TilDor(dor);
+            }
+        }
+        catch (DbUpdateException)
+        {
+            Db.ChangeTracker.Clear();
+            await RevisjonEndret();
+            _visRevisjonNr = null;
+            _revBeskjed = "Det ble ikke laget en ny revisjon. Noen andre kan ha endret prosjektet samtidig. Prøv igjen.";
+        }
+        finally
+        {
+            _lagerRevisjon = false;
+            _sporRevisjon = false;
+        }
+    }
+
     private void VisRevisjon(int nr)
     {
+        _revBeskjed = null;
         _verMeny = false;
         _selectedDoor = null;
         _visRevisjonNr = nr == SisteRevisjon ? null : nr;
@@ -3773,6 +3937,8 @@ else
                 .OrderBy(l => l.Navn)
                 .ToListAsync();
             _tilbud = existing.Tilbud.OrderByDescending(t => t.OpprettetDato).ToList();
+            _valgtTilbudKunde = null;
+            await LastTilbudKunder();
             _monteringLinjer = existing.MonteringLinjer.OrderBy(m => m.Rekkefolge).ToList();
 
             // Kun til visning på Oversikt - selve ordrene redigeres på
@@ -3840,6 +4006,7 @@ else
             _vedlegg = [];
             _mapper = [];
             _tilbud = [];
+            _tilbudKunder = [];
             _monteringLinjer = [];
             _dorer = [];
             _dorIdMaler = [];
@@ -4553,18 +4720,158 @@ else
 
     // Tilbud
 
-    private async Task NyttTilbud()
+    // ---- Kunder på tilbudene ----
+    // Flere kunder kan få tilbud på samme jobb (se Services/TilbudKunder.cs).
+    private List<ProsjektTilbudKunde> _tilbudKunder = [];
+    private Dictionary<int, int> _tilbudVersjon = [];
+    private int? _valgtTilbudKunde;
+    private bool _nyttTilbudDlg, _nyKundeDlg, _lagerTilbud;
+    private HashSet<int> _nyttTilbudTil = [];
+    private string _nyKundeSok = "";
+
+    // 0 = tilbud på et prosjekt uten kunde.
+    private int TilbudKundeId(Tilbud t) => t.KundeId ?? _form.KundeId ?? 0;
+
+    private List<Tilbud> TilbudForKunde(int kundeId) => _tilbud.Where(t => TilbudKundeId(t) == kundeId).ToList();
+
+    // Prosjektets kunde først, så de andre i alfabetisk rekkefølge.
+    private List<(int Id, string Navn)> TilbudKundeListe
+    {
+        get
+        {
+            var ider = _tilbud.Select(TilbudKundeId).Concat(_tilbudKunder.Select(x => x.KundeId)).ToHashSet();
+            if (_form.KundeId is int pk)
+            {
+                ider.Add(pk);
+            }
+            return ider.Where(id => id == 0 || _kunder.Any(k => k.Id == id))
+                .Select(id => (Id: id, Navn: id == 0 ? "Uten kunde" : _kunder.First(k => k.Id == id).Navn))
+                .OrderBy(k => k.Id != (_form.KundeId ?? 0)).ThenBy(k => k.Navn, StringComparer.Create(Kultur, true)).ToList();
+        }
+    }
+
+    private int ValgtTilbudKunde
+    {
+        get
+        {
+            var liste = TilbudKundeListe;
+            return _valgtTilbudKunde is int v && liste.Any(k => k.Id == v) ? v : liste.Count > 0 ? liste[0].Id : 0;
+        }
+    }
+
+    // Null på tilbudet = prosjektets kunde.
+    private int? KundeForTilbud(int kundeId) => kundeId == 0 || kundeId == _form.KundeId ? null : kundeId;
+
+    private void VelgTilbudKunde(int id)
+    {
+        _valgtTilbudKunde = id;
+        _tilbudChip = "";
+    }
+
+    private async Task LastTilbudKunder()
+    {
+        _tilbudKunder = await Db.ProsjektTilbudKunder.AsNoTracking().Where(x => x.ProsjektId == Id!.Value).ToListAsync();
+        // Versjonen kunden sist fikk PDF av. Tilbud uten PDF lages fra den åpne versjonen.
+        var ider = _tilbud.Select(t => t.Id).ToList();
+        _tilbudVersjon = (await Db.LagredePdfer.AsNoTracking().Where(p => p.EntityType == "Tilbud" && ider.Contains(p.EntityId))
+                .Select(p => new { p.EntityId, p.RevisjonNr, p.OpprettetDato }).ToListAsync())
+            .GroupBy(p => p.EntityId).ToDictionary(g => g.Key, g => g.OrderByDescending(p => p.OpprettetDato).First().RevisjonNr ?? 0);
+    }
+
+    private void ApneNyTilbudKunde()
+    {
+        _nyKundeSok = "";
+        _nyKundeDlg = true;
+    }
+
+    private async Task LeggTilTilbudKunde(int kundeId)
     {
         if (!Id.HasValue)
         {
             return;
         }
-
-        var tilbud = new Tilbud { ProsjektId = Id.Value, Tittel = "Lås & beslag" };
-
-        if (_form.Status == ProsjektStatus.Serviceavtale && _form.KundeId.HasValue)
+        if (!await Db.ProsjektTilbudKunder.AnyAsync(x => x.ProsjektId == Id.Value && x.KundeId == kundeId))
         {
-            var kunde = _kunder.FirstOrDefault(k => k.Id == _form.KundeId.Value);
+            Db.ProsjektTilbudKunder.Add(new ProsjektTilbudKunde { ProsjektId = Id.Value, KundeId = kundeId });
+            await Db.SaveChangesAsync();
+        }
+        _tilbudKunder = await Db.ProsjektTilbudKunder.AsNoTracking().Where(x => x.ProsjektId == Id.Value).ToListAsync();
+        VelgTilbudKunde(kundeId);
+        _nyKundeDlg = false;
+    }
+
+    private async Task FjernTilbudKunde(int kundeId)
+    {
+        await Db.ProsjektTilbudKunder.Where(x => x.ProsjektId == Id!.Value && x.KundeId == kundeId).ExecuteDeleteAsync();
+        _tilbudKunder.RemoveAll(x => x.KundeId == kundeId);
+    }
+
+    private async Task StartNyttTilbud()
+    {
+        if (TilbudKundeListe.Count > 1)
+        {
+            _nyttTilbudTil = [ValgtTilbudKunde];
+            _nyttTilbudDlg = true;
+            return;
+        }
+        if (await OpprettTilbud(ValgtTilbudKunde) is { } t)
+        {
+            Nav.NavigateTo($"/tilbud/{t.Id}");
+        }
+    }
+
+    // Ett tilbud per valgt kunde. Er det bare én, åpnes tilbudet med en gang.
+    private async Task LagNyeTilbud()
+    {
+        if (_lagerTilbud)
+        {
+            return;
+        }
+        _lagerTilbud = true;
+        try
+        {
+            var nye = new List<Tilbud>();
+            foreach (var (id, _) in TilbudKundeListe.Where(k => _nyttTilbudTil.Contains(k.Id)))
+            {
+                if (await OpprettTilbud(id) is { } t)
+                {
+                    nye.Add(t);
+                }
+            }
+            _nyttTilbudDlg = false;
+            if (nye.Count == 1)
+            {
+                Nav.NavigateTo($"/tilbud/{nye[0].Id}");
+                return;
+            }
+            foreach (var t in nye)
+            {
+                _tilbud.Remove(t);
+                _tilbud.Insert(0, t);
+            }
+            if (nye.Count > 0)
+            {
+                VelgTilbudKunde(TilbudKundeId(nye[0]));
+            }
+        }
+        finally
+        {
+            _lagerTilbud = false;
+        }
+    }
+
+    private async Task<Tilbud?> OpprettTilbud(int kundeId)
+    {
+        if (!Id.HasValue)
+        {
+            return null;
+        }
+
+        var tilbud = new Tilbud { ProsjektId = Id.Value, Tittel = "Lås & beslag", KundeId = KundeForTilbud(kundeId) };
+
+        if (_form.Status == ProsjektStatus.Serviceavtale && kundeId != 0)
+        {
+            var kunde = _kunder.FirstOrDefault(k => k.Id == kundeId);
             if (kunde?.FastPaslagProsent is decimal paslag)
             {
                 tilbud.PrisType = TilbudPrisType.Paslag;
@@ -4587,8 +4894,7 @@ else
             UtfortAvBrukerId = _naverendeBrukerId
         });
         await Db.SaveChangesAsync();
-
-        Nav.NavigateTo($"/tilbud/{tilbud.Id}");
+        return tilbud;
     }
 
     // Sletting går via ⋯-menyen og SlettDialog, så den alltid bekreftes.
@@ -4615,8 +4921,8 @@ else
             return;
         }
 
-        var hoved = _tilbud.FirstOrDefault(x => x.Type == TilbudType.Tilbud);
-        var tilbud = new Tilbud { ProsjektId = Id.Value, Tittel = "Opsjoner", Type = TilbudType.Opsjon, OpsjonPerDor = true };
+        var hoved = TilbudForKunde(ValgtTilbudKunde).FirstOrDefault(x => x.Type == TilbudType.Tilbud);
+        var tilbud = new Tilbud { ProsjektId = Id.Value, Tittel = "Opsjoner", KundeId = KundeForTilbud(ValgtTilbudKunde), Type = TilbudType.Opsjon, OpsjonPerDor = true };
         if (hoved is not null)
         {
             tilbud.PrisType = hoved.PrisType;
@@ -4640,7 +4946,7 @@ else
 
     private async Task StartEndringsmelding()
     {
-        if (_tilbud.Any(x => x.Type == TilbudType.Tilbud))
+        if (TilbudForKunde(ValgtTilbudKunde).Any(x => x.Type == TilbudType.Tilbud))
         {
             _valgtOpprinneligTilbudId = "";
             _velgOpprinnelig = true;
@@ -4829,6 +5135,7 @@ else
             Tittel = "Endringsmelding/tillegg",
             Type = TilbudType.Endringsmelding,
             OpprinneligTilbudId = opprinneligId,
+            KundeId = KundeForTilbud(ValgtTilbudKunde),
             ByggetrinnFilter = opprinnelig?.ByggetrinnFilter,
             EgendefinerteDorer = opprinnelig?.EgendefinerteDorer,
         };

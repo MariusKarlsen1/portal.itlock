@@ -1,10 +1,24 @@
-﻿namespace PortalItlock.Web.Models;
+﻿using System.ComponentModel.DataAnnotations.Schema;
+
+namespace PortalItlock.Web.Models;
 
 public class Tilbud
 {
     public int Id { get; set; }
     public int ProsjektId { get; set; }
     public Prosjekt? Prosjekt { get; set; }
+
+    // Kunden tilbudet er til. Null = prosjektets kunde. Flere kunder kan få tilbud
+    // på samme prosjekt (se Services/TilbudKunder.cs).
+    public int? KundeId { get; set; }
+    public Kunde? Kunde { get; set; }
+
+    [NotMapped] public Kunde? ForKunde => KundeId is null ? Prosjekt?.Kunde : Kunde;
+    [NotMapped] public int? ForKundeId => KundeId ?? Prosjekt?.KundeId;
+
+    // Avslått fordi en annen kunde på prosjektet godkjente. Vises som «Ikke valgt».
+    public bool IkkeValgt { get; set; }
+    [NotMapped] public string StatusNavn => IkkeValgt ? "Ikke valgt" : Status.Visningsnavn();
 
     public required string Tittel { get; set; }
     public string? ForesporselBeskrivelse { get; set; }
