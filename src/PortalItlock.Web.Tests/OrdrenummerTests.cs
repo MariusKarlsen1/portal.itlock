@@ -74,6 +74,29 @@ public class OrdrenummerTests : IDisposable
     }
 
     [Fact]
+    public async Task Gamle_tilbud_og_ordre_faar_nummer()
+    {
+        await using var db = Ny();
+        var pid = (await db.Prosjekter.FirstAsync()).Id;
+        var t1 = await Lagre(db, new Tilbud { Tittel = "En", ProsjektId = pid, OpprettetDato = new DateTime(2026, 1, 1) });
+        var t2 = await Lagre(db, new Tilbud { Tittel = "To", ProsjektId = pid, OpprettetDato = new DateTime(2026, 3, 1) });
+        var fri = O(); fri.OpprettetDato = new DateTime(2026, 2, 1);
+        await Lagre(db, fri);
+        var a = await Lagre(db, O(t1.Id));
+        var b = await Lagre(db, O(t1.Id));
+        await db.Tilbud.ExecuteUpdateAsync(s => s.SetProperty(x => x.Nummer, (int?)null));
+        await db.Arbeidsordre.ExecuteUpdateAsync(s => s.SetProperty(x => x.Nummer, (string?)null));
+        db.ChangeTracker.Clear();
+        await Ordrenummer.SettNesteAsync(db, 500);
+        for (var i = 0; i < 2; i++) Ordrenummer.GiGamleNummer(db); // andre gang skal ikke endre noe
+        Assert.Equal([500, 502], await db.Tilbud.OrderBy(x => x.Id).Select(x => x.Nummer!.Value).ToListAsync());
+        var o = await Ordrenummer.OrdreAsync(db);
+        Assert.Equal(("501", "500", "500-2"), (o[fri.Id], o[a.Id], o[b.Id]));
+        Assert.Equal(503, await Ordrenummer.NesteAsync(db));
+        Assert.NotEqual(0, t2.Id);
+    }
+
+    [Fact]
     public async Task Neste_nummer_maa_vaere_hoyere_enn_brukt()
     {
         await using var db = Ny();

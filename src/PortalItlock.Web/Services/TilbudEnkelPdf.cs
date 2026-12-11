@@ -25,11 +25,17 @@ public static class TilbudEnkelPdf
 
     public static byte[] Lag(RapportProfil org, PdfLogo logo, Tilbud tilbud, string tittel, string revTekst, string bunnLinje,
         List<string> kundeLinjer, string? deresKontakt, string? varKontakt, List<TilbudLinje> linjer,
-        List<(string Navn, decimal Belop)> montering, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, decimal totaltEks)
+        List<(string Navn, decimal Belop)> montering, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, decimal totaltEks, Action<ColumnDescriptor>? dorer = null)
     {
-        var visMva = tilbud.EnkelVisMva;
-        var tall = (uint)(3 + (visRabatt ? 1 : 0)); // kolonnene før beløp eks. mva
-        var alle = tall + 1 + (visMva ? 2u : 0u);
+        // De samme valgene som på PDF-en med forside.
+        var visLinjer = tilbud.SummerAlleBeslag && (linjer.Count > 0 || montering.Count > 0);
+        var visPriser = tilbud.VisEnhetspris;
+        var visMva = tilbud.EnkelVisMva && visPriser;
+        var visDelsum = tilbud.EnkelVisDelsum && visPriser;
+        // Med mva på linjene står summen i tabellen, under kolonnene den hører til.
+        var sumITabellen = visMva && visLinjer && dorer is null;
+        var tall = (uint)(2 + (visPriser ? 1 : 0) + (visRabatt ? 1 : 0)); // kolonnene før beløp eks. mva
+        var alle = tall + (visPriser ? 1u : 0u) + (visMva ? 2u : 0u);
         var mva = Math.Round(totaltEks * Mva, 2);
         static string Kr(decimal v) => v.ToString("N2", Kultur);
         static string Inkl(decimal v) => Kr(v + Math.Round(v * Mva, 2));
@@ -79,15 +85,21 @@ public static class TilbudEnkelPdf
                     F("Levering", tilbud.Leveringstid);
                 });
 
+                if (tilbud.VisForesporselIPdf && !string.IsNullOrWhiteSpace(tilbud.ForesporselBeskrivelse))
+                {
+                    col.Item().PaddingTop(16).Text(tilbud.ForesporselBeskrivelse.Trim()).LineHeight(1.35f);
+                }
+
+                if (visLinjer)
                 col.Item().PaddingTop(20).Table(t =>
                 {
                     t.ColumnsDefinition(c =>
                     {
                         c.RelativeColumn();
                         c.ConstantColumn(46);
-                        c.ConstantColumn(62);
+                        if (visPriser) c.ConstantColumn(62);
                         if (visRabatt) c.ConstantColumn(40);
-                        c.ConstantColumn(68);
+                        if (visPriser) c.ConstantColumn(68);
                         if (visMva) { c.ConstantColumn(60); c.ConstantColumn(70); }
                     });
                     t.Header(h =>
@@ -104,9 +116,9 @@ public static class TilbudEnkelPdf
                         }
                         H("Beskrivelse", hoyre: false);
                         H("Antall");
-                        H("Enh.pris", "eks. mva");
+                        if (visPriser) H("Enh.pris", "eks. mva");
                         if (visRabatt) H("Rabatt");
-                        H("Beløp", "eks. mva");
+                        if (visPriser) H("Beløp", "eks. mva");
                         if (visMva) { H("Mva", "25 %"); H("Beløp", "inkl. mva"); }
                     });
 
@@ -116,13 +128,20 @@ public static class TilbudEnkelPdf
                         var txt = (strek ? c.BorderTop(0.5f).BorderColor(Tynn) : c).PaddingVertical(3).PaddingLeft(4).AlignRight().Text(s);
                         if (fet) txt.Bold();
                     }
-                    void Linje(string navn, string antall, decimal pris, string rabatt, decimal belop)
+                    void Linje(string navn, string antall, decimal pris, string rabatt, decimal belop, string? varenr = null)
                     {
-                        t.Cell().PaddingVertical(3).Text(navn);
+                        t.Cell().PaddingVertical(3).Text(x =>
+                        {
+                            x.Span(navn);
+                            if (!string.IsNullOrWhiteSpace(varenr) && !tilbud.SkjulVarenummerISammendrag)
+                            {
+                                x.Span($"\n{varenr.Trim()}").FontSize(7.5f).FontColor(Dempet);
+                            }
+                        });
                         Tall(antall);
-                        Tall(Kr(pris));
+                        if (visPriser) Tall(Kr(pris));
                         if (visRabatt) Tall(rabatt);
-                        Tall(Kr(belop));
+                        if (visPriser) Tall(Kr(belop));
                         if (visMva) { Tall(Kr(Math.Round(belop * Mva, 2))); Tall(Inkl(belop)); }
                     }
                     void Gruppe(string navn, string? tekst)
@@ -141,7 +160,7 @@ public static class TilbudEnkelPdf
                     var iGruppe = 0;
                     void Slutt()
                     {
-                        if (tilbud.EnkelVisDelsum && delsum is { } d && iGruppe > 0) Delsum(d);
+                        if (visDelsum && delsum is { } d && iGruppe > 0) Delsum(d);
                         delsum = null;
                         iGruppe = 0;
                     }
@@ -157,7 +176,7 @@ public static class TilbudEnkelPdf
                         var rabatt = visRabatt ? rabattFor(l) : 0;
                         var belop = l.Utpris * l.Antall;
                         Linje(l.Navn, $"{l.Antall} {(string.IsNullOrWhiteSpace(l.Enhet) ? "stk" : l.Enhet)}", ForRabatt(l.Utpris, l.PrisVeiledende, rabatt),
-                            rabatt > 0 ? $"{rabatt.ToString("0.##", Kultur)} %" : "", belop);
+                            rabatt > 0 ? $"{rabatt.ToString("0.##", Kultur)} %" : "", belop, l.Component?.Produktkode);
                         delsum += belop;
                         iGruppe++;
                     }
@@ -179,14 +198,7 @@ public static class TilbudEnkelPdf
                         Slutt();
                     }
 
-                    // Sum
-                    void Sum(string navn, decimal v, bool fet, bool forst)
-                    {
-                        var c = t.Cell().ColumnSpan(tall).PaddingTop(forst ? 12 : 0).BorderTop(forst || fet ? 1 : 0).BorderColor(Strek).PaddingVertical(4).Text(navn);
-                        var b = t.Cell().PaddingTop(forst ? 12 : 0).BorderTop(forst || fet ? 1 : 0).BorderColor(Strek).PaddingVertical(4).AlignRight().Text(Kr(v));
-                        if (fet) { c.Bold().FontSize(10.5f); b.Bold(); }
-                    }
-                    if (visMva)
+                    if (sumITabellen)
                     {
                         t.Cell().ColumnSpan(tall).PaddingTop(12).BorderTop(1).BorderColor(Strek).PaddingVertical(4).Text("Sum").Bold().FontSize(10.5f);
                         foreach (var v in new[] { totaltEks, mva, totaltEks + mva })
@@ -194,12 +206,23 @@ public static class TilbudEnkelPdf
                             t.Cell().PaddingTop(12).BorderTop(1).BorderColor(Strek).PaddingVertical(4).AlignRight().Text(Kr(v)).Bold();
                         }
                     }
-                    else
+                });
+
+                dorer?.Invoke(col);
+
+                if (!sumITabellen)
+                col.Item().PaddingTop(dorer is not null ? 10 : visLinjer ? 0 : 12).ShowEntire().Table(t =>
+                {
+                    t.ColumnsDefinition(c => { c.RelativeColumn(); c.ConstantColumn(100); });
+                    void Sum(string navn, decimal v, bool fet, bool forst)
                     {
-                        Sum("Sum eks. mva", totaltEks, false, true);
-                        Sum("Mva 25 %", mva, false, false);
-                        Sum("Sum inkl. mva", totaltEks + mva, true, false);
+                        var c = t.Cell().PaddingTop(forst ? 12 : 0).BorderTop(forst || fet ? 1 : 0).BorderColor(Strek).PaddingVertical(4).Text(navn);
+                        var b = t.Cell().PaddingTop(forst ? 12 : 0).BorderTop(forst || fet ? 1 : 0).BorderColor(Strek).PaddingVertical(4).AlignRight().Text(Kr(v));
+                        if (fet) { c.Bold().FontSize(10.5f); b.Bold(); }
                     }
+                    Sum("Sum eks. mva", totaltEks, false, true);
+                    Sum("Mva 25 %", mva, false, false);
+                    Sum("Sum inkl. mva", totaltEks + mva, true, false);
                 });
 
                 // Forbehold og betingelser fra tilbudet står etter summen.

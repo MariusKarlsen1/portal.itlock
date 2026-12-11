@@ -6,7 +6,7 @@ namespace PortalItlock.Web.Services;
 
 // Nummer på tilbud og ordre: én felles serie per organisasjon. Ordre fra et tilbud
 // beholder tilbudets nummer (10001), neste ordre fra samme tilbud blir 10001-2.
-// Tilbud og ordre fra før serien har ikke nummer, og vises som før.
+// Tilbud og ordre fra før serien får nummer ved oppstart (GiGamleNummer).
 public static class Ordrenummer
 {
     public const int Start = 10001;
@@ -46,6 +46,42 @@ public static class Ordrenummer
             i++;
         }
         return $"{grunn}-{i}";
+    }
+
+    // Tilbud og ordre fra før serien: nummer i den rekkefølgen de ble laget, og
+    // ordren samme nummer som tilbudet sitt. Gjør ingenting når alt har nummer.
+    public static void GiGamleNummer(ApplicationDbContext db)
+    {
+        var tilbud = db.Tilbud.AsNoTracking().Where(t => t.Nummer == null).Select(t => new { t.Id, t.OpprettetDato }).ToList();
+        var ordre = db.Arbeidsordre.AsNoTracking().Where(a => a.Nummer == null).Select(a => new { a.Id, a.OpprettetDato, a.TilbudId }).ToList();
+        if (tilbud.Count + ordre.Count == 0)
+        {
+            return;
+        }
+        using var tx = db.Database.BeginTransaction();
+        var egne = tilbud.Select(t => (t.OpprettetDato, Ordre: false, t.Id))
+            .Concat(ordre.Where(a => a.TilbudId is null).Select(a => (a.OpprettetDato, Ordre: true, a.Id)))
+            .OrderBy(x => x.OpprettetDato).ThenBy(x => x.Ordre).ThenBy(x => x.Id);
+        foreach (var (_, erOrdre, id) in egne)
+        {
+            var n = TaNeste(db);
+            if (erOrdre)
+            {
+                var tekst = n.ToString();
+                db.Arbeidsordre.Where(a => a.Id == id).ExecuteUpdate(s => s.SetProperty(a => a.Nummer, tekst));
+            }
+            else
+            {
+                db.Tilbud.Where(t => t.Id == id).ExecuteUpdate(s => s.SetProperty(t => t.Nummer, n));
+            }
+        }
+        foreach (var a in ordre.Where(a => a.TilbudId is not null).OrderBy(a => a.OpprettetDato).ThenBy(a => a.Id))
+        {
+            var n = db.Tilbud.Where(t => t.Id == a.TilbudId).Select(t => t.Nummer).FirstOrDefault();
+            var tekst = n is int nr ? ForOrdreFraTilbud(db, nr) : TaNeste(db).ToString();
+            db.Arbeidsordre.Where(x => x.Id == a.Id).ExecuteUpdate(s => s.SetProperty(x => x.Nummer, tekst));
+        }
+        tx.Commit();
     }
 
     public static async Task<int> NesteAsync(ApplicationDbContext db) =>

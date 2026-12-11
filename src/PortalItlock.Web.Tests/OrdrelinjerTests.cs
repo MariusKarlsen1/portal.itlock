@@ -156,12 +156,15 @@ public class OrdrelinjerTests
         using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
         db.Database.EnsureCreated();
         var kunde = new Kunde { Navn = "Testkunde AS", Adresse = "Testveien 2", Postnr = "4515", Sted = "Mandal" };
-        var t = new Tilbud { Prosjekt = new Prosjekt { Navn = "P", Kunde = kunde }, Tittel = "Låser til boliger", PdfEnkel = true, EnkelVisMva = a, EnkelVisDelsum = a, VisRabattIPdf = a, Montasjekost = 4500, KontaktpersonNavn = "Kari Nordmann", GyldigTil = DateTime.Today.AddDays(30), Forside = "Betalingsbetingelser 30 dager." };
+        var vare = new Component { Navn = "Nøkkel blått lokk", Produktkode = "NK-100" };
+        var prosjekt = new Prosjekt { Navn = "P", Kunde = kunde };
+        for (var i = 1; i <= 3; i++) prosjekt.Dorer.Add(new Dor { Dornummer = $"D{i}", Komponenter = [new DorKomponent { Component = vare, Antall = 10, LevertAv = LevertAv.F }] });
+        var t = new Tilbud { Prosjekt = prosjekt, Timepris = 900, Tittel = "Låser til boliger", PdfEnkel = true, EnkelVisMva = a, EnkelVisDelsum = a, VisRabattIPdf = a, Montasjekost = 4500, KontaktpersonNavn = "Kari Nordmann", GyldigTil = DateTime.Today.AddDays(30), Forside = "Betalingsbetingelser 30 dager." };
         t.Linjer.Add(new TilbudLinje { Navn = "Låser til boligene", ErGruppering = true, Beskrivelse = "Det er medtatt i tilbudet:\n- 15 låser\n\nIkke medtatt:\n- Montering", Rekkefolge = 1 });
         t.Linjer.Add(new TilbudLinje { Navn = "Ovalsylinder utendørs rustfri med et ganske langt navn", Antall = 15, Utpris = 3121.20m, PrisVeiledende = 3672, RabattProsent = 15, Rekkefolge = 2 });
         t.Linjer.Add(new TilbudLinje { Navn = "Sylinderskilt", Antall = 15, Utpris = 84, Rekkefolge = 3 });
         t.Linjer.Add(new TilbudLinje { Navn = "Nøkler", ErGruppering = true, Rekkefolge = 4 });
-        t.Linjer.Add(new TilbudLinje { Navn = "Nøkkel blått lokk", Antall = 30, Utpris = 481, Rekkefolge = 5 });
+        t.Linjer.Add(new TilbudLinje { Navn = "Nøkkel blått lokk", Component = vare, MontasjeMinutter = 6, Antall = 30, Utpris = 481, Rekkefolge = 5 });
         db.Tilbud.Add(t);
 
         var o = MedGrupper();
@@ -181,6 +184,17 @@ public class OrdrelinjerTests
         var logo = new PdfLogo(new Miljo(webRoot));
         var pdf = await new TilbudPdfService(db, logo, new Firma()).GenerateAsync(t.Id);
         Assert.Equal("%PDF", Encoding.ASCII.GetString(pdf!, 0, 4));
+        // Alle kombinasjonene av valgene gir en PDF.
+        for (var i = 0; i < 32; i++)
+        {
+            (t.VisEnhetspris, t.SummerAlleBeslag, t.SkjulVarenummerISammendrag, t.VisAlleDorerFraBeslagsliste, t.VisPrisPerDor) =
+                ((i & 1) > 0, (i & 2) > 0, (i & 4) > 0, (i & 8) > 0, (i & 16) > 0);
+            t.ForesporselBeskrivelse = "Vi viser til befaringen.";
+            await db.SaveChangesAsync();
+            var v = await new TilbudPdfService(db, logo, new Firma()).GenerateAsync(t.Id);
+            Assert.Equal("%PDF", Encoding.ASCII.GetString(v!, 0, 4));
+            if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } mappe) File.WriteAllBytes(Path.Combine(mappe, $"valg-{a}-{i}.pdf"), v!);
+        }
         var ob = await new OrdrebekreftelsePdfService(db, logo, new Firma()).LagForArbeidsordreAsync(o.Id, null);
         Assert.Equal("%PDF", Encoding.ASCII.GetString(ob!.Pdf, 0, 4));
         if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)

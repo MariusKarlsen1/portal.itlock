@@ -502,6 +502,9 @@ using (var seedScope = app.Services.CreateScope())
             seedDb.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
             PortalItlock.Web.Services.TenantSeedHelper.SeedNyheter(seedDb);
             PortalItlock.Web.Services.TenantSeedHelper.SeedTestbrukere(seedDb);
+            // Feiler nummereringen, skal resten av oppstarten for organisasjonen gå som før.
+            try { PortalItlock.Web.Services.Ordrenummer.GiGamleNummer(seedDb); }
+            catch (Exception ex) { app.Logger.LogError(ex, "Nummer på gamle tilbud og ordre feilet for tenant {TenantId}", tenant.Id); }
             PortalItlock.Web.Services.LisensOmlegging.Kjor(platformDb, seedDb, tenant);
             // Alle organisasjoner skal ha e-postadresse og innstillinger fra start, ikke
             // først når noen åpner siden deres i adminportalen. Innkommende e-post

@@ -411,17 +411,38 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
 
         if (tilbud.PdfEnkel)
         {
-            // Enkelt tilbud: montasjen fra tilbudet som linjer nederst, uavhengig av «pris per dør».
-            var monteringLinjer = KodeRader(tilbud, montasjeAndel).Select(k => (k.Navn, k.Belop)).ToList();
-            if (monteringLinjer.Count == 0 && infoMontasje > 0)
+            // Enkelt tilbud har de samme valgene som med forside. Står montasjen på dørene,
+            // er den ikke blant linjene.
+            var enkelDorer = tilbud.VisAlleDorerFraBeslagsliste && dorer.Any(d => d.Komponenter.Any(k => k.Component is not null));
+            var enkelMontasjePaDorer = enkelDorer && montasjePerDor.Count > 0;
+            var enkelKoder = KodeRader(tilbud, montasjeAndel);
+            var monteringLinjer = enkelMontasjePaDorer ? [] : enkelKoder.Select(k => (k.Navn, k.Belop)).ToList();
+            if (!enkelMontasjePaDorer && monteringLinjer.Count == 0 && montasjekost > 0)
             {
-                monteringLinjer.Add((tilbud.BrukerKodelinjer ? "Montering og tillegg" : "Montering og igangsetting", infoMontasje));
+                monteringLinjer.Add((tilbud.BrukerKodelinjer ? "Montering og tillegg" : "Montering og igangsetting", montasjekost));
+            }
+            void EnkelDorer(ColumnDescriptor col)
+            {
+                // Uten varelinjene over begynner dørene på første side.
+                if (tilbud.SummerAlleBeslag && linjer.Count + monteringLinjer.Count > 0)
+                {
+                    col.Item().PageBreak();
+                }
+                else
+                {
+                    col.Item().PaddingTop(20);
+                }
+                RenderDorer(col, tilbud, dorer, utprisPerComponent, enkelMontasjePaDorer ? montasjePerDor : null, sikkerSideskift);
+                if (enkelMontasjePaDorer && infoMontasje > 0)
+                {
+                    RenderInfoMontasje(col, tilbud, infoMontasje, infoTimer, enkelKoder);
+                }
             }
             var tilLinjer = new List<string?> { mottakerNavn };
             tilLinjer.AddRange((kundeAdresse ?? "").Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             return TilbudEnkelPdf.Lag(org, pdfLogo, tilbud, dokumentTittel == "Opsjoner" ? "Opsjon" : dokumentTittel, revTekst, bunnLinje,
                 tilLinjer.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList(), attNavn, kontaktNavn,
-                linjer, monteringLinjer, visRabatt, RabattFor, utprisVarer + infoMontasje);
+                linjer, monteringLinjer, visRabatt, RabattFor, totaltUtenMva, enkelDorer ? EnkelDorer : null);
         }
 
         static void Etikett(ColumnDescriptor c, string tekst, Color farge) =>
