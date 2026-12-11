@@ -21,7 +21,8 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
         [ProsjektStatus.Aktiv, ProsjektStatus.Registrert, ProsjektStatus.UnderArbeid];
 
     private static readonly ArbeidsordreStatus[] AapneArbeidsordre =
-        [ArbeidsordreStatus.Ny, ArbeidsordreStatus.Planlagt, ArbeidsordreStatus.Klar, ArbeidsordreStatus.Pagaende];
+        [ArbeidsordreStatus.Ny, ArbeidsordreStatus.Planlagt, ArbeidsordreStatus.Klar, ArbeidsordreStatus.Pagaende,
+            ArbeidsordreStatus.Bestilt, ArbeidsordreStatus.Pakket, ArbeidsordreStatus.KlarTilHenting];
 
     public sealed record Kilde(int? ProsjektId, int? ArbeidsordreId)
     {
@@ -100,6 +101,16 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
                 Aktiv = AapneArbeidsordre.Contains(a.Status),
                 Behov = aoBehov.Where(v => v.ArbeidsordreId == a.Id).ToDictionary(v => v.ComponentId, v => v.Antall)
             });
+        }
+
+        // Varer som ikke telles på lager (frakt o.l.) reserveres aldri.
+        var ikkePaLager = await db.Components.AsNoTracking().Where(c => c.IkkePaLager).Select(c => c.Id).ToListAsync();
+        foreach (var b in resultat)
+        {
+            foreach (var id in ikkePaLager)
+            {
+                b.Behov.Remove(id);
+            }
         }
 
         return resultat;

@@ -31,7 +31,7 @@
 @inject AvstandService Avstand
 @inject ITenantContext TenantCtx
 
-<PageTitle>@(_ordre?.Tittel ?? "Arbeidsordre")</PageTitle>
+<PageTitle>@(_ordre is null ? "Arbeidsordre" : $"{_ordre.KortNr} {_ordre.Tittel}")</PageTitle>
 
 @if (_notFound)
 {
@@ -42,14 +42,14 @@ else if (_ordre is not null)
     <a class="back-link" href="/arbeidsordre">← Tilbake til arbeidsordre</a>
 
     <div class="ordre-header-rad">
-        <h1 class="ordre-tittel-h1">@_ordre.Tittel</h1>
+        <h1 class="ordre-tittel-h1"><span class="ordre-nr">@_ordre.KortNr</span> @_ordre.Tittel</h1>
         @if (_ordre.ErTilKontroll)
         {
             <StatusPill Tekst="Til kontroll" Ikon="eye" Farge="gul" />
         }
         else
         {
-            <StatusPill Tekst="@_ordre.Status.Visningsnavn()" Ikon="@_ordre.Status.PillIkon()" Farge="@_ordre.Status.PillFarge()" />
+            <StatusPill Tekst="@_ordre.Status.Visningsnavn(_ordre.Type)" Ikon="@_ordre.Status.PillIkon()" Farge="@_ordre.Status.PillFarge()" />
         }
         @if (_ordre.Krediteringer.Count > 0)
         {
@@ -108,7 +108,7 @@ else if (_ordre is not null)
     {
         @if (_ordre.KopiertFraId is int kfra)
         {
-            <p class="oh-kopi">Kopiert fra <a href="@($"/arbeidsordre/{kfra}")">ordre #@kfra</a></p>
+            <p class="oh-kopi">Kopiert fra <a href="@($"/arbeidsordre/{kfra}")">ordre @(_kopiertFraNr ?? $"#{kfra}")</a></p>
         }
         @foreach (var k in _ordre.Krediteringer.OrderBy(k => k.Id))
         {
@@ -321,13 +321,50 @@ else if (_ordre is not null)
                     </span>
                     <span></span>
                 </div>
+                @* Salgsordre har ikke kortet Jobben, så kontakt og hylle står her. *@
+                @if (ErSalgsordre && SalgKontakt is { } sk)
+                {
+                    <div class="ao-fakta-rad">
+                        <span class="ao-fakta-ik"><Icon Name="user" /></span>
+                        <span><b>@sk.Navn</b><small>@(sk.Telefon ?? "Ingen telefon")</small></span>
+                        <span class="ao-runde">
+                            @if (sk.Telefon is { } st)
+                            {
+                                <a class="ao-rund" href="@($"tel:{st.Replace(" ", "")}")" title="Ring @st" aria-label="Ring"><Icon Name="phone" /></a>
+                            }
+                            @if (sk.Epost is { } se)
+                            {
+                                <a class="ao-rund" href="@($"mailto:{se}")" title="Send e-post" aria-label="Send e-post"><Icon Name="mail" /></a>
+                            }
+                        </span>
+                    </div>
+                }
+                @if (ErSalgsordre && VisHylle)
+                {
+                    <div class="ao-fakta-rad">
+                        <span class="ao-fakta-ik"><Icon Name="box" /></span>
+                        @if (_hylleRediger && KanEndreOrdre)
+                        {
+                            <span><input class="ao-hylle" @bind="_ordre.Hentehylle" @bind:after="LagreHylle" placeholder="F.eks. 4B" aria-label="Hylle" maxlength="40" /></span>
+                            <button type="button" class="ao-lenke" @onclick="LagreHylle">Lagre</button>
+                        }
+                        else
+                        {
+                            <span><b class="@(string.IsNullOrWhiteSpace(_ordre.Hentehylle) ? "ao-ikke" : "")">@(string.IsNullOrWhiteSpace(_ordre.Hentehylle) ? "Ingen hylle valgt" : $"Ligger klart på hylle {_ordre.Hentehylle}")</b><small>@_ordre.Status.Visningsnavn(_ordre.Type)</small></span>
+                            @if (KanEndreOrdre)
+                            {
+                                <button type="button" class="ao-lenke" @onclick="@(() => _hylleRediger = true)">@(string.IsNullOrWhiteSpace(_ordre.Hentehylle) ? "Velg hylle" : "Endre")</button>
+                            }
+                        }
+                    </div>
+                }
                 @foreach (var t in _tilbudListe)
                 {
                     <div class="ao-fakta-rad" @key="t.Id">
                         <span class="ao-fakta-ik"><Icon Name="file-text" /></span>
                         <span>
                             <b>Tilbud: @t.Tittel</b>
-                            <small>#@t.Id · @t.Linjer @(t.Linjer == 1 ? "linje" : "linjer") · @t.Status.Visningsnavn()</small>
+                            <small>@(t.Nr ?? $"#{t.Id}") · @t.Linjer @(t.Linjer == 1 ? "linje" : "linjer") · @t.Status.Visningsnavn()</small>
                         </span>
                         <span class="ao-tb-hoyre">
                             @* Montører ser hvilke tilbud som er knyttet, men ikke prisen. *@
@@ -892,12 +929,12 @@ else if (_ordre is not null)
     </div>
 
     <div class="@FaneKlasse("detaljer")">
-    @{ var lesevisning = _erMobilvisning || !KanEndreOrdre; }
+    @{ var lesevisning = (_erMobilvisning && !ErNy) || !KanEndreOrdre; }
 
     @* Jobben *@
     <section class="ordre-section dt">
         <div class="dt-topp">
-            <h2><Icon Name="tool" />Jobben</h2>
+            <h2><Icon Name="@(ErSalgsordre ? "file-text" : "tool")" />@(ErSalgsordre ? "Ordre" : "Jobben")</h2>
             @if (!lesevisning && _savedMessage == "Lagret.")
             {
                 <span class="dt-lagret"><Icon Name="check" />Lagret</span>
@@ -919,7 +956,11 @@ else if (_ordre is not null)
             {
                 <div class="dt-rad"><span>Referanse</span><span>@_ordre.Referanse</span></div>
             }
-            <div class="dt-rad"><span>Status</span><span>@_ordre.Status.Visningsnavn()</span></div>
+            <div class="dt-rad"><span>Status</span><span>@_ordre.Status.Visningsnavn(_ordre.Type)</span></div>
+            @if (AvdelingNavn is { } avdNavn)
+            {
+                <div class="dt-rad"><span>Avdeling</span><span>@avdNavn</span></div>
+            }
             @if (!ErSalgsordre)
             {
                 <div class="dt-rad"><span>Med på jobben</span><span>@(string.Join(" og ", new[] { VisSjekkliste ? "Sjekkliste" : null, VisSluttrapport ? "Sluttrapport" : null }.OfType<string>()) is { Length: > 0 } med ? med : "Verken sjekkliste eller sluttrapport")</span></div>
@@ -933,7 +974,7 @@ else if (_ordre is not null)
         {
             <div class="dt-felter">
                 <label class="dt-felt dt-hel">Tittel
-                    <input @bind="_ordre.Tittel" @bind:after="Lagre" />
+                    <input @bind="TittelFelt" @bind:after="Lagre" placeholder="Hva gjelder ordren?" />
                 </label>
                 <label class="dt-felt">Type
                     <select @bind="_ordre.Type" @bind:after="Lagre">
@@ -946,12 +987,30 @@ else if (_ordre is not null)
                 </label>
                 <label class="dt-felt">Status
                     <select @bind="_ordre.Status" @bind:after="StatusEndret">
-                        @foreach (var s in ArbeidsordreStatusExtensions.Rekkefolge)
+                        @foreach (var s in StatusValg)
                         {
-                            <option value="@s">@s.Visningsnavn()</option>
+                            <option value="@s">@s.Visningsnavn(_ordre.Type)</option>
                         }
                     </select>
                 </label>
+                @if (ErSalgsordre && VisHylle)
+                {
+                    <label class="dt-felt">Klar på hylle
+                        <input @bind="_ordre.Hentehylle" @bind:after="Lagre" placeholder="F.eks. 4B" maxlength="40" />
+                    </label>
+                }
+                @if (ErAdminEllerPl && ValgbareAvdelinger.Count > 0)
+                {
+                    <label class="dt-felt">Avdeling
+                        <select @bind="_ordre.AvdelingId" @bind:after="Lagre">
+                            <option value="">Velg avdeling</option>
+                            @foreach (var avd in ValgbareAvdelinger)
+                            {
+                                <option value="@avd.Id">@avd.Navn</option>
+                            }
+                        </select>
+                    </label>
+                }
                 <label class="dt-felt">Bestillingsnr. (AO-nr.)
                     <input @bind="_ordre.Bestillingsnummer" @bind:after="Lagre" maxlength="100" placeholder="Kundens bestillingsnummer" />
                 </label>
@@ -1041,6 +1100,10 @@ else if (_ordre is not null)
                 }
             }
             <div class="dt-rad"><span>Kunde</span><span>@(_ordre.Kunde?.Navn ?? _ordre.Prosjekt?.Kunde?.Navn ?? "Ikke satt")</span></div>
+            @if (SalgKontakt is { } lk)
+            {
+                <div class="dt-rad"><span>Deres kontakt</span><span>@lk.Navn@(lk.Telefon is null ? "" : $" · {lk.Telefon}")</span></div>
+            }
             @if (!ErSalgsordre && _ordre.TilbudId.HasValue)
             {
                 <div class="dt-rad"><span>Prosjekt</span><span>@(_ordre.Prosjekt?.Navn ?? "Ikke satt")@(_ordre.Prosjekt?.Prosjektleder is { } dtPl ? $" · PL {dtPl.Navn}" : "")</span></div>
@@ -1096,6 +1159,32 @@ else if (_ordre is not null)
                         </select>
                     }
                 </label>
+                <div class="dt-felt">Deres kontakt
+                    @if (_ordre.Kunde is null && _ordre.Prosjekt?.Kunde is null)
+                    {
+                        <span class="dt-last">Velg kunde først</span>
+                    }
+                    else if (_nyKontakt)
+                    {
+                        <span class="dt-nykontakt">
+                            <input @bind="_nyKontaktNavn" placeholder="Navn" aria-label="Navn på kontakt" maxlength="100" />
+                            <input @bind="_nyKontaktTlf" placeholder="Telefon" aria-label="Telefon" inputmode="tel" maxlength="30" />
+                            <button type="button" class="dt-knapp" @onclick="LagreNyKontakt">Legg til</button>
+                            <button type="button" class="dt-lenke" @onclick="@(() => _nyKontakt = false)">Avbryt</button>
+                        </span>
+                    }
+                    else
+                    {
+                        <select value="@(SalgKontakt?.Navn ?? "")" @onchange="VelgKontakt" @key="@($"{_ordre.KundeId}-{_ordre.Kontaktperson}-{_kontakter.Count}")" aria-label="Deres kontakt">
+                            <option value="">Ingen kontakt</option>
+                            @foreach (var k in _kontakter)
+                            {
+                                <option value="@k.Navn">@k.Navn@(k.Telefon is null ? "" : $" · {k.Telefon}")</option>
+                            }
+                            <option value="__ny">+ Ny kontakt …</option>
+                        </select>
+                    }
+                </div>
                 @if (!ErSalgsordre && _ordre.TilbudId.HasValue)
                 {
                     @* Prosjekt og prosjektleder følger prosjektet tilbudet er laget i. *@
@@ -1145,9 +1234,12 @@ else if (_ordre is not null)
                 <label class="dt-felt">Sted
                     <input @bind="_ordre.Sted" @bind:after="StedEndret" />
                 </label>
-                <label class="dt-felt">Hentehylle
-                    <input @bind="_ordre.Hentehylle" @bind:after="Lagre" placeholder="F.eks. 4B" />
-                </label>
+                @if (!ErSalgsordre)
+                {
+                    <label class="dt-felt">Hentehylle
+                        <input @bind="_ordre.Hentehylle" @bind:after="Lagre" placeholder="F.eks. 4B" />
+                    </label>
+                }
             </div>
         }
         @if (!string.IsNullOrEmpty(_kartFeil))
@@ -1159,6 +1251,18 @@ else if (_ordre is not null)
             <div id="ordre-kart-visning" class="ordre-kart-container"></div>
         }
     </section>
+
+    @* Ny ordre: info først, så varene. *@
+    @if (ErNy && !lesevisning && VisOrdrelinjer)
+    {
+        <div class="dt-videre">
+            @if (NyMangler.Count > 0)
+            {
+                <span>Fyll inn @string.Join(", ", NyMangler)</span>
+            }
+            <button type="button" class="oh-kn oh-kn-p" disabled="@(NyMangler.Count > 0)" @onclick="VidereTilVarer">Videre til varer</button>
+        </div>
+    }
 
     @* Koblet til *@
     @if (_ordre.TilbudId.HasValue || _knyttetTicket is not null || (ErAdminEllerPl && PortalItlock.Web.Services.Funksjonsbrytere.Tickets))
@@ -1199,7 +1303,7 @@ else if (_ordre is not null)
 
     @* Slett ligger som en liten lenke nederst, med bekreftelse. *@
     <div class="dt-fot mobil-slett-skjul">
-        <span>Arbeidsordre #@_ordre.Id · opprettet @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</span>
+        <span>@(ErSalgsordre ? "Salgsordre" : "Arbeidsordre") @_ordre.KortNr · opprettet @_ordre.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</span>
         @if (KanEndreOrdre)
         {
             @if (_confirmingDelete)
@@ -1800,7 +1904,7 @@ else if (_ordre is not null)
                             {
                                 <div class="fm-inn">
                                     <div class="fm-reg">
-                                        <div><span>@(_ordre.TilbudId is int tid ? $"Iht. tilbud #{tid}" : "Ordresum")</span><b>@FmKr(_fmOrdreSum)</b></div>
+                                        <div><span>@(_ordre.TilbudId is int tid ? $"Iht. tilbud {TilbudNr(tid)}" : "Ordresum")</span><b>@FmKr(_fmOrdreSum)</b></div>
                                         @foreach (var a in _fmTidligere)
                                         {
                                             <div class="fm-minus"><span>Fratrekk @a.Tekst@(a.Dato is { } d ? $" ({d:dd.MM.yyyy})" : "")</span><b>− @FmKr(a.Fakturert)</b></div>
@@ -2018,7 +2122,7 @@ else if (_ordre is not null)
                         <input type="checkbox" checked="@valgt" @onchange="@(() => { if (!_kt.Valgt.Remove(t.Id)) { _kt.Valgt.Add(t.Id); } })" />
                         <span class="kt-tekst">
                             <b>@t.Tittel</b>
-                            <small>#@t.Id · @(t.Kunde ?? "Ingen kunde") · @t.Linjer linjer@(t.AoId is { } ao ? $" · ligger på AO-{ao}" : "")</small>
+                            <small>@(t.Nr ?? $"#{t.Id}") · @(t.Kunde ?? "Ingen kunde") · @t.Linjer linjer@(t.AoId is { } ao ? $" · ligger på {_ordreNr.Fullt(ao)}" : "")</small>
                         </span>
                         <span class="kt-status @(t.Status == EndringsmeldingStatus.Godkjent ? "gronn" : "gul")">@t.Status.Visningsnavn()</span>
                         <b class="kt-sum">@KrAo(t.Sum)</b>
@@ -2118,7 +2222,99 @@ else if (_ordre is not null)
 
     // ?fane=detaljer: en ny arbeidsordre åpnes på Rediger.
     [SupplyParameterFromQuery(Name = "fane")] public string? Fane { get; set; }
+    // &ny=1: nettopp opprettet, vis «Videre til varer».
+    [SupplyParameterFromQuery(Name = "ny")] public string? Ny { get; set; }
     private int? _faneBruktFor;
+    private int? _nyFerdigFor;
+
+    private bool ErNy => Ny == "1" && _nyFerdigFor != Id;
+
+    private static bool ErStandardTittel(string? t) => string.IsNullOrWhiteSpace(t) || t is "Ny salgsordre" or "Ny arbeidsordre";
+
+    // Standardtittelen vises som tomt felt, så den ikke må slettes først.
+    private string TittelFelt
+    {
+        get => ErStandardTittel(_ordre?.Tittel) ? "" : _ordre!.Tittel;
+        set => _ordre!.Tittel = string.IsNullOrWhiteSpace(value) ? (ErSalgsordre ? "Ny salgsordre" : "Ny arbeidsordre") : value.Trim();
+    }
+
+    private List<string> NyMangler => new[]
+    {
+        ErStandardTittel(_ordre?.Tittel) ? "tittel" : null,
+        ErAdminEllerPl && _ordre?.AvdelingId is null && ValgbareAvdelinger.Count > 0 ? "avdeling" : null,
+        _ordre?.KundeId is null && _ordre?.Prosjekt?.KundeId is null ? "kunde" : null
+    }.OfType<string>().ToList();
+
+    private void VidereTilVarer()
+    {
+        _nyFerdigFor = Id;
+        _mobilFaneOrdre = "ordrelinjer";
+    }
+
+    private List<Avdeling> _avdelinger = [];
+    private List<Avdeling> ValgbareAvdelinger => _avdelinger.Where(a => !a.Fjernet || a.Id == _ordre?.AvdelingId).ToList();
+    private string? AvdelingNavn => _ordre?.AvdelingId is int id ? _avdelinger.FirstOrDefault(a => a.Id == id)?.Navn : null;
+
+    private IEnumerable<ArbeidsordreStatus> StatusValg
+    {
+        get
+        {
+            var valg = ErSalgsordre ? ArbeidsordreStatusExtensions.ForSalgsordre : ArbeidsordreStatusExtensions.Rekkefolge;
+            return _ordre is not null && !valg.Contains(_ordre.Status) ? valg.Append(_ordre.Status) : valg;
+        }
+    }
+
+    private bool _hylleRediger;
+    private bool VisHylle => _ordre is not null && (_ordre.Status is ArbeidsordreStatus.Pakket or ArbeidsordreStatus.KlarTilHenting || !string.IsNullOrWhiteSpace(_ordre.Hentehylle) || _hylleRediger);
+
+    private async Task LagreHylle()
+    {
+        _hylleRediger = false;
+        _ordre!.Hentehylle = string.IsNullOrWhiteSpace(_ordre.Hentehylle) ? null : _ordre.Hentehylle.Trim();
+        await Lagre();
+    }
+
+    // Kontakten på ordren. Er ingen valgt, gjelder kundens hovedkontakt (som på ordrebekreftelsen).
+    private Kontakt? SalgKontakt => _ordre?.Kontaktperson == "-" ? null
+        : _kontakter.FirstOrDefault(k => k.ForJobben) ?? _kontakter.FirstOrDefault();
+
+    private bool _nyKontakt;
+    private string? _nyKontaktNavn;
+    private string? _nyKontaktTlf;
+
+    private async Task VelgKontakt(ChangeEventArgs e)
+    {
+        if (e.Value?.ToString() == "__ny")
+        {
+            (_nyKontakt, _nyKontaktNavn, _nyKontaktTlf) = (true, null, null);
+            return;
+        }
+        await ByttKontakt(e);
+    }
+
+    private async Task LagreNyKontakt()
+    {
+        if (!KanEndreOrdre || _ordre is null || string.IsNullOrWhiteSpace(_nyKontaktNavn)
+            || (_ordre.KundeId ?? _ordre.Prosjekt?.KundeId) is not int kundeId)
+        {
+            return;
+        }
+        var navn = _nyKontaktNavn.Trim();
+        var tlf = string.IsNullOrWhiteSpace(_nyKontaktTlf) ? null : _nyKontaktTlf.Trim();
+        var finnes = await Db.KundeKontaktpersoner.FirstOrDefaultAsync(k => k.KundeId == kundeId && k.Navn == navn);
+        if (finnes is null)
+        {
+            Db.KundeKontaktpersoner.Add(new KundeKontaktperson { KundeId = kundeId, Navn = navn, Telefon = tlf });
+        }
+        else
+        {
+            finnes.Telefon = tlf ?? finnes.Telefon;
+        }
+        _ordre.Kontaktperson = navn;
+        _nyKontakt = false;
+        await Db.SaveChangesAsync();
+        await LastKontakterAsync();
+    }
 
     private sealed class ProsjektOption
     {
@@ -2181,10 +2377,10 @@ else if (_ordre is not null)
 
     private static int Prosent(decimal del, decimal total) => total <= 0 ? 0 : (int)Math.Min(100, Math.Round(del / total * 100));
 
-    private string? KontaktNavn => _ordre?.Prosjekt?.Kontaktperson is { Length: > 0 } p ? p
+    private string? KontaktNavn => _kontakter.FirstOrDefault(k => k.ForJobben) is { } fj ? fj.Navn : _ordre?.Prosjekt?.Kontaktperson is { Length: > 0 } p ? p
         : _ordre?.Kunde?.Kontaktperson is { Length: > 0 } k ? k : null;
 
-    private string? KontaktTelefon => _ordre?.Kunde?.Telefon is { Length: > 0 } t ? t : null;
+    private string? KontaktTelefon => _kontakter.FirstOrDefault(k => k.ForJobben)?.Telefon is { } ft ? ft : _ordre?.Kunde?.Telefon is { Length: > 0 } t ? t : null;
 
     private string AdresseTekst => _ordre is null ? "" : string.Join(", ", new[]
     {
@@ -2245,7 +2441,11 @@ else if (_ordre is not null)
 
     // ---------- Tilbudene på arbeidsordren (T1) ----------
 
-    private sealed record AoTilbud(int Id, string Tittel, EndringsmeldingStatus Status, decimal Sum, int Linjer, string? Kunde, int? KundeId, int ProsjektId, int? AoId, decimal? Db = null);
+    private sealed record AoTilbud(int Id, string Tittel, EndringsmeldingStatus Status, decimal Sum, int Linjer, string? Kunde, int? KundeId, int ProsjektId, int? AoId, decimal? Db = null, string? Nr = null);
+
+    private string? _kopiertFraNr;
+    private Dictionary<int, string> _ordreNr = [];
+    private string TilbudNr(int id) => _tilbudListe.FirstOrDefault(t => t.Id == id)?.Nr ?? $"#{id}";
 
     private sealed class KnyttSkjema
     {
@@ -2280,7 +2480,7 @@ else if (_ordre is not null)
             .ToListAsync();
         _tilbudListe = ider.Select(id => tilbud.FirstOrDefault(t => t.Id == id)).OfType<Tilbud>()
             .Select(t => new AoTilbud(t.Id, t.Tittel, t.Status, TilbudSum(t), t.Linjer.Count(l => !l.ErGruppering), null, null, t.ProsjektId, _ordre.Id,
-                TilbudBeregningHelper.BeregnTotaltUtenMva(t) is var salg and not 0 ? TilbudBeregningHelper.BeregnDekningsbidrag(t) / salg * 100 : null))
+                TilbudBeregningHelper.BeregnTotaltUtenMva(t) is var salg and not 0 ? TilbudBeregningHelper.BeregnDekningsbidrag(t) / salg * 100 : null, t.KortNr))
             .ToList();
         _tilbudTittel = _tilbudListe.FirstOrDefault()?.Tittel;
 
@@ -2501,7 +2701,7 @@ else if (_ordre is not null)
     {
         yield return (TripletexOverforingsType.AlleLinjer, "Alle linjer", "Hver vare, timer og kjøring", _fmOrdreSum);
         yield return (TripletexOverforingsType.KunSum, _ordre?.TilbudId is null ? "Én linje med sum" : "Iht. tilbud",
-            _ordre?.TilbudId is int tid && _tilbudTittel is { } tt ? $"Én linje: «Iht. tilbud #{tid} - {tt}»" : "Én linje med totalsummen", _fmOrdreSum);
+            _ordre?.TilbudId is int tid && _tilbudTittel is { } tt ? $"Én linje: «Iht. tilbud {TilbudNr(tid)} - {tt}»" : "Én linje med totalsummen", _fmOrdreSum);
         yield return (TripletexOverforingsType.Akonto, _fmTidligere.Count > 0 ? $"Akonto {_fmTidligere.Count + 1}" : "Akonto",
             _fmTidligere.Count > 0 ? $"{_fmTidligere.Count} akonto er fakturert før" : "Del av beløpet nå, med innestående",
             FmBrutto > 0 ? FmBrutto - FmInn : null);
@@ -2717,6 +2917,10 @@ else if (_ordre is not null)
             return;
         }
         _ordre.ErDirektesalg = false;
+        if (_ordre.Status.ErSalgIGang())
+        {
+            _ordre.Status = _ordre.Status == ArbeidsordreStatus.Bestilt ? ArbeidsordreStatus.Ny : ArbeidsordreStatus.Klar;
+        }
         if (_ordre.Type is { } t && t.ErSalgstype())
         {
             _ordre.Type = null;
@@ -2781,6 +2985,10 @@ else if (_ordre is not null)
             if (_ordre.Type is { } type)
             {
                 deler.Add(type.Visningsnavn());
+            }
+            if (AvdelingNavn is { } avd)
+            {
+                deler.Add(avd);
             }
             return string.Join(" · ", deler);
         }
@@ -3180,6 +3388,9 @@ else if (_ordre is not null)
         await LastRegistreringerAsync();
         await LastKoderAsync();
         await LastKontakterAsync();
+        _avdelinger = await Db.Avdelinger.AsNoTracking().OrderBy(a => a.Navn).ToListAsync();
+        _ordreNr = await Ordrenummer.OrdreAsync(Db);
+        _kopiertFraNr = _ordre?.KopiertFraId is int kf ? _ordreNr.Kort(kf) : null;
 
         _maler = await Db.SjekklisteMaler.Include(m => m.Punkter).OrderBy(m => m.Dortype).ToListAsync();
         _sjekkpunkter = await Db.ArbeidsordreSjekkpunkter
@@ -4845,6 +5056,13 @@ else if (_ordre is not null)
     private async Task KundeEndret()
     {
         _ordre!.Kunde = _ordre.KundeId is { } id ? await Db.Kunder.FindAsync(id) : null;
+        // Kontakten hørte til den forrige kunden. Adressen fylles inn når den står tom.
+        _ordre.Kontaktperson = null;
+        _nyKontakt = false;
+        if (_ordre.Kunde is { } nyKunde && string.IsNullOrWhiteSpace(_ordre.Adresse) && string.IsNullOrWhiteSpace(_ordre.Postnr) && string.IsNullOrWhiteSpace(_ordre.Sted))
+        {
+            (_ordre.Adresse, _ordre.Postnr, _ordre.Sted) = (nyKunde.Adresse, nyKunde.Postnr, nyKunde.Sted);
+        }
         await Lagre();
         await LastKontakterAsync();
     }

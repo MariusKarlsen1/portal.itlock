@@ -1,0 +1,140 @@
+@page "/ordreoppsett"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+
+<PageTitle>Nummer og avdelinger</PageTitle>
+
+@* Oppsett og maler → Nummer og avdelinger: nummerserien for tilbud og ordre, og
+   avdelingene salget fordeles på (Salg per avdeling). *@
+<div class="oo">
+    <a class="back-link" href="/oppsettmodul"><Icon Name="arrow-left" />Til oppsett og maler</a>
+    <h1>Nummer og avdelinger</h1>
+
+    <div class="oo-kort">
+        <div class="oo-h"><b>Nummer på tilbud og ordre</b></div>
+        <div class="oo-k">
+            <label class="oo-felt"><span>Neste nummer</span>
+                <span class="oo-rad">
+                    <input type="text" inputmode="numeric" maxlength="8" @bind="_neste" />
+                    <button type="button" class="oo-kn p" @onclick="LagreNummer">Lagre</button>
+                </span>
+            </label>
+            <p>En ordre får samme nummer som tilbudet den er laget fra.</p>
+            @if (_nrMelding is not null)
+            {
+                <p class="@(_nrFeil ? "oo-feil" : "oo-ok")" role="status">@_nrMelding</p>
+            }
+        </div>
+    </div>
+
+    <div class="oo-kort">
+        <div class="oo-h"><b>Avdelinger</b><a href="/rapporter/salg-per-avdeling">Salg per avdeling</a></div>
+        <div class="oo-k">
+            @foreach (var a in _avdelinger)
+            {
+                <div class="oo-rad" @key="a.Id">
+                    <input maxlength="80" value="@a.Navn" aria-label="Navn på avdeling" @onchange="@(e => Endre(a, e.Value?.ToString()))" />
+                    <button type="button" class="oo-kn" @onclick="@(() => Fjern(a))">Fjern</button>
+                </div>
+            }
+            <div class="oo-rad">
+                <input maxlength="80" @bind="_ny" @bind:event="oninput" placeholder="Ny avdeling" aria-label="Ny avdeling" @onkeydown="@(async e => { if (e.Key == "Enter") { await LeggTil(); } })" />
+                <button type="button" class="oo-kn p" disabled="@string.IsNullOrWhiteSpace(_ny)" @onclick="LeggTil">Legg til</button>
+            </div>
+            <p>Avdelingen velges på ordren. Salg i kassa føres på «Salg over disk».</p>
+            @if (_avdMelding is not null)
+            {
+                <p class="oo-feil" role="status">@_avdMelding</p>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private string? _neste;
+    private string? _nrMelding;
+    private bool _nrFeil;
+    private List<Avdeling> _avdelinger = [];
+    private string? _ny;
+    private string? _avdMelding;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _neste = (await Ordrenummer.NesteAsync(Db)).ToString();
+        await LastAvdelinger();
+    }
+
+    private async Task LastAvdelinger() =>
+        _avdelinger = await Db.Avdelinger.Where(a => !a.Fjernet).OrderBy(a => a.Navn).ToListAsync();
+
+    private async Task LagreNummer()
+    {
+        var feil = int.TryParse(_neste?.Replace(" ", ""), out var n) ? await Ordrenummer.SettNesteAsync(Db, n) : "Skriv bare tall.";
+        (_nrFeil, _nrMelding) = feil is null ? (false, $"Neste tilbud eller ordre får nummer {n}.") : (true, feil);
+    }
+
+    private bool Opptatt(string navn, int id) =>
+        navn.Equals("Salg over disk", StringComparison.OrdinalIgnoreCase)
+        || _avdelinger.Any(a => a.Id != id && a.Navn.Equals(navn, StringComparison.OrdinalIgnoreCase));
+
+    private async Task LeggTil()
+    {
+        var navn = _ny?.Trim() ?? "";
+        if (navn.Length == 0)
+        {
+            return;
+        }
+        if (Opptatt(navn, 0))
+        {
+            _avdMelding = $"«{navn}» finnes fra før.";
+            return;
+        }
+        _avdMelding = null;
+        // Fjernet tidligere: tas i bruk igjen, så rapporten henger sammen.
+        var fjernet = (await Db.Avdelinger.Where(a => a.Fjernet).ToListAsync()).FirstOrDefault(a => a.Navn.Equals(navn, StringComparison.OrdinalIgnoreCase));
+        if (fjernet is null)
+        {
+            Db.Avdelinger.Add(new Avdeling { Navn = navn });
+        }
+        else
+        {
+            fjernet.Fjernet = false;
+        }
+        await Db.SaveChangesAsync();
+        _ny = "";
+        await LastAvdelinger();
+    }
+
+    private async Task Endre(Avdeling a, string? navn)
+    {
+        navn = navn?.Trim() ?? "";
+        if (navn.Length == 0 || Opptatt(navn, a.Id))
+        {
+            _avdMelding = navn.Length == 0 ? "Avdelingen må ha et navn." : $"«{navn}» finnes fra før.";
+            return;
+        }
+        _avdMelding = null;
+        a.Navn = navn;
+        await Db.SaveChangesAsync();
+    }
+
+    private async Task Fjern(Avdeling a)
+    {
+        _avdMelding = null;
+        if (await Db.Arbeidsordre.AnyAsync(o => o.AvdelingId == a.Id))
+        {
+            a.Fjernet = true;
+        }
+        else
+        {
+            Db.Avdelinger.Remove(a);
+        }
+        await Db.SaveChangesAsync();
+        await LastAvdelinger();
+    }
+}

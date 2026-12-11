@@ -40,6 +40,12 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
     private async Task<ObMalInnhold> MalAsync() =>
         ObMalInnhold.Les((await db.OrdrebekreftelseMaler.AsNoTracking().FirstOrDefaultAsync())?.Json);
 
+    // Ny versjon av samme ordrebekreftelse. «-2» er opptatt av ordre nr. 2 fra samme tilbud,
+    // så nummer fra serien får «(versjon 2)». De gamle numrene er som før.
+    private static string Ordrenr(string? nummer, string gammelt, int versjon) =>
+        nummer is null ? gammelt + (versjon > 1 ? $"-{versjon}" : "")
+            : nummer + (versjon > 1 ? $" (versjon {versjon})" : "");
+
     public async Task<Resultat?> LagAsync(int tilbudId, int? brukerId)
     {
         var tilbud = await db.Tilbud
@@ -56,7 +62,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
 
         var tidligere = await db.LagredePdfer.CountAsync(p => p.EntityType == EntityType && p.EntityId == tilbudId);
         var versjon = tidligere + 1;
-        var ordrenummer = $"{tilbud.OpprettetDato.Year}-{tilbud.Id:000}" + (versjon > 1 ? $"-{versjon}" : "");
+        var ordrenummer = Ordrenr(tilbud.Nummer?.ToString(), $"{tilbud.OpprettetDato.Year}-{tilbud.Id:000}", versjon);
         var bruker = brukerId is int bid ? await db.Brukere.AsNoTracking().FirstOrDefaultAsync(b => b.Id == bid) : null;
 
         var org = RapportProfil.Fra(tenantContext.Current);
@@ -93,7 +99,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
 
         var innhold = new Innhold(
             ordrenummer,
-            versjon > 1 ? $"{tilbud.OpprettetDato.Year}-{tilbud.Id:000}{(versjon > 2 ? $"-{versjon - 1}" : "")}" : null,
+            versjon > 1 ? Ordrenr(tilbud.Nummer?.ToString(), $"{tilbud.OpprettetDato.Year}-{tilbud.Id:000}", versjon - 1) : null,
             KundeLinjer(kunde),
             LeveringLinjer(kunde, tilbud.KontaktpersonNavn, prosjekt?.Adresse, prosjekt?.Postnr, prosjekt?.Sted),
             [
@@ -103,7 +109,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
                 ("levmate", arbeid.Count > 0 ? "Levering og montering" : "Levering"),
                 ("levtid", string.IsNullOrWhiteSpace(tilbud.Leveringstid) ? null : tilbud.Leveringstid),
                 ("betaling", null),
-                ("tilbud", $"T-{tilbud.OpprettetDato.Year}-{tilbud.Id:000}"),
+                ("tilbud", tilbud.Nr),
                 ("godkjent", (tilbud.GodkjentDato ?? DateTime.Today).ToString("dd.MM.yyyy")),
                 ("prosjektid", prosjekt is null ? null : $"P-{prosjekt.Id}"),
                 ("prosjektnavn", prosjekt?.Navn),
@@ -136,8 +142,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
         var koder = await db.PrisKoder.AsNoTracking().ToListAsync();
         var tidligere = await db.LagredePdfer.CountAsync(p => p.EntityType == EntityTypeArbeidsordre && p.EntityId == arbeidsordreId);
         var versjon = tidligere + 1;
-        var grunn = $"AO-{ordre.Id}";
-        var ordrenummer = grunn + (versjon > 1 ? $"-{versjon}" : "");
+        var ordrenummer = Ordrenr(ordre.Nummer, $"AO-{ordre.Id}", versjon);
         var bruker = brukerId is int bid ? await db.Brukere.AsNoTracking().FirstOrDefaultAsync(b => b.Id == bid) : null;
 
         var org = RapportProfil.Fra(tenantContext.Current);
@@ -157,7 +162,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
 
         var innhold = new Innhold(
             ordrenummer,
-            versjon > 1 ? grunn + (versjon > 2 ? $"-{versjon - 1}" : "") : null,
+            versjon > 1 ? Ordrenr(ordre.Nummer, $"AO-{ordre.Id}", versjon - 1) : null,
             KundeLinjer(kunde),
             LeveringLinjer(kunde, null, ordre.Adresse ?? ordre.Prosjekt?.Adresse, ordre.Postnr ?? ordre.Prosjekt?.Postnr, ordre.Sted ?? ordre.Prosjekt?.Sted),
             [
@@ -168,7 +173,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
                 ("levmate", ordre.Type == ArbeidsordreType.Hentes ? "Hentes av kunden" : arbeid.Count > 0 && !ordre.ErDirektesalg ? "Levering og montering" : "Levering"),
                 ("levtid", ordre.PlanlagtDato is { } d ? d.ToString("dd.MM.yyyy") : null),
                 ("betaling", null),
-                ("ordre", $"#{ordre.Id} {ordre.Tittel}"),
+                ("ordre", $"{ordre.KortNr} {ordre.Tittel}"),
                 ("prosjektid", ordre.Prosjekt is null ? null : $"P-{ordre.Prosjekt.Id}"),
                 ("prosjektnavn", ordre.Prosjekt?.Navn),
             ],
@@ -190,9 +195,9 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
             new("HF1", "Ekspedisjonsgebyr", null, "1", 123, null, 123),
             new("TA100", "Montasje", null, "3,5", 1100, null, 3850),
         };
-        var innhold = new Innhold("AO-123", null, KundeLinjer(kunde), LeveringLinjer(kunde, null, null, null, null),
+        var innhold = new Innhold("10001", null, KundeLinjer(kunde), LeveringLinjer(kunde, null, null, null, null),
             [("kundenr", "10002"), ("deres", kunde.Kontaktperson), ("bestnr", privat ? null : "AO 45120"), ("var", "Marius Karlsen"), ("levmate", "Levering og montering"),
-             ("levtid", null), ("betaling", null), ("ordre", "#123 Bytte låskasser"), ("tilbud", null), ("godkjent", null), ("prosjektid", null), ("prosjektnavn", null)],
+             ("levtid", null), ("betaling", null), ("ordre", "10001 Bytte låskasser"), ("tilbud", null), ("godkjent", null), ("prosjektid", null), ("prosjektnavn", null)],
             linjer, linjer.Sum(l => l.Total), privat, "Marius Karlsen", org.Epost, await MalAsync());
         return Tegn(innhold, org);
     }

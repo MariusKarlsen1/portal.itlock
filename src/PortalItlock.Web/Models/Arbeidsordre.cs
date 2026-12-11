@@ -33,6 +33,13 @@ public class Arbeidsordre
     // Flere tilbud på samme arbeidsordre (i tillegg til TilbudId over).
     public List<ArbeidsordreTilbud> EkstraTilbud { get; set; } = [];
 
+    // Nummeret fra nummerserien (se Services/Ordrenummer.cs). Tomt på ordre fra før serien.
+    public string? Nummer { get; set; }
+    public string Nr => Nummer ?? $"AO-{Id}";
+    public string KortNr => Nummer ?? $"#{Id}";
+
+    public int? AvdelingId { get; set; }
+
     public ArbeidsordreStatus Status { get; set; } = ArbeidsordreStatus.Ny;
     public ArbeidsordrePrioritet Prioritet { get; set; } = ArbeidsordrePrioritet.Normal;
     public ArbeidsordreType? Type { get; set; }

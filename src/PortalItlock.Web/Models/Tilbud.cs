@@ -5,6 +5,11 @@ namespace PortalItlock.Web.Models;
 public class Tilbud
 {
     public int Id { get; set; }
+    // Nummeret fra nummerserien (se Services/Ordrenummer.cs). Tomt på tilbud fra før serien.
+    public int? Nummer { get; set; }
+    [NotMapped] public string Nr => Nummer?.ToString() ?? $"T-{OpprettetDato.Year}-{Id:000}";
+    [NotMapped] public string KortNr => Nummer?.ToString() ?? $"#{Id}";
+
     public int ProsjektId { get; set; }
     public Prosjekt? Prosjekt { get; set; }
 

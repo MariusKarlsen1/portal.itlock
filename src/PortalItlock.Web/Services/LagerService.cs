@@ -66,6 +66,10 @@ public class LagerService(ApplicationDbContext db)
         }
 
         var vare = await db.Components.FirstAsync(c => c.Id == componentId);
+        if (vare.IkkePaLager)
+        {
+            return;
+        }
         var kost = KostFor(vare);
 
         if (antall > 0 && kostPerStk is { } nyKost && nyKost > 0)
@@ -109,6 +113,10 @@ public class LagerService(ApplicationDbContext db)
         }
 
         var vare = await db.Components.FirstAsync(c => c.Id == componentId);
+        if (vare.IkkePaLager)
+        {
+            return;
+        }
         var kost = KostFor(vare);
         var flyttId = Guid.NewGuid();
         var tid = DateTime.Now;

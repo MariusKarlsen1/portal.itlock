@@ -143,6 +143,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Bruker> Brukere => Set<Bruker>();
     public DbSet<Snarvei> Snarveier => Set<Snarvei>();
     public DbSet<BrukerPasswordResetToken> BrukerPasswordResetTokener => Set<BrukerPasswordResetToken>();
+    public DbSet<Nummerserie> Nummerserier => Set<Nummerserie>();
+    public DbSet<Avdeling> Avdelinger => Set<Avdeling>();
     public DbSet<Arbeidsordre> Arbeidsordre => Set<Arbeidsordre>();
     public DbSet<Timeregistrering> Timeregistreringer => Set<Timeregistrering>();
     public DbSet<AktivTimeOkt> AktiveTimeOkter => Set<AktivTimeOkt>();
@@ -326,6 +328,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         LastFilerForSlettedePlantegninger();
         SettOpprettetAv();
         NummererAvvik();
+        NummererTilbudOgOrdre();
         SynkKodelinjer();
         var varsler = FinnVarsler();
         var komponentEndringer = FinnKomponentEndringer();
@@ -361,6 +364,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         LastFilerForSlettedePlantegninger();
         SettOpprettetAv();
         NummererAvvik();
+        NummererTilbudOgOrdre();
         SynkKodelinjer();
         var varsler = FinnVarsler();
         var komponentEndringer = FinnKomponentEndringer();
@@ -623,6 +627,30 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     }
 
     // Nye avvik får neste løpenummer (AVV-0001, AVV-0002 …) i organisasjonen.
+    // Nye tilbud og ordre får nummer fra nummerserien. Tilbudene først, siden en ordre
+    // fra et tilbud beholder tilbudets nummer.
+    private void NummererTilbudOgOrdre()
+    {
+        if (!Database.IsSqlite())
+        {
+            return;
+        }
+
+        foreach (var e in ChangeTracker.Entries<Tilbud>().Where(e => e.State == EntityState.Added && e.Entity.Nummer is null).ToList())
+        {
+            e.Entity.Nummer = PortalItlock.Web.Services.Ordrenummer.TaNeste(this);
+        }
+
+        foreach (var e in ChangeTracker.Entries<Arbeidsordre>().Where(e => e.State == EntityState.Added && e.Entity.Nummer is null).ToList())
+        {
+            var fraTilbud = e.Entity.Tilbud is { } t ? t.Nummer
+                : e.Entity.TilbudId is int tid ? Tilbud.AsNoTracking().Where(x => x.Id == tid).Select(x => x.Nummer).FirstOrDefault() : null;
+            e.Entity.Nummer = fraTilbud is int n
+                ? PortalItlock.Web.Services.Ordrenummer.ForOrdreFraTilbud(this, n)
+                : PortalItlock.Web.Services.Ordrenummer.TaNeste(this).ToString();
+        }
+    }
+
     private void NummererAvvik()
     {
         var nye = ChangeTracker.Entries<Avvik>().Where(e => e.State == EntityState.Added && e.Entity.Nummer == 0).ToList();

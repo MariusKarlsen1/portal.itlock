@@ -496,6 +496,7 @@ public class PrisimportService(ApplicationDbContext db)
                 if (rad.LagervareVerdi.HasValue)
                 {
                     comp.ILagerstyring = rad.LagervareVerdi.Value;
+                    comp.IkkePaLager &= !rad.LagervareVerdi.Value;
                 }
                 if (rad.AktivVerdi.HasValue)
                 {

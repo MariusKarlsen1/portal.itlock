@@ -27,6 +27,7 @@ public class Tenant
     public string? Sted { get; set; }
     public string? Telefon { get; set; }
     public string? Epost { get; set; }
+    public string? Nettside { get; set; }
     public string? Kundeansvarlig { get; set; }
     public TenantType? Type { get; set; }
     public DateTime? SistOppdatert { get; set; }

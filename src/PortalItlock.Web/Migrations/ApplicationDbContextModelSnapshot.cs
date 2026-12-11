@@ -149,6 +149,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("ArbeidOverstyringJson")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("AvdelingId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Beskrivelse")
                         .HasColumnType("TEXT");
 
@@ -216,6 +219,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("MontorFerdigmeldtDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nummer")
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("OpprettetAvBrukerId")
@@ -547,6 +553,24 @@ namespace PortalItlock.Web.Migrations
                     b.HasIndex("PlukketAvBrukerId");
 
                     b.ToTable("ArbeidsordreVarer");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.Avdeling", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Fjernet")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Avdelinger");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.AvstemningStemme", b =>
@@ -1624,6 +1648,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("ILagerstyring")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IkkePaLager")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("IngenRabattTilgjengelig")
@@ -5430,6 +5457,20 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("Notater");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.Nummerserie", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Neste")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Nummerserier");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.Nyhet", b =>
                 {
                     b.Property<int>("Id")
@@ -8430,6 +8471,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<decimal?>("Montasjekost")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("Nummer")
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("OppdatertDato")
                         .HasColumnType("TEXT");

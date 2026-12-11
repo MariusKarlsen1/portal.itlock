@@ -425,6 +425,9 @@ namespace PortalItlock.Web.Migrations.Platform
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Nettside")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("OpprettetDato")
                         .HasColumnType("TEXT");
 

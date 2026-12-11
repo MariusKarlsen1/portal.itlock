@@ -386,9 +386,10 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         // totalsum. Avsenderen er organisasjonen som er logget inn.
         var org = RapportProfil.Fra(tenantContext.Current);
         // «· Revisjon 2» når prosjektet har revisjoner.
-        var revTekst = await ProsjektRevisjonService.ForTilbudAsync(db, tilbud) is int revNr ? $" · {ProsjektRevisjon.NavnFor(revNr)}" : "";
+        var revNavn = await ProsjektRevisjonService.ForTilbudAsync(db, tilbud) is int revNr ? ProsjektRevisjon.NavnFor(revNr) : null;
+        var revTekst = revNavn is null ? "" : $" · {revNavn}";
         var dokumentTittel = tilbud.Type switch { Models.TilbudType.Endringsmelding => "Endringsmelding", Models.TilbudType.Opsjon => "Opsjoner", _ => "Tilbud" };
-        var tilbudsnummer = $"T-{tilbud.OpprettetDato.Year}-{tilbud.Id:000}";
+        var tilbudsnummer = tilbud.Nr;
         // Kontaktpersonen er den som opprettet tilbudet. Er det ukjent, prosjektlederen.
         var oppretter = tilbud.OpprettetAvBrukerId is int opprettetAv
             ? await db.Brukere.AsNoTracking().FirstOrDefaultAsync(b => b.Id == opprettetAv && b.Aktiv && b.SlettetDato == null)
@@ -429,7 +430,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                     // Kolonnen til venstre
                     row.ConstantItem(160).PaddingVertical(42).PaddingHorizontal(20).Column(kol =>
                     {
-                        kol.Item().Element(e => org.TegnLogoGraa(e, pdfLogo));
+                        kol.Item().Element(e => org.TegnLogoEgneFarger(e, pdfLogo, "#EFF1F4"));
                         kol.Item().ExtendVertical().AlignBottom().Column(bunn =>
                         {
                         if (!string.IsNullOrWhiteSpace(kontaktNavn))
@@ -456,6 +457,14 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         {
                             bunn.Item().Text($"Org.nr {org.OrgNr}").FontSize(8.5f).FontColor(Colors.Grey.Darken2);
                         }
+                        if (string.IsNullOrWhiteSpace(kontaktNavn) && !string.IsNullOrWhiteSpace(org.Telefon))
+                        {
+                            bunn.Item().Text(org.Telefon).FontSize(8.5f).FontColor(Colors.Grey.Darken2);
+                        }
+                        if (!string.IsNullOrWhiteSpace(org.Nettside))
+                        {
+                            bunn.Item().Text(org.Nettside).FontSize(8.5f).FontColor(Colors.Grey.Darken2);
+                        }
                         });
                     });
 
@@ -463,7 +472,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                     // av siden under, fra kant til kant.
                     row.RelativeItem().Column(hvit =>
                     {
-                    hvit.Item().PaddingTop(forsidebilde is null ? 270 : 100).PaddingBottom(forsidebilde is null ? 42 : 12).PaddingHorizontal(24).Column(kol =>
+                    hvit.Item().PaddingTop(forsidebilde is null ? 225 : 64).PaddingBottom(forsidebilde is null ? 42 : 12).PaddingHorizontal(24).Column(kol =>
                     {
                         void Midt(ColumnDescriptor c, string tekst, float storrelse, bool dempet = false, float luft = 0, bool fet = false)
                         {
@@ -480,15 +489,22 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                         void MidtEtikett(ColumnDescriptor c, string tekst) =>
                             c.Item().Text(tekst.ToUpperInvariant()).FontSize(7f).Bold().FontColor(org.Aksent).LetterSpacing(0.08f).AlignCenter();
 
-                        kol.Item().Text($"{dokumentTittel} {tilbudsnummer}{revTekst}").FontSize(13).Bold().FontColor(org.Aksent).AlignCenter();
-                        kol.Item().PaddingTop(6).Text(tilbud.Tittel).FontSize(30).Bold().LineHeight(1.15f).AlignCenter();
+                        // Stort nummer over tittelen (forslag 3 i tilbud-forside-nummer-forslag.html).
+                        kol.Item().Text(dokumentTittel.ToUpperInvariant()).FontSize(11).Bold().FontColor(org.Aksent).LetterSpacing(0.08f).AlignCenter();
+                        kol.Item().PaddingTop(1).Text(tilbudsnummer).FontSize(27).Bold().FontColor(org.Aksent).LineHeight(1.15f).AlignCenter();
+                        if (revNavn is not null)
+                        {
+                            Midt(kol, revNavn, 10, dempet: true);
+                        }
+                        kol.Item().PaddingTop(14).AlignCenter().Width(54).Height(3).Background(org.Aksent);
+                        kol.Item().PaddingTop(14).Text(tilbud.Tittel).FontSize(30).Bold().LineHeight(1.15f).AlignCenter();
                         // Prosjektnavnet vises bare når det ikke er det samme som tittelen.
                         if (tilbud.Prosjekt?.Navn is { } prosjektNavn
                             && !string.Equals(prosjektNavn.Trim(), tilbud.Tittel.Trim(), StringComparison.OrdinalIgnoreCase))
                         {
                             Midt(kol, prosjektNavn, 12, dempet: true, luft: 4);
                         }
-                        kol.Item().PaddingVertical(24).AlignCenter().Width(54).Height(3).Background(org.Aksent);
+                        kol.Item().Height(24);
 
                         if (!string.IsNullOrWhiteSpace(mottakerNavn) || !string.IsNullOrWhiteSpace(attNavn))
                         {

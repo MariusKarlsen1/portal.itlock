@@ -119,6 +119,7 @@ public static class PortalModulRegister
         new Lenke("Tilvalgsmaler", "Ferdige maler med alternativer, bilder og priser til gjenbruk.", "tilvalgmaler", "receipt"),
         new Lenke("Forsider", "Lag forside-/forbeholdstekster til bruk på tilbud.", "forsider", "folder"),
         new Lenke("Ordrebekreftelse", "Hva som står på ordrebekreftelsen: felt, tekster og betingelser.", "ordrebekreftelse-mal", "file-text"),
+        new Lenke("Nummer og avdelinger", "Nummerserie for tilbud og ordre, og avdelingene salget fordeles på.", "ordreoppsett", "list"),
         new Lenke("Godkjenninger", "Godkjenn innsendte timer og fraværssøknader, se sammendrag og eksporter til lønn.", "timegodkjenning", "check-circle", KreverModul: TilleggsModuler.Timer),
         new Lenke("CE-sertifisering", "Sett CE-kategori og standarddokument på beslagstyper, og grenseverdier for mål.", "ce-oppsett", "check-circle"),
         // Hjemmesidetekster, Nyheter og Notater er tatt ut av menyen/portalen

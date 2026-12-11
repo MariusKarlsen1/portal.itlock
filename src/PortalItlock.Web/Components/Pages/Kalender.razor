@@ -484,7 +484,7 @@
                                     @foreach (var o in TabellRader)
                                     {
                                         <tr @key="o.Id">
-                                            <td>#@o.Id</td>
+                                            <td>@_ordreNr.Kort(o.Id)</td>
                                             <td><a href="@($"/arbeidsordre/{o.Id}")">@o.Tittel</a></td>
                                             <td>@(o.KundeNavn ?? "-")</td>
                                             <td>@o.Start?.ToString("dd.MM.yyyy")</td>
@@ -521,7 +521,7 @@
                         </div>
                         @if (_fremhevOrdreId is { } fid && _ordreValg.FirstOrDefault(o => o.Id == fid) is { } fo)
                         {
-                            <p class="kal-ordrepanel-fremhev">Dra <b>#@fo.Id @fo.Tittel</b> til en montør og en dag.</p>
+                            <p class="kal-ordrepanel-fremhev">Dra <b>@_ordreNr.Kort(fo.Id) @fo.Tittel</b> til en montør og en dag.</p>
                         }
                         else
                         {
@@ -533,7 +533,7 @@
                                 <div class="kal-ordrekort @(o.Id == _fremhevOrdreId ? "fremhevet" : "")" @key="o.Id" draggable="true" @ondragstart="@(() => StartDraOrdre(o))" @ondragend="AvsluttDra">
                                     <span class="kal-ordrekort-tak" aria-hidden="true">⋮⋮</span>
                                     <span class="kal-ordrekort-tekst">
-                                        <b>#@o.Id @o.Tittel</b>
+                                        <b>@_ordreNr.Kort(o.Id) @o.Tittel</b>
                                         <small>@o.PlanTekst</small>
                                         @if (o.Estimert > 0)
                                         {
@@ -650,7 +650,7 @@
                                             <div class="kal-detalj-kartflate kal-detalj-kart-tom"><Icon Name="map-pin" /></div>
                                         }
                                         <span class="kal-detalj-kartkort">
-                                            <strong>@(a.ArbeidsordreId is null ? a.Tittel : $"AO-{a.ArbeidsordreId}")</strong>
+                                            <strong>@(a.ArbeidsordreId is null ? a.Tittel : _ordreNr.Fullt(a.ArbeidsordreId.Value))</strong>
                                             <span>@(a.ProsjektNavn ?? a.Undertekst)</span>
                                         </span>
                                     </div>
@@ -731,7 +731,7 @@
                     @if (_hendelseOrdreId is int valgtOrdreId)
                     {
                         <div class="kal-ordrevalgt">
-                            <span>#@valgtOrdreId @_hendelseOrdreTittel</span>
+                            <span>@_ordreNr.Kort(valgtOrdreId) @_hendelseOrdreTittel</span>
                             <a href="@($"/arbeidsordre/{valgtOrdreId}")">Åpne arbeidsordren</a>
                             @if (KanPlanlegge && !_hendelseErOrdre)
                             {
@@ -749,7 +749,7 @@
                                 @foreach (var o in OrdreTreff)
                                 {
                                     <button type="button" @key="o.Id" @onclick="@(() => VelgHendelseOrdre(o))">
-                                        <span>#@o.Id @o.Tittel</span>
+                                        <span>@_ordreNr.Kort(o.Id) @o.Tittel</span>
                                         <small>@o.KortPlan</small>
                                     </button>
                                 }
@@ -993,7 +993,8 @@
 
         // Teksten i ukerutenettet: "#1045 – Montasje" med prosjektet under, slik
         // at nummeret er synlig uten å åpne arbeidsordren.
-        public string KortTittel => ArbeidsordreId is null ? Tittel : $"#{ArbeidsordreId} – {Tittel}";
+        public string? OrdreNr { get; init; }
+        public string KortTittel => ArbeidsordreId is null ? Tittel : $"{OrdreNr ?? $"#{ArbeidsordreId}"} – {Tittel}";
 
         public string? KortUnder => ProsjektNavn ?? Undertekst;
 
@@ -1183,8 +1184,10 @@
         _ => _alleArbeidsordreIPeriode
     };
 
+    private Dictionary<int, string> _ordreNr = [];
     protected override async Task OnInitializedAsync()
     {
+        _ordreNr = await PortalItlock.Web.Services.Ordrenummer.OrdreAsync(Db);
         if (AuthStateTask is not null)
         {
             var state = await AuthStateTask;
@@ -1382,6 +1385,7 @@
         var visArbeidsordre = _typeFilter is "alle" or "arbeidsordre";
 
         var ordre = visArbeidsordre ? await query.ToListAsync() : [];
+        _ordreNr = await Ordrenummer.OrdreAsync(Db);
         var ordreRader = ordre.Select(a => new OrdreRad
         {
             Id = a.Id,
@@ -1596,11 +1600,12 @@
             {
                 Nokkel = $"ao-{a.Id}",
                 ArbeidsordreId = a.Id,
+                OrdreNr = a.KortNr,
                 AnsattId = a.AnsvarligMontorId!.Value,
                 Dato = a.PlanlagtDato!.Value.Date,
                 Kategori = a.ProsjektId is null ? KalenderKategori.Arbeidsordre : KalenderKategori.Prosjekt,
                 Tittel = a.Tittel,
-                Undertekst = $"AO-{a.Id}{(a.Prosjekt?.Navn is { } pn ? $" · {pn}" : "")}",
+                Undertekst = $"{a.Nr}{(a.Prosjekt?.Navn is { } pn ? $" · {pn}" : "")}",
                 ProsjektNavn = a.Prosjekt?.Navn,
                 StatusTekst = a.Status.Visningsnavn(),
                 Adresse = string.IsNullOrWhiteSpace(adresse) ? null : adresse,
@@ -1634,11 +1639,12 @@
                     Nokkel = $"res-{r.Id}",
                     RessursplanId = r.Id,
                     ArbeidsordreId = aktivOrdre.Id,
+                    OrdreNr = aktivOrdre.KortNr,
                     AnsattId = r.MontorId,
                     Dato = r.Dato.Date,
                     Kategori = aktivOrdre.ProsjektId is null ? KalenderKategori.Arbeidsordre : KalenderKategori.Prosjekt,
                     Tittel = aktivOrdre.Tittel,
-                    Undertekst = string.IsNullOrWhiteSpace(r.Info) ? $"AO-{aktivOrdre.Id}" : r.Info,
+                    Undertekst = string.IsNullOrWhiteSpace(r.Info) ? aktivOrdre.Nr : r.Info,
                     ProsjektNavn = aktivOrdre.Prosjekt?.Navn,
                     StatusTekst = aktivOrdre.Status.Visningsnavn(),
                     Adresse = string.IsNullOrWhiteSpace(adresse) ? null : adresse,
@@ -1808,7 +1814,7 @@
         _hendelseDato = blokk.Dato;
         _hendelseTilDato = null;
         _hendelseTittel = blokk.ArbeidsordreId is null ? blokk.Tittel : "";
-        _hendelseInfo = blokk.RessursplanId is null || blokk.Undertekst == $"AO-{blokk.ArbeidsordreId}" ? "" : blokk.Undertekst ?? "";
+        _hendelseInfo = blokk.RessursplanId is null || blokk.Undertekst == _ordreNr.Fullt(blokk.ArbeidsordreId ?? 0) ? "" : blokk.Undertekst ?? "";
         _hendelseFra = TimeOnly.FromTimeSpan(TimeSpan.FromHours(blokk.FraTimer));
         _hendelseTil = TimeOnly.FromTimeSpan(TimeSpan.FromHours(blokk.TilTimer));
         _hendelseKategori = blokk.ArbeidsordreId is null ? blokk.Kategori : KalenderKategori.Mote;

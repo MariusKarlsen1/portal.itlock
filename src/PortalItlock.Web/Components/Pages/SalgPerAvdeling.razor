@@ -1,0 +1,120 @@
+@page "/rapporter/salg-per-avdeling"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject TilleggsmodulService Tilleggsmoduler
+@inject IJSRuntime JS
+
+<PageTitle>Salg per avdeling - Full Kontroll</PageTitle>
+
+<RapportRamme Tittel="Salg per avdeling" Undertittel="Fakturerte ordrer og kassasalg, kreditnotaer trukket fra" Ikon="building" Kilde="portal"
+              KildeTekst="Fra portalen – fakturerte ordre og kassa"
+              Periode="_periode" OnPeriodeEndret="Hent" VisSammenlign="true" Laster="_laster" OnEksporter="Eksporter"
+              SomKundekort="true" Gruppe="Salg og kunder">
+    <Handlinger>
+        <a class="rr-knapp" href="/ordreoppsett">Avdelinger</a>
+    </Handlinger>
+    <ChildContent>
+        @if (_hentet)
+        {
+            var total = _rader.Sum(r => r.Sum);
+            <div class="rr-kpis">
+                <div class="rr-kpi"><small>Kredittsalg</small><b>@RapportPeriode.Kr(_rader.Where(r => !r.ErKassa).Sum(r => r.Sum))</b><span>fakturerte ordrer</span></div>
+                @if (_rader.Any(r => r.ErKassa))
+                {
+                    <div class="rr-kpi"><small>Salg over disk</small><b>@RapportPeriode.Kr(_rader.Where(r => r.ErKassa).Sum(r => r.Sum))</b><span>fra kassa</span></div>
+                }
+                <div class="rr-kpi"><small>Totalt</small><b>@RapportPeriode.Kr(total)</b><span>@if (Sml) {<RapportDelta Naa="total" For="_forrige.Values.Sum()" />} eks. mva</span></div>
+            </div>
+            <div class="rr-tile">
+                <div class="rr-tabwrap">
+                    <table class="rr-tab">
+                        <thead>
+                            <tr>
+                                <th>Avdeling</th>
+                                <th>Andel</th>
+                                <th class="n">Salg</th>
+                                <th class="n">Sum eks. mva</th>
+                                @if (Sml)
+                                {
+                                    <th class="n">@(char.ToUpper(_periode.SmlTekst[0]) + _periode.SmlTekst[1..])</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in _rader)
+                            {
+                                <tr>
+                                    <td><b>@r.Navn</b></td>
+                                    <td>@RapportPeriode.Prosent(r.Sum, total)</td>
+                                    <td class="n">@r.Antall</td>
+                                    <td class="n"><b>@RapportPeriode.Kr(r.Sum)</b></td>
+                                    @if (Sml)
+                                    {
+                                        <td class="n dempet">@RapportPeriode.Kr(_forrige.GetValueOrDefault(r.Navn))</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <td colspan="2">Totalt</td>
+                                <td class="n">@_rader.Sum(r => r.Antall)</td>
+                                <td class="n">@RapportPeriode.Kr(total)</td>
+                                @if (Sml)
+                                {
+                                    <td class="n dempet">@RapportPeriode.Kr(_forrige.Values.Sum())</td>
+                                }
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        }
+    </ChildContent>
+</RapportRamme>
+
+@code {
+    private readonly RapportPeriode _periode = new(RapportPeriodeValg.DenneMaaned);
+    private List<AvdelingSalg.Rad> _rader = [];
+    private Dictionary<string, decimal> _forrige = [];
+    private bool _laster;
+    private bool _hentet;
+
+    private bool Sml => _periode.Sammenlign;
+
+    protected override async Task OnInitializedAsync() => await Hent();
+
+    private async Task Hent()
+    {
+        _laster = true;
+        try
+        {
+            var kassa = await Tilleggsmoduler.HarAsync(TilleggsModuler.Kassa);
+            _rader = await AvdelingSalg.HentAsync(Db, _periode.Fra, _periode.Til, kassa);
+            // Avdelinger kan hete det samme («Uten avdeling»), så summen slås sammen på navn.
+            _forrige = Sml
+                ? (await AvdelingSalg.HentAsync(Db, _periode.SmlFra, _periode.SmlTil, kassa)).GroupBy(r => r.Navn).ToDictionary(g => g.Key, g => g.Sum(r => r.Sum))
+                : [];
+            foreach (var navn in _forrige.Where(f => f.Value != 0 && _rader.All(r => r.Navn != f.Key)).Select(f => f.Key))
+            {
+                _rader.Add(new AvdelingSalg.Rad(navn, 0, 0, navn == AvdelingSalg.OverDisk));
+            }
+            _hentet = true;
+        }
+        finally
+        {
+            _laster = false;
+        }
+    }
+
+    private async Task Eksporter()
+    {
+        var rader = new List<object?[]> { new object?[] { "Avdeling", "Salg", "Sum eks. mva" } };
+        rader.AddRange(_rader.Select(r => new object?[] { r.Navn, r.Antall, r.Sum }));
+        await JS.InvokeVoidAsync("rapport.lastNedCsv", $"Salg per avdeling {_periode.Tekst}.csv", RapportData.Csv(rader));
+    }
+}

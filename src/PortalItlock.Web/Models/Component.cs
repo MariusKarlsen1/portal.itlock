@@ -69,6 +69,8 @@ public class Component
     public bool ErEgendefinert { get; set; }
 
     public bool ILagerstyring { get; set; }
+    // Telles aldri på lager (frakt, gebyr o.l.), selv om den selges på en ordre.
+    public bool IkkePaLager { get; set; }
     public int Lagerantall { get; set; }
     public int? Minimumsbeholdning { get; set; }
 

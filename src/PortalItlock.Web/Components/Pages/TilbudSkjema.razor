@@ -65,7 +65,7 @@ else if (_tilbud is not null)
                         <span> / </span>
                         <a href="@($"/prosjekter/{_tilbud.ProsjektId}")">@(_tilbud.Prosjekt?.Navn ?? "Prosjekt")</a>
                     }
-                    <span> / Tilbud #@_tilbud.Id</span>
+                    <span> / Tilbud @_tilbud.Nr</span>
                 </div>
                 <h1>@_tilbud.Tittel <span class="status-badge @StatusBadgeKlasse(_tilbud.Status)">@_tilbud.StatusNavn@StatusVentetid</span>@if (_revisjonNr is int revNr) {<span class="tk-rev" title="Versjonen av prosjektet tilbudet gjelder">@ProsjektRevisjon.NavnFor(revNr)</span>}</h1>
                 @if (_tilbud.Type == TilbudType.Opsjon)
@@ -99,7 +99,7 @@ else if (_tilbud is not null)
                 {
                     @if (!Laast)
                     {
-                        <a class="tk-kn" href="@($"/arbeidsordre/{_lenketArbeidsordreId}")"><Icon Name="tool" />Åpne AO-@_lenketArbeidsordreId</a>
+                        <a class="tk-kn" href="@($"/arbeidsordre/{_lenketArbeidsordreId}")"><Icon Name="tool" />Åpne @_ordreNr.Fullt(_lenketArbeidsordreId.Value)</a>
                     }
                     <button type="button" class="tk-kn" title="Flytt tilbudet til en annen ordre eller en egen ordre" @onclick="ApneAoValg">Bytt ordre</button>
                 }
@@ -138,7 +138,7 @@ else if (_tilbud is not null)
                             <button type="button" class="tk-kn tk-kn-p tk-st-neste gronn" @onclick="@(() => VelgStatus(EndringsmeldingStatus.Godkjent))"><Icon Name="check" />Godkjent av kunden</button>
                             break;
                         case EndringsmeldingStatus.Godkjent when _lenketArbeidsordreId is { } aoId:
-                            <a class="tk-kn tk-kn-p tk-st-neste" href="@($"/arbeidsordre/{aoId}")"><Icon Name="tool" />Åpne AO-@aoId</a>
+                            <a class="tk-kn tk-kn-p tk-st-neste" href="@($"/arbeidsordre/{aoId}")"><Icon Name="tool" />Åpne @_ordreNr.Fullt(aoId)</a>
                             break;
                         case EndringsmeldingStatus.Godkjent:
                             <button type="button" class="tk-kn tk-kn-p tk-st-neste" @onclick="ApneAoValg"><Icon Name="tool" />Lag arbeidsordre</button>
@@ -206,7 +206,7 @@ else if (_tilbud is not null)
                o.l. kan få sin egen ordre - fortsatt i samme prosjekt. *@
             <div class="tk-ao-bak" @onclick="@(() => _aoValg = false)"></div>
             <div class="tk-ao-dlg" role="dialog" aria-modal="true" aria-label="Arbeidsordre for tilbudet">
-                <h3>@(_lenketArbeidsordreId is { } naaAo ? $"Bytt ordre for tilbudet (nå AO-{naaAo})" : "Arbeidsordre for tilbudet")</h3>
+                <h3>@(_lenketArbeidsordreId is { } naaAo ? $"Bytt ordre for tilbudet (nå {_ordreNr.Fullt(naaAo)})" : "Arbeidsordre for tilbudet")</h3>
                 <p class="tk-ao-hjelp">Tilbudet kan få sin egen ordre, eller legges til en ordre som finnes i prosjektet. Alle ordrene hører fortsatt til samme prosjekt.</p>
                 <label class="tk-ao-rad @(_aoValgt == 0 ? "pa" : "")">
                     <input type="radio" name="tk-ao" checked="@(_aoValgt == 0)" @onchange="@(() => _aoValgt = 0)" />
@@ -221,7 +221,7 @@ else if (_tilbud is not null)
                     var id = o.Id;
                     <label class="tk-ao-rad @(_aoValgt == id ? "pa" : "")">
                         <input type="radio" name="tk-ao" checked="@(_aoValgt == id)" @onchange="@(() => _aoValgt = id)" />
-                        <span><b>AO-@o.Id @o.Tittel</b><small>@o.Status.Visningsnavn()@(o.Antall > 0 ? $" · {o.Antall} tilbud fra før" : "")</small></span>
+                        <span><b>@_ordreNr.Fullt(o.Id) @o.Tittel</b><small>@o.Status.Visningsnavn()@(o.Antall > 0 ? $" · {o.Antall} tilbud fra før" : "")</small></span>
                     </label>
                 }
                 <div class="tk-ao-knapper">
@@ -1686,6 +1686,7 @@ else if (_tilbud is not null)
     private string? _pdfPreviewUrl;
     private int? _loadedId;
     private int? _lenketArbeidsordreId;
+    private Dictionary<int, string> _ordreNr = [];
     private List<TilbudForside> _forsideMaler = [];
     private List<MonteringLinje> _monteringLinjer = [];
     private List<string> _byggetrinnListe = [];
@@ -1924,6 +1925,7 @@ else if (_tilbud is not null)
             _konverterEtterRender = _tilbud is { BrukerKodelinjer: false, Status: EndringsmeldingStatus.Utkast };
         }
 
+        _ordreNr = await Ordrenummer.OrdreAsync(Db);
         _lenketArbeidsordreId = _tilbud is null
             ? null
             : (await Db.Arbeidsordre.FirstOrDefaultAsync(a => a.TilbudId == _tilbud.Id || a.EkstraTilbud.Any(x => x.TilbudId == _tilbud.Id)))?.Id;
@@ -2272,7 +2274,7 @@ else if (_tilbud is not null)
         await Db.SaveChangesAsync();
         _aoValg = false;
         _lenketArbeidsordreId = ordre.Id;
-        _savedMessage = $"Tilbudet er lagt til AO-{ordre.Id}.";
+        _savedMessage = $"Tilbudet er lagt til {ordre.Nr}.";
     }
 
     // «Bytt ordre»: tilbudet tas ut av ordren det ligger på nå. Var det hovedtilbudet,
@@ -2391,7 +2393,7 @@ else if (_tilbud is not null)
                 ErDirektesalg = true,
                 FullfortDato = levert,
                 FullfortAvBrukerId = _naverendeBrukerId,
-                Beskrivelse = $"Direktesalg fra tilbud #{_tilbud.Id} – kun varer."
+                Beskrivelse = $"Direktesalg fra tilbud {_tilbud.KortNr} – kun varer."
             };
             Db.Arbeidsordre.Add(ordre);
             Db.TilbudHendelser.Add(new TilbudHendelse
@@ -2413,8 +2415,9 @@ else if (_tilbud is not null)
             }
 
             _lenketArbeidsordreId = ordre.Id;
+            _ordreNr[ordre.Id] = ordre.Nr;
             _direkteDlg = false;
-            _direkteMelding = $"Sendt til fakturering som AO-{ordre.Id} (direktesalg)."
+            _direkteMelding = $"Sendt til fakturering som {ordre.Nr} (direktesalg)."
                 + (_direkteHarLager && _direkteVarer.Count > 0 ? $" Varene er trukket fra {_direkteLagre.FirstOrDefault(l => l.Id == _direkteLagerId)?.Navn ?? "lageret"}." : "");
         }
         finally
@@ -4667,7 +4670,7 @@ else if (_tilbud is not null)
                         <span class="sv-rom">@dor.Rom</span>
                         @if (annet is not null)
                         {
-                            <span class="sv-merke">Tilbud #@annet.Id · @annet.Status.Visningsnavn().ToLowerInvariant()</span>
+                            <span class="sv-merke">Tilbud @annet.KortNr · @annet.Status.Visningsnavn().ToLowerInvariant()</span>
                         }
                         else
                         {

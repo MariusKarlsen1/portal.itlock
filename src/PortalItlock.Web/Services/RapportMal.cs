@@ -385,6 +385,7 @@ public sealed class RapportProfil
     public string? Telefon { get; init; }
     public string? Epost { get; init; }
     public string? OrgNr { get; init; }
+    public string? Nettside { get; init; }
     public bool ErStandard { get; init; }
     private Tenant? Tenant { get; init; }
 
@@ -420,6 +421,7 @@ public sealed class RapportProfil
             Telefon = telefon,
             Epost = epost,
             OrgNr = orgNr,
+            Nettside = string.IsNullOrWhiteSpace(t?.Nettside) ? null : t!.Nettside!.Trim(),
             ErStandard = brukFirmaInfo
         };
     }
@@ -431,6 +433,34 @@ public sealed class RapportProfil
     // Organisasjonens egen logo i grått, på tilbudsforsiden.
     public void TegnLogoGraa(IContainer container, PdfLogo standardLogo) =>
         TegnLogoIFarge(container, standardLogo, LogoGraatone.Farge, 95, 56, 18, slagord: true);
+
+    // Organisasjonens egen logo i egne farger, på en lys flate (tilbudsforsiden). Er logoen
+    // laget for mørk bakgrunn, brukes temafargen så den synes.
+    public void TegnLogoEgneFarger(IContainer container, PdfLogo standardLogo, string bakgrunn)
+    {
+        var svg = (Tenant?.LogoContentType ?? "").Contains("svg", StringComparison.OrdinalIgnoreCase);
+        if (Tenant?.LogoData is { Length: > 0 } data)
+        {
+            try
+            {
+                if (svg && System.Text.Encoding.UTF8.GetString(data) is var tekst && !LogoGraatone.ErLysSvg(tekst))
+                {
+                    container.MaxWidth(118).MaxHeight(60).AlignLeft().Svg(SvgImage.FromText(tekst)).FitArea();
+                    return;
+                }
+                if (!svg && LogoGraatone.EgneFarger(data, bakgrunn, TemaHex) is { } bilde)
+                {
+                    container.MaxWidth(118).MaxHeight(60).AlignLeft().Image(bilde).FitArea();
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                // Logoen kan ikke leses: som under.
+            }
+        }
+        TegnLogoIFarge(container, standardLogo, TemaHex, 118, 60, 18, slagord: true);
+    }
 
     // Organisasjonens egen logo i temafargen, øverst på sidene i tilbudet.
     public void TegnLogoITemafarge(IContainer container, PdfLogo standardLogo) =>

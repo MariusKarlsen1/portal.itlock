@@ -217,8 +217,8 @@ public partial class KundeSkjema
                 ? new AktivitetRad("file-text", "var(--k-gul-l)", $"Tilbud sendt – {t.Tittel}", string.Join(" · ", new[] { t.SendtSum is { } s ? $"{Kr(s)} eks. mva" : null, t.GyldigTil is { } g ? $"gyldig til {g:d. MMM}" : null }.Where(x => x is not null)), null, sendt, $"/tilbud/{t.Id}")
                 : new AktivitetRad("file-text", "var(--k-gul-l)", $"Tilbud opprettet – {t.Tittel}", t.Prosjekt?.Navn, null, t.OpprettetDato.ToLocalTime(), $"/tilbud/{t.Id}")));
             liste.AddRange(_arbeidsordrer.Select(a => a.FakturertDato is { } fd
-                ? new AktivitetRad("receipt", "var(--k-ok-l)", $"AO-{a.Id:0000} fakturert", a.Tittel, null, fd, $"/arbeidsordre/{a.Id}")
-                : new AktivitetRad("tool", "var(--k-bla-l)", $"Arbeidsordre AO-{a.Id:0000} – {a.Tittel}", $"{OrdreStatusTekst(a.Status)}{(a.Prosjekt is null ? "" : $" · {a.Prosjekt.Navn}")}", a.AnsvarligMontor?.Navn, a.OpprettetDato.ToLocalTime(), $"/arbeidsordre/{a.Id}")));
+                ? new AktivitetRad("receipt", "var(--k-ok-l)", $"{a.Nr} fakturert", a.Tittel, null, fd, $"/arbeidsordre/{a.Id}")
+                : new AktivitetRad("tool", "var(--k-bla-l)", $"Arbeidsordre {a.Nr} – {a.Tittel}", $"{OrdreStatusTekst(a.Status)}{(a.Prosjekt is null ? "" : $" · {a.Prosjekt.Navn}")}", a.AnsvarligMontor?.Navn, a.OpprettetDato.ToLocalTime(), $"/arbeidsordre/{a.Id}")));
             return liste.OrderByDescending(a => a.Dato).Take(30).ToList();
         }
     }
@@ -423,7 +423,7 @@ public partial class KundeSkjema
     private IEnumerable<Arbeidsordre> FiltrerteOrdrer => _ordreFilter switch
     {
         "Planlagt" => _arbeidsordrer.Where(a => a.Status is ArbeidsordreStatus.Ny or ArbeidsordreStatus.Planlagt or ArbeidsordreStatus.Klar),
-        "IArbeid" => _arbeidsordrer.Where(a => a.Status == ArbeidsordreStatus.Pagaende),
+        "IArbeid" => _arbeidsordrer.Where(a => a.Status == ArbeidsordreStatus.Pagaende || a.Status.ErSalgIGang()),
         "Ferdig" => _arbeidsordrer.Where(a => a.Status == ArbeidsordreStatus.Ferdig),
         "Fakturert" => _arbeidsordrer.Where(a => a.Status == ArbeidsordreStatus.Fakturert),
         _ => _arbeidsordrer
@@ -1319,7 +1319,7 @@ public partial class KundeSkjema
         var ordre = new Arbeidsordre { Tittel = "Ny arbeidsordre", KundeId = Id };
         Db.Arbeidsordre.Add(ordre);
         await LagreDb();
-        Nav.NavigateTo($"/arbeidsordre/{ordre.Id}?fane=detaljer");
+        Nav.NavigateTo($"/arbeidsordre/{ordre.Id}?fane=detaljer&ny=1");
     }
 
     private async Task OpprettTicket()

@@ -23,7 +23,7 @@ public static class OverforingBeregner
     }
 
     public static string SumTekst(Arbeidsordre ordre) =>
-        ordre.Tilbud is { } tb ? $"Iht. tilbud #{tb.Id} - {tb.Tittel}" : ordre.Prosjekt?.Navn ?? ordre.Tittel;
+        ordre.Tilbud is { } tb ? $"Iht. tilbud {tb.KortNr} - {tb.Tittel}" : ordre.Prosjekt?.Navn ?? ordre.Tittel;
 
     public static string FratrekkTekst(TidligereAkonto a) =>
         a.Innestaaende > 0

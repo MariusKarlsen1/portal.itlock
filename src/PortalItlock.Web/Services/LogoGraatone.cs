@@ -31,6 +31,70 @@ public static partial class LogoGraatone
         });
     }
 
+    // Bare lyse farger: laget for mørk bakgrunn.
+    public static bool ErLysSvg(string svg)
+    {
+        var verdier = Hex().Matches(svg).Select(m => Graa(m.Value)).ToList();
+        return verdier.Count > 0 && verdier.All(v => v > 215);
+    }
+
+    // Logoen i egne farger på en lys flate. Hvit bakgrunn får flatens farge, så den ikke blir
+    // en hvit boks, og hvit logo på gjennomsiktig får temafargen. Null når bildet ikke kan leses.
+    public static byte[]? EgneFarger(byte[] data, string bakgrunn, string temafarge)
+    {
+        try
+        {
+            using var b = SKBitmap.Decode(data);
+            if (b is null || b.Width == 0 || b.Height == 0)
+            {
+                return null;
+            }
+            var steg = Math.Max(1, Math.Max(b.Width, b.Height) / 200);
+            double sum = 0;
+            int synlig = 0, alle = 0;
+            for (var y = 0; y < b.Height; y += steg)
+            {
+                for (var x = 0; x < b.Width; x += steg)
+                {
+                    alle++;
+                    var p = b.GetPixel(x, y);
+                    if (p.Alpha < 40)
+                    {
+                        continue;
+                    }
+                    synlig++;
+                    sum += Lyshet(p.Red, p.Green, p.Blue);
+                }
+            }
+            if (synlig == 0)
+            {
+                return null;
+            }
+            if (synlig < alle * 0.95 && sum / synlig > 215)
+            {
+                return Bilde(data, temafarge);
+            }
+            var hjorne = b.GetPixel(0, 0);
+            if (hjorne.Alpha < 250 || Lyshet(hjorne.Red, hjorne.Green, hjorne.Blue) < 240)
+            {
+                return data;
+            }
+            using var ut = new SKBitmap(b.Width, b.Height);
+            using (var lerret = new SKCanvas(ut))
+            using (var maling = new SKPaint { BlendMode = SKBlendMode.Multiply })
+            {
+                lerret.Clear(SKColor.Parse(bakgrunn));
+                lerret.DrawBitmap(b, 0, 0, maling);
+            }
+            using var png = ut.Encode(SKEncodedImageFormat.Png, 100);
+            return png.ToArray();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private static int Graa(string hex)
     {
         var h = hex[1..];
