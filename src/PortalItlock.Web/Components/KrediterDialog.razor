@@ -1,0 +1,235 @@
+@using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject KrediteringService Kreditering
+@inject OkonomiOverforing Overforing
+@inject OkonomisystemService Okonomi
+@inject TilleggsmodulService Tilleggsmoduler
+
+@* Krediter en fakturert ordre, som «Kreditnota» i Tripletex. *@
+<div class="kd-bak" @onclick="Lukk">
+    <div class="kd" role="dialog" aria-modal="true" aria-labelledby="kd-tittel" @onclick:stopPropagation="true">
+        <div class="kd-h">
+            <div><h3 id="kd-tittel">Krediter</h3><small>@Undertittel</small></div>
+            <button type="button" class="kd-x" aria-label="Lukk" @onclick="Lukk"><Icon Name="x" /></button>
+        </div>
+        @if (_g is null)
+        {
+            <div class="kd-b"><p class="kd-info">Henter ordren@(_tripletex is null ? "" : " og fakturaen i Tripletex") …</p></div>
+        }
+        else
+        {
+            <div class="kd-b">
+                <div class="kd-valg">
+                    <button type="button" class="@(_hele ? "pa" : "")" aria-pressed="@(_hele ? "true" : "false")" disabled="@_g.HarKreditering" @onclick="@(() => _hele = true)">Hele fakturaen<small>@(_g.HarKreditering ? "Deler er allerede kreditert" : "Alt trekkes tilbake")</small></button>
+                    <button type="button" class="@(_hele ? "" : "pa")" aria-pressed="@(_hele ? "false" : "true")" @onclick="@(() => _hele = false)">Deler av den<small>Velg hva som krediteres</small></button>
+                </div>
+
+                <div class="kd-ln">
+                    @foreach (var l in _g.Linjer.Where(l => l.Rest != 0))
+                    {
+                        <div @key="l.Nokkel">
+                            <span class="kd-navn">@l.Navn<small>@(l.Pris == 0 ? "Bare til lager" : $"{Kr(l.Pris)} per stk")</small></span>
+                            @if (_hele)
+                            {
+                                <b>@Antall(l.Rest) stk</b>
+                            }
+                            else
+                            {
+                                <span class="kd-st">
+                                    <button type="button" aria-label="Færre" @onclick="@(() => Sett(l, _antall[l.Nokkel] - Math.Sign(l.Rest)))">−</button>
+                                    <input inputmode="decimal" aria-label="Antall @l.Navn" value="@Antall(_antall[l.Nokkel])" @onchange="@(e => Skriv(l, e.Value?.ToString()))" />
+                                    <button type="button" aria-label="Flere" @onclick="@(() => Sett(l, _antall[l.Nokkel] + Math.Sign(l.Rest)))">+</button>
+                                </span>
+                                <small class="kd-av">av @Antall(l.Rest)</small>
+                            }
+                            @if (l.KanLager)
+                            {
+                                <label class="kd-lg"><input type="checkbox" checked="@_tilLager.Contains(l.Nokkel)" @onchange="@(e => Lager(l.Nokkel, e.Value is true))" />På lager</label>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="kd-to">
+                    <label class="kd-f">Dato<input type="date" @bind="_dato" /></label>
+                    @if (_g.Linjer.Any(l => l.KanLager && _tilLager.Contains(l.Nokkel)))
+                    {
+                        <label class="kd-f">Legg varene tilbake i
+                            <select @bind="_lagerId">
+                                @foreach (var l in _lagre)
+                                {
+                                    <option value="@l.Id">@l.Navn</option>
+                                }
+                            </select>
+                        </label>
+                    }
+                </div>
+
+                @if (_g.IOkonomisystem && !_bareRegistrer && _hele && _g.Faktura is { ErKreditert: false })
+                {
+                    <div class="kd-valg">
+                        <button type="button" class="@(_send ? "pa" : "")" aria-pressed="@(_send ? "true" : "false")" @onclick="@(() => _send = true)">Send på e-post<small>Til kunden, fra Tripletex</small></button>
+                        <button type="button" class="@(_send ? "" : "pa")" aria-pressed="@(_send ? "false" : "true")" @onclick="@(() => _send = false)">Ikke send<small>Bare lag kreditnotaen</small></button>
+                    </div>
+                    @if (_send)
+                    {
+                        <label class="kd-f">E-postadresse<input type="email" @bind="_epost" @bind:event="oninput" /></label>
+                    }
+                }
+
+                <label class="kd-f">Kommentar (valgfritt)<input maxlength="200" @bind="_kommentar" placeholder="F.eks. feil kunde" /></label>
+
+                @if (InfoTekst is { } info)
+                {
+                    <p class="kd-info">@info</p>
+                }
+                @if (_g.IOkonomisystem)
+                {
+                    <label class="kd-lg"><input type="checkbox" @bind="_bareRegistrer" />Er allerede kreditert i Tripletex, bare registrer det her</label>
+                }
+                @if (_feil is not null)
+                {
+                    <p class="kd-feil" role="alert">@_feil</p>
+                }
+            </div>
+            <div class="kd-k">
+                <div><small>Inkl. mva</small><b>@Kr(-Sum * 1.25m)</b></div>
+                <button type="button" class="kd-kn" disabled="@_jobber" @onclick="Lukk">Avbryt</button>
+                <button type="button" class="kd-kn kd-p" disabled="@(_jobber || !KanSende)" @onclick="Krediter">@(_jobber ? "Krediterer …" : KnappTekst)</button>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
+
+    [Parameter, EditorRequired] public int OrdreId { get; set; }
+    [Parameter] public int? BrukerId { get; set; }
+    [Parameter] public string? BrukerNavn { get; set; }
+    [Parameter] public EventCallback OnLukk { get; set; }
+    [Parameter] public EventCallback<string> OnKreditert { get; set; }
+
+    private KrediteringService.Grunnlag? _g;
+    private TripletexService? _tripletex;
+    private List<Lager> _lagre = [];
+    private bool _harLager;
+    private bool _hele = true;
+    private bool _send = true;
+    private bool _bareRegistrer;
+    private bool _jobber;
+    private DateTime _dato = DateTime.Today;
+    private int? _lagerId;
+    private string? _epost;
+    private string? _kommentar;
+    private string? _feil;
+    private Dictionary<string, decimal> _antall = [];
+    private HashSet<string> _tilLager = [];
+
+    private string Undertittel => _g is null ? "" : _g.Kunde + (_g.Faktura?.Nummer is int nr ? $" · faktura {nr}" : "");
+
+    private decimal Sum => _g is null ? 0
+        : !_hele ? _g.Linjer.Sum(l => l.Sum(_antall[l.Nokkel]))
+        : _bareRegistrer ? _g.Linjer.Sum(l => l.Sum(l.Rest)) : _g.HeleSum;
+
+    // Hele fakturaen i Tripletex må finnes før den kan krediteres.
+    private bool ManglerFaktura => _g is { IOkonomisystem: true, Faktura: null } && _hele && !_bareRegistrer;
+    private bool SkalSendes => _g is { IOkonomisystem: true, Faktura.ErKreditert: false } && _hele && _send && !_bareRegistrer;
+    private bool KanSende => Sum > 0 && !ManglerFaktura && (!SkalSendes || TripletexService.GyldigEpost(_epost) is not null);
+
+    private string KnappTekst => _g is { IOkonomisystem: true } && !_bareRegistrer
+        ? !_hele ? "Send til Tripletex" : _g.Faktura?.ErKreditert == true ? "Registrer" : _send ? "Send kreditnota" : "Lag kreditnota"
+        : "Registrer kreditering";
+
+    private string? InfoTekst => _g switch
+    {
+        null => null,
+        _ when _bareRegistrer => "Portalen retter lager og rapporter. Ingenting sendes til Tripletex.",
+        { IOkonomisystem: false } => $"Portalen retter lager og rapporter. Selve kreditnotaen lager du {Okonomi.INavn}.",
+        _ when ManglerFaktura => _g.FakturaFeil,
+        { Faktura.ErKreditert: true } when _hele => $"Faktura {_g.Faktura!.Nummer} er allerede kreditert i Tripletex. Den blir bare registrert her.",
+        _ when !_hele => "Portalen sender en minusordre til Tripletex. Der fakturerer du den og velger hvilken faktura den gjelder.",
+        _ => null
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _harLager = await Tilleggsmoduler.HarAsync(TilleggsModuler.Lager);
+        _tripletex = Overforing.TripletexForKreditering();
+        if (_harLager)
+        {
+            _lagre = await Db.Set<Lager>().AsNoTracking().Where(l => l.Aktiv).OrderBy(l => l.Type).ThenBy(l => l.Navn).ToListAsync();
+            _lagerId = _lagre.FirstOrDefault()?.Id;
+        }
+        var g = await Kreditering.HentAsync(OrdreId, _harLager && _lagre.Count > 0, _tripletex);
+        if (g is null)
+        {
+            await OnLukk.InvokeAsync();
+            return;
+        }
+        _antall = g.Linjer.ToDictionary(l => l.Nokkel, l => g.HarKreditering ? l.Rest : 0);
+        _tilLager = g.Linjer.Where(l => l.LagerForslag).Select(l => l.Nokkel).ToHashSet();
+        _hele = !g.HarKreditering;
+        _epost = TripletexService.GyldigEpost(g.Epost);
+        _send = _epost is not null;
+        _g = g;
+    }
+
+    private static string Kr(decimal v) => v.ToString("N2", Kultur) + " kr";
+    private static string Antall(decimal v) => v.ToString("0.##", Kultur);
+
+    private void Sett(KrediteringService.Linje l, decimal antall) => _antall[l.Nokkel] = KrediteringService.Begrens(antall, l.Rest);
+
+    private void Skriv(KrediteringService.Linje l, string? tekst)
+    {
+        if (decimal.TryParse(tekst?.Trim().Replace('.', ','), NumberStyles.Number, Kultur, out var v))
+        {
+            Sett(l, v);
+        }
+    }
+
+    private void Lager(string nokkel, bool pa)
+    {
+        if (pa) _tilLager.Add(nokkel); else _tilLager.Remove(nokkel);
+    }
+
+    private async Task Lukk()
+    {
+        if (!_jobber)
+        {
+            await OnLukk.InvokeAsync();
+        }
+    }
+
+    private async Task Krediter()
+    {
+        if (_jobber || !KanSende)
+        {
+            return;
+        }
+        _jobber = true;
+        _feil = null;
+        StateHasChanged();
+        try
+        {
+            var r = await Kreditering.KrediterAsync(OrdreId, new(_hele, _antall, _tilLager, _lagerId, _dato,
+                SkalSendes ? _epost : null, _kommentar, _bareRegistrer, BrukerId, BrukerNavn), _harLager && _lagre.Count > 0, _tripletex);
+            if (r.Ok)
+            {
+                await OnKreditert.InvokeAsync(r.Melding);
+            }
+            else
+            {
+                _feil = r.Melding;
+            }
+        }
+        finally
+        {
+            _jobber = false;
+        }
+    }
+}

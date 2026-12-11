@@ -244,7 +244,7 @@ public class ProsjektOkonomiService(ApplicationDbContext db, TilleggsmodulServic
             .ToListAsync();
         var lagerForbruk = harLager
             ? (await db.LagerBevegelser.AsNoTracking()
-                .Where(b => b.Type == LagerBevegelseType.Forbruk && b.ProsjektId != null && ider.Contains(b.ProsjektId.Value))
+                .Where(b => (b.Type == LagerBevegelseType.Forbruk || b.Type == LagerBevegelseType.Retur) && b.ProsjektId != null && ider.Contains(b.ProsjektId.Value))
                 .Select(b => new { ProsjektId = b.ProsjektId!.Value, b.ArbeidsordreId, b.Antall, b.KostPerStk }).ToListAsync())
             : [];
 

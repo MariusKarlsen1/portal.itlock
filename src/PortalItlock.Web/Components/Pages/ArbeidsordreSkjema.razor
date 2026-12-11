@@ -51,6 +51,10 @@ else if (_ordre is not null)
         {
             <StatusPill Tekst="@_ordre.Status.Visningsnavn()" Ikon="@_ordre.Status.PillIkon()" Farge="@_ordre.Status.PillFarge()" />
         }
+        @if (_ordre.Krediteringer.Count > 0)
+        {
+            <StatusPill Tekst="@(ErKreditert ? "Kreditert" : "Delvis kreditert")" Ikon="receipt" Farge="rod" />
+        }
         @if (ErSalgsordre)
         {
             <span class="ordre-etikett ordre-etikett-salg">Salgsordre@(_ordre.Type is { } st && st.ErSalgstype() ? $" · {st.Visningsnavn()}" : "")</span>
@@ -76,6 +80,20 @@ else if (_ordre is not null)
             {
                 <button type="button" class="oh-kn" @onclick="Lagre"><Icon Name="check" />Lagre</button>
             }
+            @if (KanEndreOrdre && _naverendeRolle != BrukerRolle.Montor)
+            {
+                <span class="oh-mer">
+                    <button type="button" class="oh-kn" aria-haspopup="menu" aria-expanded="@(_merApen ? "true" : "false")" @onclick="@(() => _merApen = !_merApen)">Mer<Icon Name="chevron-down" /></button>
+                    @if (_merApen)
+                    {
+                        <div class="oh-mer-bak" @onclick="@(() => _merApen = false)"></div>
+                        <div class="oh-mer-meny" role="menu">
+                            <button type="button" role="menuitem" @onclick="@(() => { _merApen = false; _visKopier = true; })"><Icon Name="copy" /><span>Kopier ordre<small>Samme varer og priser, velg kunde</small></span></button>
+                            <button type="button" role="menuitem" disabled="@(_ordre.Status != ArbeidsordreStatus.Fakturert || ErKreditert)" @onclick="@(() => { _merApen = false; _visKrediter = true; })"><Icon Name="receipt" /><span>Krediter<small>@(ErKreditert ? "Hele ordren er kreditert" : _ordre.Status == ArbeidsordreStatus.Fakturert ? "Hele eller deler av fakturaen" : "Ordren er ikke fakturert ennå")</small></span></button>
+                        </div>
+                    }
+                </span>
+            }
             @if (KanFerdigmelde && _ordre.Status is not (ArbeidsordreStatus.Ferdig or ArbeidsordreStatus.Fakturert) && !(_naverendeRolle == BrukerRolle.Montor && _ordre.ErTilKontroll))
             {
                 <button type="button" class="oh-kn oh-kn-g" @onclick="@(() => { _mobilFaneOrdre = SluttFane; VisFerdigmeldValg(); })"><Icon Name="check-circle" />@FerdigmeldTekst</button>
@@ -85,6 +103,32 @@ else if (_ordre is not null)
     @if (!string.IsNullOrEmpty(_obMelding))
     {
         <p class="save-success">@_obMelding</p>
+    }
+    @if (_naverendeRolle != BrukerRolle.Montor)
+    {
+        @if (_ordre.KopiertFraId is int kfra)
+        {
+            <p class="oh-kopi">Kopiert fra <a href="@($"/arbeidsordre/{kfra}")">ordre #@kfra</a></p>
+        }
+        @foreach (var k in _ordre.Krediteringer.OrderBy(k => k.Id))
+        {
+            <div class="oh-kred" @key="k">
+                <Icon Name="receipt" />
+                <span>
+                    <b>@(k.KreditnotaNummer is not null ? $"Kreditnota {k.KreditnotaNummer}" : k.MinusordreNummer is not null ? $"Minusordre {k.MinusordreNummer} i Tripletex" : "Kreditert")</b>
+                    <small>@string.Join(" · ", new[] { k.Dato.ToString("dd.MM.yyyy"), k.FakturaNummer is null ? null : $"faktura {k.FakturaNummer}", k.VarerTilLager > 0 ? $"{k.VarerTilLager} stk lagt på lager" : null, k.Kommentar, k.OpprettetAvNavn }.Where(s => !string.IsNullOrWhiteSpace(s)))</small>
+                </span>
+                <b class="oh-kred-sum">−@KrAo(k.Belop)<small>eks. mva</small></b>
+            </div>
+        }
+        @if (_visKrediter)
+        {
+            <KrediterDialog OrdreId="_ordre.Id" BrukerId="_naverendeBrukerId" BrukerNavn="@_naverendeBruker?.Navn" OnLukk="@(() => _visKrediter = false)" OnKreditert="Kreditert" />
+        }
+        @if (_visKopier)
+        {
+            <KopierOrdreDialog OrdreId="_ordre.Id" Tittel="@_ordre.Tittel" KundeId="@(_ordre.KundeId ?? _ordre.Prosjekt?.KundeId)" OnLukk="@(() => _visKopier = false)" />
+        }
     }
 
     @if (_ordre.ErTilKontroll)
@@ -133,6 +177,9 @@ else if (_ordre is not null)
         @* Forslag 4 / variant A (arbeidsordre-oversikt-ordre-forslag-8.html): Jobben og Ordren
            side om side (under hverandre når det er smalt), Fremdrift under. *@
         <div class="ao-par">
+        @* Salgsordre: ingen oppmøte eller montør. Adresse og kontakt ligger under Kontakt og sted. *@
+        @if (!ErSalgsordre)
+        {
         <section class="ao-blokk">
             <div class="ao-blokk-t"><h3>Jobben</h3>
                 @if (KanEndreOrdre)
@@ -247,6 +294,7 @@ else if (_ordre is not null)
                 <p class="dobbeltbooking-varsel ao-varsel">@_dobbeltbookingVarsel</p>
             }
         </section>
+        }
 
         @* Ordren (forslag 4): kunde, bestillingsnr./referanse og sum, tilbudene som er knyttet
            (T1: «Knytt tilbud», varene havner under Dørbeslag) og ordrebekreftelse med status.
@@ -3042,6 +3090,8 @@ else if (_ordre is not null)
         }
 
         _loadedId = Id;
+        _merApen = _visKrediter = _visKopier = false;
+        _obMelding = null;
         _confirmingDelete = false;
         _savedMessage = null;
         _ferdigmeldtMelding = null;
@@ -3057,6 +3107,7 @@ else if (_ordre is not null)
             .Include(a => a.Varer).ThenInclude(v => v.Component)
             .Include(a => a.FullfortAvBruker)
             .Include(a => a.Montorer)
+            .Include(a => a.Krediteringer)
             .FirstOrDefaultAsync(a => a.Id == Id);
         _notFound = _ordre is null;
 
@@ -3766,6 +3817,19 @@ else if (_ordre is not null)
     }
 
     private bool _bekreftFakturert;
+
+    // Mer-menyen: kopier og krediter ordren.
+    private bool _merApen;
+    private bool _visKrediter;
+    private bool _visKopier;
+    private bool ErKreditert => _ordre?.Krediteringer.Any(k => k.ErHelt) == true;
+
+    // Den nye krediteringen ligger allerede på ordren (samme databasekobling).
+    private void Kreditert(string melding)
+    {
+        _visKrediter = false;
+        _obMelding = melding;
+    }
 
     // Status endret i Rediger: tas den bort fra Fakturert, nullstilles fakturert-datoen.
     private async Task StatusEndret()

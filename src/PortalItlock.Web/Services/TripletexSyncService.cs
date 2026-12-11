@@ -448,6 +448,30 @@ public sealed class TripletexSyncService(ApplicationDbContext db, TripletexServi
         return (true, null);
     }
 
+    // Minusordre når deler av en faktura krediteres. Tripletex lager kreditnotaen
+    // av den, og fakturaen den gjelder velges der.
+    public async Task<(string? Nummer, string? Feil)> SendMinusordreAsync(Arbeidsordre ordre, List<TripletexService.OrdreLinjeInput> linjer,
+        string? fakturaNummer, string? kommentar, CancellationToken ct = default)
+    {
+        var kundeId = ordre.KundeId ?? ordre.Prosjekt?.KundeId;
+        var kunde = await db.Kunder.FirstOrDefaultAsync(k => k.Id == kundeId, ct);
+        if (kunde is null)
+        {
+            return (null, "Ordren har ingen kunde.");
+        }
+        var (tid, kundeFeil) = await TripletexKundeIdAsync(kunde, ct);
+        if (tid is not { } tripletexKundeId)
+        {
+            return (null, kundeFeil);
+        }
+        var gjelder = fakturaNummer is null ? "Kreditering" : $"Kreditering av faktura {fakturaNummer}";
+        var (id, nummer, feil) = await tripletex.OpprettOrdreAsync(tripletexKundeId, ArbeidsordreOkonomiBeregner.OrdreReferanse(ordre), linjer, ct,
+            string.IsNullOrWhiteSpace(kommentar) ? gjelder : $"{gjelder}. {kommentar.Trim()}",
+            kundeKontakt: ArbeidsordreOkonomiBeregner.TripletexReferanse(ordre),
+            varKontakt: ArbeidsordreOkonomiBeregner.TripletexVarKontakt(ordre));
+        return feil is null ? (nummer ?? id?.ToString(), null) : (null, feil);
+    }
+
     // Husker hva som ble overført, så senere sluttfakturaer og prosjektøkonomien
     // regner med riktig beløp.
     public static void MerkOverfort(Arbeidsordre ordre, TripletexOverforingsType type, decimal netto, decimal innestaaende)

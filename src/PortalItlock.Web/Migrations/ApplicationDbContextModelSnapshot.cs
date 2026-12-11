@@ -191,6 +191,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Kontaktperson")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("KopiertFraId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<decimal?>("KostprisTime")
                         .HasColumnType("TEXT");
 
@@ -5475,6 +5478,88 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("OkonomiInnstillinger");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.OrdreKreditering", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ArbeidsordreId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Belop")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("Dato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ErHelt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FakturaNummer")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kommentar")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KreditnotaNummer")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MinusordreNummer")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("Opprettet")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OpprettetAvNavn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SendtTil")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("VarerTilLager")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArbeidsordreId");
+
+                    b.ToTable("OrdreKrediteringer");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.OrdreKrediteringLinje", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Antall")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ComponentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nokkel")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("OrdreKrediteringId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Pris")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrdreKrediteringId");
+
+                    b.ToTable("OrdreKrediteringLinjer");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.OrdrebekreftelseMal", b =>
                 {
                     b.Property<int>("Id")
@@ -10583,6 +10668,28 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Bruker");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.OrdreKreditering", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Arbeidsordre", "Arbeidsordre")
+                        .WithMany("Krediteringer")
+                        .HasForeignKey("ArbeidsordreId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Arbeidsordre");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.OrdreKrediteringLinje", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.OrdreKreditering", "OrdreKreditering")
+                        .WithMany("Linjer")
+                        .HasForeignKey("OrdreKrediteringId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("OrdreKreditering");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.PackageComponent", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.Component", "Component")
@@ -11569,6 +11676,8 @@ namespace PortalItlock.Web.Migrations
 
                     b.Navigation("KodeLinjer");
 
+                    b.Navigation("Krediteringer");
+
                     b.Navigation("Media");
 
                     b.Navigation("Montorer");
@@ -11749,6 +11858,11 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Rekvirenter");
 
                     b.Navigation("Vedlegg");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.OrdreKreditering", b =>
+                {
+                    b.Navigation("Linjer");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.Package", b =>

@@ -854,6 +854,63 @@ public sealed class TripletexService(HttpClient http, TripletexService.Nokler? n
         }
     }
 
+    public sealed record OrdreFaktura(int Id, int? Nummer, DateTime? Dato, decimal BelopEks, bool ErKreditert);
+
+    // Fakturaen som er laget av en ordre. Uten cache, siden den brukes rett før kreditering.
+    public async Task<(OrdreFaktura? Faktura, string? Feilmelding)> HentFakturaForOrdreAsync(int ordreId, DateTime fra, CancellationToken ct = default)
+    {
+        try
+        {
+            var sti = $"invoice?invoiceDateFrom={fra:yyyy-MM-dd}&invoiceDateTo={DateTime.Today.AddDays(60):yyyy-MM-dd}"
+                + "&fields=id,invoiceNumber,invoiceDate,amountExcludingVat,isCreditNote,isCredited,orders(id)";
+            var (alle, feil) = await HentAlleSiderAsync<InvoiceSvar>(sti, ct);
+            if (feil is not null)
+            {
+                return (null, feil);
+            }
+            var treff = alle.Where(f => f.IsCreditNote != true && f.Orders?.Any(o => o.Id == ordreId) == true).ToList();
+            if (treff.Count == 0)
+            {
+                return (null, "Fant ikke fakturaen i Tripletex. Sjekk at ordren er fakturert der.");
+            }
+            if (treff.Count > 1)
+            {
+                return (null, "Ordren har flere fakturaer i Tripletex. Krediter den riktige der, og registrer det her etterpå.");
+            }
+            var v = treff[0];
+            return (new OrdreFaktura(v.Id, v.InvoiceNumber, v.InvoiceDate, v.AmountExcludingVat ?? 0, v.IsCredited == true), null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex.Message);
+        }
+    }
+
+    // Krediterer hele fakturaen. Med e-post sendes kreditnotaen til kunden.
+    public async Task<(int? Nummer, string? Feilmelding)> OpprettKreditnotaAsync(int fakturaId, DateTime dato, string? kommentar, string? epost,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var sti = $"invoice/{fakturaId}/:createCreditNote?date={dato:yyyy-MM-dd}"
+                + (string.IsNullOrWhiteSpace(kommentar) ? "" : $"&comment={Uri.EscapeDataString(kommentar.Trim())}")
+                + (string.IsNullOrWhiteSpace(epost) ? "&sendToCustomer=false"
+                    : $"&sendToCustomer=true&sendType=EMAIL&creditNoteEmail={Uri.EscapeDataString(epost.Trim())}");
+            using var req = await LagAutorisertForespurselAsync(HttpMethod.Put, sti, ct);
+            using var resp = await http.SendAsync(req, ct);
+            var raw = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return (null, $"Tripletex laget ikke kreditnotaen ({(int)resp.StatusCode}): {Kort(raw)}");
+            }
+            return (JsonSerializer.Deserialize<ResponseWrapper<InvoiceSvar>>(raw, JsonOpts)?.Value?.InvoiceNumber, null);
+        }
+        catch (Exception ex)
+        {
+            return (null, $"Fikk ikke svar fra Tripletex ({ex.Message}). Sjekk om kreditnotaen er laget der før du prøver igjen.");
+        }
+    }
+
     public sealed record TripletexProdukt(int Id, string Nummer, string Navn, decimal? Kostpris, decimal? Salgspris, int? MvaId = null, string? Enhet = null);
 
     // En vare eller priskode som skal opprettes eller oppdateres i Tripletex.
@@ -1218,6 +1275,8 @@ public sealed class TripletexService(HttpClient http, TripletexService.Nokler? n
         public decimal? Amount { get; set; }
         public decimal? AmountOutstanding { get; set; }
         public bool? IsCreditNote { get; set; }
+        public bool? IsCredited { get; set; }
+        public decimal? AmountExcludingVat { get; set; }
         public List<InvoiceOrderRefSvar>? Orders { get; set; }
     }
 

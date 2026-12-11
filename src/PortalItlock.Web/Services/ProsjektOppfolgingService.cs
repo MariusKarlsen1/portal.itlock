@@ -117,6 +117,7 @@ public class ProsjektOppfolgingService(ApplicationDbContext db, ProsjektOkonomiS
         var koder = await db.PrisKoder.AsNoTracking().ToListAsync();
         var fakturerteAo = await db.Arbeidsordre.AsNoTracking().Include(a => a.Tilbud!).ThenInclude(t => t.Linjer).Include(a => a.Varer)
             .Include(a => a.Tilbud!).ThenInclude(t => t.KodeLinjer).Include(a => a.KodeLinjer).Include(a => a.Timeregistreringer)
+            .Include(a => a.Krediteringer)
             .Where(a => a.ProsjektId != null && ider.Contains(a.ProsjektId.Value) && (a.FakturertDato != null || a.TripletexOrdreId != null || a.PowerOfficeOrdreId != null))
             .ToListAsync();
 
@@ -139,7 +140,11 @@ public class ProsjektOppfolgingService(ApplicationDbContext db, ProsjektOkonomiS
                 Dato = a.FakturertDato ?? a.TripletexOrdreSendtDato,
                 // Det som faktisk ble overført (akonto/sluttfaktura), ellers hele ordren.
                 Belop = a.OverfortBelop ?? ArbeidsordreOkonomiBeregner.BeregnLinjer(a, koder).Sum(l => l.Belop)
-            }).ToList();
+            })
+            // Krediteringer trekkes fra på datoen de er gjort.
+            .Concat(fakturerteAo.Where(a => a.ProsjektId == pid).SelectMany(a => a.Krediteringer)
+                .Select(k => new { Dato = (DateTime?)k.Dato, Belop = -k.Belop }))
+            .ToList();
 
             // Akontoer: beløp fra prosent av kontrakten. Klar når milepælen er
             // nådd, men bare så lenge det er noe igjen å fakturere, så det som

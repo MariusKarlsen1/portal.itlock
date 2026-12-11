@@ -41,7 +41,30 @@ public static class RapportData
         var koder = await db.PrisKoder.AsNoTracking().ToListAsync();
         return ordrer
             .Select(a => new OrdreLinjer(a.Kunde ?? a.Prosjekt?.Kunde, a.FullfortDato!.Value, ArbeidsordreOkonomiBeregner.BeregnLinjer(a, koder)))
+            .Concat(await KreditertAsync(db, fra, tilEksklusiv, kundeSok))
             .ToList();
+    }
+
+    // Krediterte linjer i perioden, som minus.
+    private static async Task<List<OrdreLinjer>> KreditertAsync(ApplicationDbContext db, DateTime fra, DateTime tilEksklusiv, string? kundeSok)
+    {
+        var query = db.OrdreKrediteringer.AsNoTracking()
+            .Where(k => k.Dato >= fra.Date && k.Dato < tilEksklusiv && k.Arbeidsordre!.FullfortDato != null);
+        if (!string.IsNullOrWhiteSpace(kundeSok))
+        {
+            query = query.Where(k =>
+                (k.Arbeidsordre!.Kunde != null && k.Arbeidsordre.Kunde.Navn.Contains(kundeSok))
+                || (k.Arbeidsordre!.Prosjekt != null && k.Arbeidsordre.Prosjekt.Kunde != null && k.Arbeidsordre.Prosjekt.Kunde.Navn.Contains(kundeSok)));
+        }
+        var liste = await query
+            .Include(k => k.Linjer)
+            .Include(k => k.Arbeidsordre!).ThenInclude(a => a.Kunde)
+            .Include(k => k.Arbeidsordre!).ThenInclude(a => a.Prosjekt).ThenInclude(p => p!.Kunde)
+            .AsSplitQuery()
+            .ToListAsync();
+        return liste.Select(k => new OrdreLinjer(k.Arbeidsordre!.Kunde ?? k.Arbeidsordre.Prosjekt?.Kunde, k.Dato,
+            k.Linjer.Select(l => new ArbeidsordreOkonomiBeregner.OkonomiLinje(l.Navn, l.ComponentId, null, null,
+                -l.Antall, -Math.Round(l.Antall * l.Pris, 2))).ToList())).ToList();
     }
 
     public static string Initialer(string? navn)

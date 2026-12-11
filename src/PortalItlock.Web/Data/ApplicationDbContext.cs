@@ -214,6 +214,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ServicerundeMedia> ServicerundeMedia => Set<ServicerundeMedia>();
     public DbSet<ArbeidsordreMedia> ArbeidsordreMedia => Set<ArbeidsordreMedia>();
     public DbSet<ArbeidsordreVare> ArbeidsordreVarer => Set<ArbeidsordreVare>();
+    public DbSet<OrdreKreditering> OrdreKrediteringer => Set<OrdreKreditering>();
+    public DbSet<OrdreKrediteringLinje> OrdreKrediteringLinjer => Set<OrdreKrediteringLinje>();
     public DbSet<ArbeidsordreTilbud> ArbeidsordreTilbud => Set<ArbeidsordreTilbud>();
     public DbSet<ArbeidsordreMontor> ArbeidsordreMontorer => Set<ArbeidsordreMontor>();
     public DbSet<SjekklistePdf> SjekklistePdfer => Set<SjekklistePdf>();
@@ -1001,6 +1003,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasOne(x => x.Arbeidsordre).WithMany(a => a.Montorer).HasForeignKey(x => x.ArbeidsordreId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Bruker).WithMany().HasForeignKey(x => x.BrukerId).OnDelete(DeleteBehavior.Cascade);
         });
+
+        modelBuilder.Entity<OrdreKreditering>().HasOne(k => k.Arbeidsordre).WithMany(a => a.Krediteringer)
+            .HasForeignKey(k => k.ArbeidsordreId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<OrdreKrediteringLinje>().HasOne(l => l.OrdreKreditering).WithMany(k => k.Linjer)
+            .HasForeignKey(l => l.OrdreKrediteringId).OnDelete(DeleteBehavior.Cascade);
 
         modelBuilder.Entity<ArbeidsordreTilbud>(e =>
         {

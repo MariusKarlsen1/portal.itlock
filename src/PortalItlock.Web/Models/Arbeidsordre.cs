@@ -138,4 +138,8 @@ public class Arbeidsordre
     public List<ArbeidsordreMedia> Media { get; set; } = [];
     public List<ArbeidsordreVare> Varer { get; set; } = [];
     public List<ArbeidsordreKodeLinje> KodeLinjer { get; set; } = [];
+    public List<OrdreKreditering> Krediteringer { get; set; } = [];
+
+    // Ordren denne er kopiert fra («Kopier ordre»).
+    public int? KopiertFraId { get; set; }
 }

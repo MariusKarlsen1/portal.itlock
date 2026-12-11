@@ -34,7 +34,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
     private sealed record Innhold(
         string Ordrenummer, string? Erstatter, List<string> KundeLinjer, List<string> LeveringLinjer,
         List<(string Nokkel, string? Verdi)> Opplysninger, List<PdfLinje> Linjer, decimal TotaltEks,
-        bool ErPrivat, string? VarReferanse, string? KontaktEpost, ObMalInnhold Mal);
+        bool ErPrivat, string? VarReferanse, string? KontaktEpost, ObMalInnhold Mal, bool ErSalg = false);
 
     // Malen fra Oppsett og maler → Ordrebekreftelse (standardteksten hvis den ikke er endret).
     private async Task<ObMalInnhold> MalAsync() =>
@@ -173,7 +173,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
                 ("prosjektnavn", ordre.Prosjekt?.Navn),
             ],
             linjer, totaltEks, kunde?.Type == KundeType.Privatperson, varReferanse,
-            ordre.Prosjekt?.Prosjektleder?.Epost ?? bruker?.Epost ?? org.Epost, await MalAsync());
+            ordre.Prosjekt?.Prosjektleder?.Epost ?? bruker?.Epost ?? org.Epost, await MalAsync(), ordre.ErDirektesalg);
 
         return new Resultat(Tegn(innhold, org), ordrenummer, versjon);
     }
@@ -370,9 +370,10 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
                     t.Cell().PaddingTop(4).AlignRight().Text(Kr(i.TotaltEks + mva)).Bold();
                 });
 
-                if (!string.IsNullOrWhiteSpace(i.Mal.Takk))
+                var takk = i.ErSalg ? i.Mal.TakkSalg : i.Mal.Takk;
+                if (!string.IsNullOrWhiteSpace(takk))
                 {
-                    col.Item().PaddingTop(24).Text(i.Mal.Takk.Replace(ObMalInnhold.Firma, org.Navn));
+                    col.Item().PaddingTop(24).Text(takk.Replace(ObMalInnhold.Firma, org.Navn));
                 }
 
                 // Betingelser fra malen. Punkter merket «kun privat» tas bare med for privatkunder.

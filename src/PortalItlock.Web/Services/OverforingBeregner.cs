@@ -49,6 +49,7 @@ public static class OverforingBeregner
             .OrderBy(a => a.Nr)
             .ToListAsync(ct);
         var ao = await db.Arbeidsordre.AsNoTracking()
+            .Include(a => a.Krediteringer)
             .Where(a => a.ProsjektId == pid && a.Id != ordre.Id && a.OverfortSomAkonto && a.OverfortBelop != null)
             .OrderBy(a => a.Id)
             .ToListAsync(ct);
@@ -56,7 +57,9 @@ public static class OverforingBeregner
         return
         [
             .. plan.Select(a => new TidligereAkonto($"akonto {a.Nr} - {a.Milepael}", a.SendtBelop!.Value, a.SendtInnestaaende ?? 0, a.SendtDato)),
-            .. ao.Select(a => new TidligereAkonto($"akonto {a.Tittel}", a.OverfortBelop!.Value, a.OverfortInnestaaende ?? 0,
+            // Kreditert akonto er ikke fakturert lenger.
+            .. ao.Where(a => !a.Krediteringer.Any(k => k.ErHelt))
+                .Select(a => new TidligereAkonto($"akonto {a.Tittel}", a.OverfortBelop!.Value - a.Krediteringer.Sum(k => k.Belop), a.OverfortInnestaaende ?? 0,
                 a.TripletexOrdreSendtDato ?? a.OrdreimportDato)),
         ];
     }

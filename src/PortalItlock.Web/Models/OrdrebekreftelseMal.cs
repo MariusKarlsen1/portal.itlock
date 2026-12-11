@@ -18,6 +18,8 @@ public sealed class ObMalInnhold
 
     public List<ObMalFelt> Felt { get; set; } = [];
     public string Takk { get; set; } = "";
+    // På salgsordrer: ingen montør og ikke noe oppmøte.
+    public string TakkSalg { get; set; } = "Takk for bestillingen! Vi gir beskjed når varene er klare.";
     public List<ObMalPunkt> Punkter { get; set; } = [];
     public bool Kontakt { get; set; } = true;
     public string Bunntekst { get; set; } = "";

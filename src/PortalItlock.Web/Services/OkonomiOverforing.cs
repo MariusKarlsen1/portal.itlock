@@ -25,6 +25,14 @@ public sealed class OkonomiOverforing(
         }
     }
 
+    // Tripletex når organisasjonen fakturerer der, ellers null (da registreres
+    // krediteringer bare i portalen).
+    public TripletexService? TripletexForKreditering()
+    {
+        okonomi.Oppdater();
+        return okonomi is { Type: Models.OkonomisystemType.Tripletex, KanSende: true } ? tripletexOppslag.Lag(tenant.Current) : null;
+    }
+
     private bool BrukerPowerOffice()
     {
         okonomi.Oppdater();

@@ -1,0 +1,88 @@
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject KrediteringService Kreditering
+@inject NavigationManager Nav
+
+@* Ny ordre med samme varer og priser, til samme eller en annen kunde. *@
+<div class="kd-bak" @onclick="Lukk">
+    <div class="kd" role="dialog" aria-modal="true" aria-labelledby="ko-tittel" @onclick:stopPropagation="true">
+        <div class="kd-h">
+            <div><h3 id="ko-tittel">Kopier ordre</h3><small>#@OrdreId @Tittel</small></div>
+            <button type="button" class="kd-x" aria-label="Lukk" @onclick="Lukk"><Icon Name="x" /></button>
+        </div>
+        <div class="kd-b">
+            <div class="kd-f">Kunde
+                <b class="kd-valgt">@(_valgt?.Navn ?? "Velg kunde")</b>
+                <input type="search" aria-label="Søk etter kunde" placeholder="Søk etter en annen kunde" @bind="_sok" @bind:event="oninput" />
+            </div>
+            @if (_sok.Trim().Length > 0)
+            {
+                var treff = _kunder.Where(k => k.Navn.Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase)).Take(8).ToList();
+                <div class="kd-tr">
+                    @foreach (var k in treff)
+                    {
+                        <button type="button" @key="k.Id" @onclick="@(() => { _valgt = k; _sok = ""; })">@k.Navn</button>
+                    }
+                    @if (treff.Count == 0)
+                    {
+                        <p class="kd-info">Fant ingen kunde med det navnet.</p>
+                    }
+                </div>
+            }
+            <p class="kd-info">Varer, arbeid og priser blir med. Førte timer, bilder og sluttrapport blir ikke med.</p>
+            @if (_feil is not null)
+            {
+                <p class="kd-feil" role="alert">@_feil</p>
+            }
+        </div>
+        <div class="kd-k">
+            <div></div>
+            <button type="button" class="kd-kn" @onclick="Lukk">Avbryt</button>
+            <button type="button" class="kd-kn kd-p" disabled="@(_jobber || _valgt is null)" @onclick="Kopier">@(_jobber ? "Kopierer …" : "Kopier ordre")</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int OrdreId { get; set; }
+    [Parameter] public string? Tittel { get; set; }
+    [Parameter] public int? KundeId { get; set; }
+    [Parameter] public EventCallback OnLukk { get; set; }
+
+    private sealed record Valg(int Id, string Navn);
+
+    private List<Valg> _kunder = [];
+    private Valg? _valgt;
+    private string _sok = "";
+    private string? _feil;
+    private bool _jobber;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _kunder = (await Db.Kunder.AsNoTracking().OrderBy(k => k.Navn).Select(k => new { k.Id, k.Navn }).ToListAsync())
+            .Select(k => new Valg(k.Id, k.Navn)).ToList();
+        _valgt = _kunder.FirstOrDefault(k => k.Id == KundeId);
+    }
+
+    private Task Lukk() => _jobber ? Task.CompletedTask : OnLukk.InvokeAsync();
+
+    private async Task Kopier()
+    {
+        if (_jobber || _valgt is null)
+        {
+            return;
+        }
+        _jobber = true;
+        var (id, feil) = await Kreditering.KopierAsync(OrdreId, _valgt.Id);
+        _jobber = false;
+        if (id is int nyId)
+        {
+            await OnLukk.InvokeAsync();
+            Nav.NavigateTo($"/arbeidsordre/{nyId}");
+            return;
+        }
+        _feil = feil;
+    }
+}

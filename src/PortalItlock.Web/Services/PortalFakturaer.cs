@@ -45,6 +45,35 @@ public static class PortalFakturaer
                 ArbeidsordreBeregningHelper.BeregnVareSum(a, koder), 0, false, Arbeidsordre);
         }).ToList();
 
+        // Krediteringer i perioden trekkes fra (også når fakturaen er eldre).
+        var kreditert = await db.Arbeidsordre.AsNoTracking()
+            .Where(a => a.Status == ArbeidsordreStatus.Fakturert && a.Krediteringer.Any(k => k.Dato >= start && k.Dato < slutt))
+            .Include(a => a.Krediteringer)
+            .Include(a => a.Kunde)
+            .Include(a => a.Prosjekt).ThenInclude(p => p!.Kunde)
+            .Include(a => a.KodeLinjer)
+            .Include(a => a.Timeregistreringer)
+            .Include(a => a.Tilbud!).ThenInclude(t => t.Linjer)
+            .Include(a => a.Tilbud!).ThenInclude(t => t.KodeLinjer)
+            .Include(a => a.EkstraTilbud).ThenInclude(x => x.Tilbud!).ThenInclude(t => t.Linjer)
+            .Include(a => a.EkstraTilbud).ThenInclude(x => x.Tilbud!).ThenInclude(t => t.KodeLinjer)
+            .Include(a => a.Varer)
+            .AsSplitQuery()
+            .ToListAsync();
+        foreach (var a in kreditert)
+        {
+            var kunde = a.Kunde ?? a.Prosjekt?.Kunde;
+            foreach (var k in a.Krediteringer.Where(k => k.Dato >= start && k.Dato < slutt))
+            {
+                // Helt kreditert: til sammen like mye som ordren er ført med her, så det blir 0.
+                var belop = k.ErHelt
+                    ? ArbeidsordreBeregningHelper.BeregnVareSum(a, koder) - a.Krediteringer.Where(x => x.Id != k.Id).Sum(x => x.Belop)
+                    : k.Belop;
+                liste.Add(new TripletexService.TripletexFaktura(-10_000_000 - k.Id, a.Id, k.Dato, null, kunde?.Id, kunde?.Navn,
+                    Math.Max(0, belop), 0, true, Arbeidsordre));
+            }
+        }
+
         var salg = await db.KasseSalg.AsNoTracking()
             .Where(s => s.Tidspunkt >= start && s.Tidspunkt < slutt)
             .ToListAsync();
