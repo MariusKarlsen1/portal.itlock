@@ -6,7 +6,8 @@
 @inject ApplicationDbContext Db
 @inject ProsjektRevisjonService Revisjoner
 
-@* En låst versjon av prosjektet: dørene, beslagene og tilbudene slik de var. Bare til å se på. *@
+@* En tidligere versjon av prosjektet: dørene, beslagene og tilbudene slik de var.
+   Versjonen endres aldri. Endrer man noe, lages en ny revisjon som bygger på den. *@
 <div class="rs">
     @if (!_lastet)
     {
@@ -46,11 +47,15 @@
         <div class="rs-topp">
             <input type="search" placeholder="Søk dør, rom eller beslag" aria-label="Søk dør, rom eller beslag" @bind="_sok" @bind:event="oninput" />
             <span class="rs-m">@_dorer.Count dører</span>
+            @if (OnEndre.HasDelegate)
+            {
+                <button type="button" class="rs-kn p rs-sp" @onclick="@(() => Endre(RevHandling.NyDor, null))"><Icon Name="plus" />Legg til dør</button>
+            }
         </div>
         @foreach (var d in _dorer.Where(Treff))
         {
             var rader = _rader.GetValueOrDefault(d.Id) ?? [];
-            <section class="rs-k @(OnEndre.HasDelegate ? "kan" : "")" @key="d.Id" @onclick="@(() => OnEndre.InvokeAsync(d.Id))">
+            <section class="rs-k" @key="d.Id">
                 <h3>
                     @d.Dornummer <span class="rs-m">@string.Join(" · ", new[] { d.Rom, d.Etasje, d.Mal, d.Slagretning, d.Brann }.Where(s => !string.IsNullOrWhiteSpace(s)))</span>
                     @if (rader.Any(r => r.Dor == RevType.Ny)) {<span class="rs-lapp g">Ny dør</span>}
@@ -60,7 +65,11 @@
                     }
                     @if (OnEndre.HasDelegate)
                     {
-                        <button type="button" class="rs-kn s rs-sp" aria-label="Endre dør @d.Dornummer" @onclick="@(() => OnEndre.InvokeAsync(d.Id))" @onclick:stopPropagation="true"><Icon Name="edit" />Endre</button>
+                        <span class="rs-sp rs-knapper">
+                            <button type="button" class="rs-kn s" aria-label="Legg til beslag på dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.ApneDor, d))"><Icon Name="plus" />Legg til beslag</button>
+                            <button type="button" class="rs-kn s" aria-label="Endre dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.ApneDor, d))"><Icon Name="edit" />Endre</button>
+                            <button type="button" class="rs-ik" title="Fjern døren" aria-label="Fjern dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.FjernDor, d))"><Icon Name="trash" /></button>
+                        </span>
                     }
                 </h3>
                 @if (d.Varer.Count == 0)
@@ -70,7 +79,7 @@
                 else
                 {
                     <div class="rs-rull"><table>
-                        <thead><tr><th>Beslag</th><th></th><th>Leveres av</th><th class="n">Antall</th></tr></thead>
+                        <thead><tr><th>Beslag</th><th></th><th>Leveres av</th><th class="n">Antall</th>@if (OnEndre.HasDelegate) {<th></th>}</tr></thead>
                         <tbody>
                             @foreach (var v in d.Varer)
                             {
@@ -80,6 +89,10 @@
                                     <td>@if (v.ErOpsjon) {<span class="rs-lapp">Opsjon</span>} @if (x?.Type == RevType.Ny) {<span class="rs-lapp g">Ny</span>} else if (x?.Type == RevType.Endret && x.Fra != x.Til) {<span class="rs-lapp gul">Var @x.Fra</span>}</td>
                                     <td>@v.LevertAv.Visningsnavn()</td>
                                     <td class="n">@v.Antall @v.Enhet</td>
+                                    @if (OnEndre.HasDelegate)
+                                    {
+                                        <td class="rs-fj"><button type="button" class="rs-ik" title="Fjern beslaget" aria-label="Fjern @v.Navn fra dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.FjernVare, d, v))"><Icon Name="trash" /></button></td>
+                                    }
                                 </tr>
                             }
                         </tbody>
@@ -95,8 +108,18 @@
     [Parameter, EditorRequired] public int Nr { get; set; }
     [Parameter] public string Fane { get; set; } = "dorer";
     [Parameter] public string? KundeNavn { get; set; }
-    /// Brukeren vil endre døren. Versjonen er låst, så den som eier siden lager en ny revisjon først.
-    [Parameter] public EventCallback<int?> OnEndre { get; set; }
+    /// Brukeren vil endre noe. Den som eier siden spør om ny revisjon, og gjør endringen der.
+    [Parameter] public EventCallback<RevEndring> OnEndre { get; set; }
+
+    public enum RevHandling { NyDor, ApneDor, FjernDor, FjernVare }
+    public sealed record RevEndring(RevHandling Handling, int? DorId = null, int? ComponentId = null, string Tekst = "");
+
+    private Task Endre(RevHandling handling, RevDor? d, RevVare? v = null) => OnEndre.InvokeAsync(new RevEndring(handling, d?.Id, v?.ComponentId, handling switch
+    {
+        RevHandling.FjernDor => $"Dør {d!.Dornummer} fjernes i den nye revisjonen.",
+        RevHandling.FjernVare => $"{v!.Navn} fjernes fra dør {d!.Dornummer} i den nye revisjonen.",
+        _ => ""
+    }));
 
     private sealed record Pdf(int Id, string Navn, string Mottaker, DateTime Dato);
 
