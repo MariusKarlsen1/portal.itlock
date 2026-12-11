@@ -395,17 +395,17 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             : null;
         var (kontaktNavn, kontaktEpost) = Kontaktperson(org, oppretter, tilbud.Prosjekt?.Prosjektleder);
         // Mottakeren under «Til»: tilbudets kunde (som før), en annen kunde,
-        // fritekst eller ingen. «v/» med kontaktperson hører bare til prosjektets kunde.
+        // eller fritekst på eldre tilbud. «v/» med kontaktperson hører bare til prosjektets kunde.
         var kunde = tilbud.PdfMottaker switch
         {
-            TilbudMottaker.Kunde => tilbud.ForKunde,
+            TilbudMottaker.Kunde or TilbudMottaker.Ingen => tilbud.ForKunde,
             TilbudMottaker.AnnenKunde when tilbud.PdfMottakerKundeId is int mk => await db.Kunder.AsNoTracking().FirstOrDefaultAsync(k => k.Id == mk),
             _ => null
         };
         string? AdresseFor(Kunde k) => string.Join(", ", new[] { k.Adresse, string.Join(" ", new[] { k.Postnr, k.Sted }.Where(s => !string.IsNullOrWhiteSpace(s))) }.Where(s => !string.IsNullOrWhiteSpace(s)));
         var mottakerNavn = tilbud.PdfMottaker == TilbudMottaker.Fritekst ? tilbud.PdfMottakerNavn?.Trim() : kunde?.Navn;
         var kundeAdresse = tilbud.PdfMottaker == TilbudMottaker.Fritekst ? tilbud.PdfMottakerAdresse?.Trim() : kunde is null ? null : AdresseFor(kunde);
-        var attNavn = tilbud.PdfMottaker == TilbudMottaker.Kunde ? tilbud.KontaktpersonNavn : null;
+        var attNavn = tilbud.PdfMottaker is TilbudMottaker.Kunde or TilbudMottaker.Ingen ? tilbud.KontaktpersonNavn : null;
         var bunnLinje = string.Join(" · ", new[] { org.Navn, org.Adresse, org.OrgNr is null ? null : $"Org.nr {org.OrgNr}" }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
         static void Etikett(ColumnDescriptor c, string tekst, Color farge) =>
