@@ -497,6 +497,17 @@ public sealed class RapportProfil
         TegnLogoIFarge(container, standardLogo, TemaHex, 118, 60, 18, slagord: true);
     }
 
+    // Logoen i sine egne farger øverst på sidene i tilbudet. Uten logo står firmanavnet.
+    public void TegnLogoOriginal(IContainer container, PdfLogo standardLogo)
+    {
+        if (HarLogo)
+        {
+            TegnLogoForside(container.AlignLeft(), standardLogo, 110, 26, "#FFFFFF");
+            return;
+        }
+        TegnLogoITemafarge(container, standardLogo);
+    }
+
     // Organisasjonens egen logo i temafargen, øverst på sidene i tilbudet.
     public void TegnLogoITemafarge(IContainer container, PdfLogo standardLogo) =>
         TegnLogoIFarge(container, standardLogo, TemaHex, 110, 26, 13, slagord: false);

@@ -6,7 +6,8 @@ using QuestPDF.Infrastructure;
 
 namespace PortalItlock.Web.Services;
 
-// «Enkelt tilbud»: kunde og firma øverst, linjene under og summen nederst, uten forside.
+// «Enkelt tilbud»: kunde og firma øverst, linjene under og summen nederst. Forsiden fra
+// Maler kan komme først (huk på tilbudet).
 public static class TilbudEnkelPdf
 {
     private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
@@ -25,7 +26,7 @@ public static class TilbudEnkelPdf
 
     public static byte[] Lag(RapportProfil org, PdfLogo logo, Tilbud tilbud, string tittel, string revTekst, string bunnLinje,
         List<string> kundeLinjer, string? deresKontakt, string? varKontakt, List<TilbudLinje> linjer,
-        List<(string Navn, decimal Belop)> montering, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, decimal totaltEks, Action<ColumnDescriptor>? dorer = null)
+        List<(string Navn, decimal Belop)> montering, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, decimal totaltEks, Action<ColumnDescriptor>? dorer = null, Action<IDocumentContainer>? forside = null)
     {
         var visLinjer = linjer.Count > 0 || montering.Count > 0;
         var visPris = tilbud.VisEnhetspris;
@@ -42,7 +43,7 @@ public static class TilbudEnkelPdf
         static string Kr(decimal v) => v.ToString("N2", Kultur);
         static string Inkl(decimal v) => Kr(v + Math.Round(v * Mva, 2));
 
-        return Document.Create(doc => doc.Page(page =>
+        return Document.Create(doc => { forside?.Invoke(doc); doc.Page(page =>
         {
             page.Size(PageSizes.A4);
             page.MarginHorizontal(1.7f, Unit.Centimetre);
@@ -247,6 +248,6 @@ public static class TilbudEnkelPdf
                     x.TotalPages();
                 });
             });
-        })).GeneratePdf();
+        }); }).GeneratePdf();
     }
 }

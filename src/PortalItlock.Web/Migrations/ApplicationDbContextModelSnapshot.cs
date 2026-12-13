@@ -8436,6 +8436,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("EgendefinerteDorer")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("EnkelMedForside")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("EnkelVisBelop")
                         .HasColumnType("INTEGER");
 

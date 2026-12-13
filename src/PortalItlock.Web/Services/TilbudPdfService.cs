@@ -447,7 +447,8 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             tilLinjer.AddRange((kundeAdresse ?? "").Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             return TilbudEnkelPdf.Lag(org, pdfLogo, tilbud, dokumentTittel == "Opsjoner" ? "Opsjon" : dokumentTittel, revTekst, bunnLinje,
                 tilLinjer.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList(), attNavn, kontaktNavn,
-                linjer, monteringLinjer, visRabatt, RabattFor, totaltUtenMva, enkelDorer ? EnkelDorer : null);
+                linjer, monteringLinjer, visRabatt, RabattFor, totaltUtenMva, enkelDorer ? EnkelDorer : null,
+                tilbud.EnkelMedForside ? doc => TilbudForsider.Tegn(doc, forsideMal ?? TilbudForsider.Alle[0], forsideFarger, LagForsideInnhold()) : null);
         }
 
         static void Etikett(ColumnDescriptor c, string tekst, Color farge) =>
@@ -635,7 +636,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 {
                     col.Item().Row(row =>
                     {
-                        row.RelativeItem().AlignBottom().Element(e => org.TegnLogoITemafarge(e, pdfLogo));
+                        row.RelativeItem().AlignBottom().Element(e => org.TegnLogoOriginal(e, pdfLogo));
                         row.RelativeItem().AlignRight().AlignBottom().Column(c =>
                         {
                             c.Item().AlignRight().Text(tilbud.Tittel).FontSize(9).SemiBold();

@@ -104,6 +104,25 @@ public class TilbudForsiderTests
     }
 
     [Fact]
+    public async Task EnkeltTilbudKanFaForside()
+    {
+        var logo = Logo();
+        using var conn = new SqliteConnection("Data Source=:memory:");
+        conn.Open();
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
+        db.Database.EnsureCreated();
+        var t = new Tilbud { Prosjekt = new Prosjekt { Navn = "Testbygget", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Testkunde AS" } }, Tittel = "Nye låser", PdfEnkel = true };
+        db.Tilbud.Add(t);
+        await db.SaveChangesAsync();
+        var svc = new TilbudPdfService(db, logo, new FastTenant(new Tenant { Id = 1, Navn = "Testlås AS", ConnectionString = "" }));
+        var uten = PDFtoImage.Conversion.GetPageCount((await svc.GenerateAsync(t.Id))!);
+        t.EnkelMedForside = true;
+        await db.SaveChangesAsync();
+        var med = PDFtoImage.Conversion.GetPageCount((await svc.GenerateAsync(t.Id))!);
+        Assert.Equal(uten + 1, med);
+    }
+
+    [Fact]
     public void EksempelbildeErJpeg()
     {
         var logo = Logo();

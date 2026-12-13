@@ -60,6 +60,8 @@ public class Tilbud
     public string? PdfForside { get; set; }
     public bool EnkelVisMva { get; set; } = true;
     public bool EnkelVisDelsum { get; set; } = true;
+    // Enkelt tilbud med forsiden fra Maler først.
+    public bool EnkelMedForside { get; set; }
     public bool EnkelVisBelop { get; set; } = true;
     // Egne valg, så det som er valgt for PDF-en med forside ikke følger med.
     public bool EnkelVisVarenr { get; set; }
