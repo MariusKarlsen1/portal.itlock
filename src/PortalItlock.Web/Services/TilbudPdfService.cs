@@ -460,7 +460,6 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
             var prosjektNavn = tilbud.Prosjekt?.Navn.Trim();
             var kundeLinjer = new List<string?> { string.IsNullOrWhiteSpace(attNavn) ? null : $"v/ {attNavn.Trim()}" };
             kundeLinjer.AddRange((kundeAdresse ?? "").Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-            var kontaktPerson = new[] { oppretter, tilbud.Prosjekt?.Prosjektleder }.FirstOrDefault(b => b?.Navn == kontaktNavn);
             var fakta = new List<(string, string)> { ("Dato", tilbud.OpprettetDato.ToString("dd.MM.yyyy")) };
             if (tilbud.GyldigTil is { } gyldigTil) fakta.Add(("Gyldig til", gyldigTil.ToString("dd.MM.yyyy")));
             if (!string.IsNullOrWhiteSpace(tilbud.Leveringstid)) fakta.Add(("Levering", tilbud.Leveringstid.Trim()));
@@ -469,7 +468,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
                 $"{(dokumentTittel == "Opsjoner" ? "Opsjon" : dokumentTittel)} {tilbudsnummer}{revTekst}", tilbud.Tittel,
                 string.Equals(prosjektNavn, tilbud.Tittel.Trim(), StringComparison.OrdinalIgnoreCase) ? null : prosjektNavn,
                 string.IsNullOrWhiteSpace(mottakerNavn) ? attNavn : mottakerNavn, string.IsNullOrWhiteSpace(mottakerNavn) ? [] : Utfylt(kundeLinjer),
-                kontaktNavn, Utfylt([kontaktPerson?.Stilling, org.Telefon, kontaktEpost]), fakta, forsidebilde);
+                kontaktNavn, Utfylt([org.Telefon, kontaktEpost]), fakta, forsidebilde);
         }
 
         var document = Document.Create(doc =>

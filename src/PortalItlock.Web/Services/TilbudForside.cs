@@ -522,7 +522,7 @@ public static class TilbudForsider
     {
         var d = new ForsideInnhold(org, logo, "Tilbud 10001", "Testbygget, nye låser", "Lås, beslag og adgangskontroll",
             "Testkunde AS", ["v/ Kari Nordmann", "Testveien 2", "4611 Kristiansand"],
-            "Ola Nordmann", ["Prosjektleder", "900 00 001", "ola@testlas.test"],
+            "Ola Nordmann", ["900 00 001", "ola@testlas.test"],
             [("Dato", "11.12.2026"), ("Gyldig til", "10.01.2027"), ("Levering", "4 uker")], medBilde ? EksempelBilde.Value : null);
         return Document.Create(doc => Tegn(doc, mal, f, d))
             .GenerateImages(new ImageGenerationSettings { ImageFormat = ImageFormat.Jpeg, ImageCompressionQuality = ImageCompressionQuality.High, RasterDpi = dpi })

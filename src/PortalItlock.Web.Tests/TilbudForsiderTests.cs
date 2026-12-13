@@ -111,15 +111,20 @@ public class TilbudForsiderTests
         conn.Open();
         using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
         db.Database.EnsureCreated();
-        var t = new Tilbud { Prosjekt = new Prosjekt { Navn = "Testbygget", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Testkunde AS" } }, Tittel = "Nye låser", PdfEnkel = true };
+        var t = new Tilbud { Prosjekt = new Prosjekt { Navn = "Testbygget", Status = ProsjektStatus.Tilbud, Kunde = new Kunde { Navn = "Testkunde AS" } }, Tittel = "Nye låser", PdfEnkel = true, KontaktpersonNavn = "Kari Nordmann", GyldigTil = DateTime.Today.AddDays(30), Leveringstid = "2-3 uker" };
         db.Tilbud.Add(t);
         await db.SaveChangesAsync();
         var svc = new TilbudPdfService(db, logo, new FastTenant(new Tenant { Id = 1, Navn = "Testlås AS", ConnectionString = "" }));
         var uten = PDFtoImage.Conversion.GetPageCount((await svc.GenerateAsync(t.Id))!);
         t.EnkelMedForside = true;
         await db.SaveChangesAsync();
-        var med = PDFtoImage.Conversion.GetPageCount((await svc.GenerateAsync(t.Id))!);
-        Assert.Equal(uten + 1, med);
+        var pdf = (await svc.GenerateAsync(t.Id))!;
+        Assert.Equal(uten + 1, PDFtoImage.Conversion.GetPageCount(pdf));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
+        {
+            using var side = File.Create(Path.Combine(ut, "enkel-side2.png"));
+            PDFtoImage.Conversion.SavePng(side, pdf, page: 1);
+        }
     }
 
     [Fact]

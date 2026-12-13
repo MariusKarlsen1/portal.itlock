@@ -70,22 +70,31 @@ public static class TilbudEnkelPdf
                 });
 
                 col.Item().PaddingTop(26).Text($"{tittel}{revTekst}").FontSize(20).Bold();
-                col.Item().PaddingTop(8).Table(t =>
+                // Tilbudet og kontaktene til venstre, datoene til høyre, med en kant i fargen.
+                col.Item().PaddingTop(8).BorderLeft(2.2f).BorderColor(org.Aksent).PaddingLeft(10).Row(r =>
                 {
-                    t.ColumnsDefinition(c => { c.ConstantColumn(88); c.RelativeColumn(1.5f); c.ConstantColumn(78); c.RelativeColumn(); });
-                    void F(string navn, string? verdi)
+                    static void F(ColumnDescriptor k, float bredde, string navn, string? verdi)
                     {
                         if (string.IsNullOrWhiteSpace(verdi)) return;
-                        t.Cell().PaddingVertical(2).Text(navn).FontColor(Dempet);
-                        t.Cell().PaddingVertical(2).PaddingRight(10).Text(verdi.Trim()).SemiBold();
+                        k.Item().PaddingVertical(2).Row(rad =>
+                        {
+                            rad.ConstantItem(bredde).Text(navn).FontColor(Dempet);
+                            rad.RelativeItem().PaddingRight(10).Text(verdi.Trim()).SemiBold();
+                        });
                     }
-                    F($"{tittel}snummer", tilbud.Nr);
-                    F("Dato", tilbud.OpprettetDato.ToString("dd.MM.yyyy"));
-                    F("Gjelder", tilbud.Tittel);
-                    F("Gyldig til", tilbud.GyldigTil?.ToString("dd.MM.yyyy"));
-                    F("Deres kontakt", deresKontakt);
-                    F("Vår kontakt", varKontakt);
-                    F("Levering", tilbud.Leveringstid);
+                    r.RelativeItem(1.5f).Column(k =>
+                    {
+                        F(k, 88, $"{tittel}snummer", tilbud.Nr);
+                        F(k, 88, "Gjelder", tilbud.Tittel);
+                        F(k, 88, "Deres kontakt", deresKontakt);
+                        F(k, 88, "Vår kontakt", varKontakt);
+                    });
+                    r.RelativeItem().Column(k =>
+                    {
+                        F(k, 66, "Dato", tilbud.OpprettetDato.ToString("dd.MM.yyyy"));
+                        F(k, 66, "Gyldig til", tilbud.GyldigTil?.ToString("dd.MM.yyyy"));
+                        F(k, 66, "Levering", tilbud.Leveringstid);
+                    });
                 });
 
                 if (tilbud.VisForesporselIPdf && !string.IsNullOrWhiteSpace(tilbud.ForesporselBeskrivelse))
