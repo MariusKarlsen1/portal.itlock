@@ -1,0 +1,174 @@
+@page "/maler/tilbudsforsider"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject ITenantContext TenantCtx
+
+<PageTitle>Tilbudsforsider - Full Kontroll</PageTitle>
+
+@* Organisasjonen velger forside og farge på tilbudene sine. Bildene er den ekte PDF-forsiden
+   (/maler/tilbudsforside/{id}) med egen logo. Ingenting endres før man trykker Lagre. *@
+<a class="back-link" href="/maler"><Icon Name="arrow-left" />Til maler</a>
+
+<div class="tf">
+    <h1>Tilbudsforsider</h1>
+    <p class="tf-under">Velg forsiden på tilbudene. Logo og firmanavn er deres egne.</p>
+
+    @if (_klar)
+    {
+        <div class="tf-kort">
+            <div class="tf-rad">
+                <b>Farge</b>
+                @foreach (var (navn, hex) in Farger)
+                {
+                    <button type="button" class="tf-farge @(Lik(hex, Farge) ? "pa" : "")" style="background:@hex" title="@navn" aria-label="@navn" aria-pressed="@(Lik(hex, Farge) ? "true" : "false")" @onclick="@(() => VelgFarge(hex))"></button>
+                }
+                <label class="tf-egen"><input type="color" value="@Farge.ToLowerInvariant()" @onchange="@(e => VelgFarge(e.Value?.ToString()))" />Egen farge</label>
+                @if (_farge is not null)
+                {
+                    <button type="button" class="tf-lenke" @onclick="@(() => VelgFarge(null))">Bruk fargen fra portalen</button>
+                }
+            </div>
+            <div class="tf-rad">
+                <b>Felt</b>
+                @foreach (var (verdi, navn) in Felter)
+                {
+                    <button type="button" class="tf-valg @(_felt == verdi ? "pa" : "")" aria-pressed="@(_felt == verdi ? "true" : "false")" @onclick="@(() => VelgFelt(verdi))">@navn</button>
+                }
+                <label class="tf-egen @(_felt.StartsWith('#') ? "pa" : "")"><input type="color" value="@Feltfarge.ToLowerInvariant()" @onchange="@(e => VelgFelt(e.Value?.ToString()))" />Egen farge</label>
+            </div>
+            <div class="tf-rad">
+                <b>Vis</b>
+                <button type="button" class="tf-valg @(_bilde ? "" : "pa")" aria-pressed="@(_bilde ? "false" : "true")" @onclick="@(() => _bilde = false)">Uten bilde</button>
+                <button type="button" class="tf-valg @(_bilde ? "pa" : "")" aria-pressed="@(_bilde ? "true" : "false")" @onclick="@(() => _bilde = true)">Med bilde</button>
+            </div>
+        </div>
+
+        <div class="tf-rut">
+            @foreach (var m in TilbudForsider.Alle)
+            {
+                <div class="tf-mal @(_mal == m.Id ? "valgt" : "")" @key="m.Id">
+                    <button type="button" class="tf-bilde" aria-label="@($"Vis {m.Navn} stort")" @onclick="@(() => _stor = m)"><img src="@Url(m, false)" alt="" loading="lazy" width="595" height="842" /></button>
+                    <div class="tf-fot">
+                        <b>@m.Navn</b>
+                        <button type="button" class="tf-velg" aria-pressed="@(_mal == m.Id ? "true" : "false")" @onclick="@(() => Velg(m.Id))">@(_mal == m.Id ? "Valgt" : "Velg")</button>
+                    </div>
+                </div>
+            }
+            <div class="tf-mal @(_mal is null ? "valgt" : "")">
+                <div class="tf-bilde tf-opprinnelig" aria-hidden="true"><span></span><i style="background:@Farge"></i></div>
+                <div class="tf-fot">
+                    <b>Opprinnelig forside</b>
+                    <button type="button" class="tf-velg" aria-pressed="@(_mal is null ? "true" : "false")" @onclick="@(() => Velg(null))">@(_mal is null ? "Valgt" : "Velg")</button>
+                </div>
+            </div>
+        </div>
+
+        @if (Endret || _melding is not null)
+        {
+            <div class="tf-lagre" role="status">
+                @if (Endret)
+                {
+                    <span>Endringene er ikke lagret</span>
+                    <button type="button" class="tf-kn" @onclick="Angre">Angre</button>
+                    <button type="button" class="tf-kn p" @onclick="Lagre" disabled="@_lagrer">Lagre</button>
+                }
+                else
+                {
+                    <span class="ok">@_melding</span>
+                }
+            </div>
+        }
+
+        @if (_stor is { } stor)
+        {
+            <div class="tf-dekke" @onclick="@(() => _stor = null)">
+                <div class="tf-dialog" role="dialog" aria-modal="true" aria-label="@stor.Navn" @onclick:stopPropagation="true">
+                    <div class="tf-dhode">
+                        <b>@stor.Navn</b>
+                        <button type="button" class="tf-kn p" @onclick="@(() => { Velg(stor.Id); _stor = null; })">@(_mal == stor.Id ? "Valgt" : "Velg")</button>
+                        <button type="button" class="tf-kn" aria-label="Lukk" @onclick="@(() => _stor = null)"><Icon Name="x" /></button>
+                    </div>
+                    <img src="@Url(stor, true)" alt="@($"Forsiden {stor.Navn}")" width="595" height="842" />
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private static readonly (string Navn, string Hex)[] Farger =
+    [
+        ("Brun", "#835E41"), ("Blå", "#1F4E8C"), ("Lys blå", "#1B7FB8"), ("Petrol", "#17646B"), ("Grønn", "#2F6B4F"), ("Rød", "#A32A2A"),
+        ("Burgunder", "#6E2438"), ("Oransje", "#C9691E"), ("Gul", "#E0A91B"), ("Lilla", "#5B3E8A"), ("Grå", "#59636E"), ("Svart", "#1E2329")
+    ];
+    private static readonly (string Verdi, string Navn)[] Felter = [("lys", "Lys tone av fargen"), ("middels", "Litt mer farge"), ("gra", "Grå")];
+
+    private bool _klar;
+    private bool _lagrer;
+    private string? _mal;
+    private string? _farge;
+    private string _felt = "lys";
+    private (string? Mal, string? Farge, string Felt) _lagret;
+    private bool _bilde;
+    private ForsideMal? _stor;
+    private string? _melding;
+
+    private string Temafarge => OrganisasjonTema.FraId(TenantCtx.Current?.Tema).Primaer;
+    private string Farge => _farge ?? Temafarge;
+    private string Feltfarge => ForsideFarger.Lag(Farge, _felt).Felt;
+    private bool Endret => (_mal, _farge, _felt) != _lagret;
+
+    private static bool Lik(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private string Url(ForsideMal m, bool stor) =>
+        $"/maler/tilbudsforside/{m.Id}?farge={_farge?.TrimStart('#')}&felt={_felt.TrimStart('#')}&bilde={(_bilde ? 1 : 0)}{(stor ? "&stor=1" : "")}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var rad = await Db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync();
+        _lagret = (TilbudForsider.Finn(rad?.Mal)?.Id, ForsideFarger.ErFarge(rad?.Farge) ? rad!.Farge : null, ForsideFarger.RensFelt(rad?.Felt));
+        Angre();
+        _klar = true;
+    }
+
+    private void Velg(string? id)
+    {
+        _mal = id;
+        _melding = null;
+    }
+
+    private void VelgFarge(string? hex)
+    {
+        _farge = ForsideFarger.ErFarge(hex) ? hex!.ToUpperInvariant() : null;
+        _melding = null;
+    }
+
+    private void VelgFelt(string? felt)
+    {
+        _felt = ForsideFarger.RensFelt(felt);
+        _melding = null;
+    }
+
+    private void Angre() => (_mal, _farge, _felt) = _lagret;
+
+    private async Task Lagre()
+    {
+        _lagrer = true;
+        var rad = await Db.TilbudForsideOppsett.FirstOrDefaultAsync();
+        if (rad is null)
+        {
+            rad = new TilbudForsideOppsett();
+            Db.TilbudForsideOppsett.Add(rad);
+        }
+        (rad.Mal, rad.Farge, rad.Felt) = (_mal, _farge, _felt);
+        await Db.SaveChangesAsync();
+        _lagret = (_mal, _farge, _felt);
+        _lagrer = false;
+        _melding = "Lagret. Brukes på alle nye tilbuds-PDF-er.";
+    }
+}

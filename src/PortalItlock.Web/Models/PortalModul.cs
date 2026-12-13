@@ -117,6 +117,7 @@ public static class PortalModulRegister
         new Lenke("Sjekklistemaler", "Digitale sjekklister per dørtype til bruk på arbeidsordre.", "sjekklistemaler", "alert"),
         new Lenke("Sjekkliste for servicerunder", "Punktene som automatisk legges til hver servicerunde.", "service-sjekklistemal", "clock"),
         new Lenke("Tilvalgsmaler", "Ferdige maler med alternativer, bilder og priser til gjenbruk.", "tilvalgmaler", "receipt"),
+        new Lenke("Maler", "Velg utseendet på det dere sender til kunder, som forsiden på tilbud.", "maler", "file-text"),
         new Lenke("Forsider", "Lag forside-/forbeholdstekster til bruk på tilbud.", "forsider", "folder"),
         new Lenke("Ordrebekreftelse", "Hva som står på ordrebekreftelsen: felt, tekster og betingelser.", "ordrebekreftelse-mal", "file-text"),
         new Lenke("Nummer og avdelinger", "Nummerserie for tilbud og ordre, og avdelingene salget fordeles på.", "ordreoppsett", "list"),

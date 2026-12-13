@@ -385,7 +385,12 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         // (logo, kontaktperson, firma) og tittel/kunde/datoer/pris til høyre,
         // deretter forbehold, produktsammendrag med montering som egen linje og
         // totalsum. Avsenderen er organisasjonen som er logget inn.
-        var org = RapportProfil.Fra(tenantContext.Current);
+        var forsideValg = await db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync();
+        var temaFarge = forsideValg?.Farge is { } egenFarge && ForsideFarger.ErFarge(egenFarge) ? egenFarge : OrganisasjonTema.FraId(tenantContext.Current?.Tema).Primaer;
+        var forsideFarger = ForsideFarger.Lag(temaFarge, forsideValg?.Felt);
+        // Er fargen valgt under Maler, brukes den i hele tilbudet (mørk nok til å leses).
+        var org = RapportProfil.Fra(tenantContext.Current, forsideValg?.Farge is null ? null : forsideFarger.Tekst);
+        var forsideMal = TilbudForsider.Finn(tilbud.PdfForside ?? forsideValg?.Mal);
         // «· Revisjon 2» når prosjektet har revisjoner.
         var revNavn = await ProsjektRevisjonService.ForTilbudAsync(db, tilbud) is int revNr ? ProsjektRevisjon.NavnFor(revNr) : null;
         var revTekst = revNavn is null ? "" : $" · {revNavn}";
@@ -448,9 +453,32 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         static void Etikett(ColumnDescriptor c, string tekst, Color farge) =>
             c.Item().Text(tekst.ToUpperInvariant()).FontSize(7f).Bold().FontColor(farge).LetterSpacing(0.08f);
 
+        var forsideInnhold = forsideMal is null ? null : LagForsideInnhold();
+        ForsideInnhold LagForsideInnhold()
+        {
+            var prosjektNavn = tilbud.Prosjekt?.Navn.Trim();
+            var kundeLinjer = new List<string?> { string.IsNullOrWhiteSpace(attNavn) ? null : $"v/ {attNavn.Trim()}" };
+            kundeLinjer.AddRange((kundeAdresse ?? "").Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            var kontaktPerson = new[] { oppretter, tilbud.Prosjekt?.Prosjektleder }.FirstOrDefault(b => b?.Navn == kontaktNavn);
+            var fakta = new List<(string, string)> { ("Dato", tilbud.OpprettetDato.ToString("dd.MM.yyyy")) };
+            if (tilbud.GyldigTil is { } gyldigTil) fakta.Add(("Gyldig til", gyldigTil.ToString("dd.MM.yyyy")));
+            if (!string.IsNullOrWhiteSpace(tilbud.Leveringstid)) fakta.Add(("Levering", tilbud.Leveringstid.Trim()));
+            static List<string> Utfylt(IEnumerable<string?> linjer) => linjer.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()).ToList();
+            return new ForsideInnhold(org, pdfLogo,
+                $"{(dokumentTittel == "Opsjoner" ? "Opsjon" : dokumentTittel)} {tilbudsnummer}{revTekst}", tilbud.Tittel,
+                string.Equals(prosjektNavn, tilbud.Tittel.Trim(), StringComparison.OrdinalIgnoreCase) ? null : prosjektNavn,
+                string.IsNullOrWhiteSpace(mottakerNavn) ? attNavn : mottakerNavn, string.IsNullOrWhiteSpace(mottakerNavn) ? [] : Utfylt(kundeLinjer),
+                kontaktNavn, Utfylt([kontaktPerson?.Stilling, org.Telefon, kontaktEpost]), fakta, forsidebilde);
+        }
+
         var document = Document.Create(doc =>
         {
-            // Forside
+            // Forside: malen organisasjonen har valgt, ellers den opprinnelige.
+            if (forsideMal is not null)
+            {
+                TilbudForsider.Tegn(doc, forsideMal, forsideFarger, forsideInnhold!);
+            }
+            else
             doc.Page(page =>
             {
                 page.Size(PageSizes.A4);

@@ -389,9 +389,11 @@ public sealed class RapportProfil
     public bool ErStandard { get; init; }
     private Tenant? Tenant { get; init; }
 
-    public static RapportProfil Fra(Tenant? t)
+    // farge: egen farge i stedet for temaets (tilbud).
+    public static RapportProfil Fra(Tenant? t, string? farge = null)
     {
         var tema = OrganisasjonTema.FraId(t?.Tema);
+        farge = ForsideFarger.ErFarge(farge) ? farge : null;
         var brukFirmaInfo = t is null || t.ErStandard;
 
         var navn = !string.IsNullOrWhiteSpace(t?.PortalVisningsnavn) ? t!.PortalVisningsnavn!
@@ -413,9 +415,9 @@ public sealed class RapportProfil
         {
             Navn = navn,
             Bunntekst = bunntekst,
-            Aksent = Color.FromHex(tema.Primaer),
-            TemaHex = tema.Primaer,
-            AksentLys = Color.FromHex(tema.PrimaerLys),
+            Aksent = Color.FromHex(farge ?? tema.Primaer),
+            TemaHex = farge ?? tema.Primaer,
+            AksentLys = Color.FromHex(farge is null ? tema.PrimaerLys : ForsideFarger.Bland(farge, 0.1)),
             Tenant = t,
             Adresse = adresse,
             Telefon = telefon,
@@ -429,6 +431,39 @@ public sealed class RapportProfil
     // itlock-logoen som følger med portalen er bare itlock sin egen (standardorganisasjonen).
     // Alle andre får logoen de selv har lastet opp, eller firmanavnet sitt.
     public bool BrukerItlockLogo => Tenant is { ErStandard: true, LogoData: null or { Length: 0 } };
+
+    // Har en logo å vise (egen, eller itlock-logoen for itlock selv). Ellers står firmanavnet.
+    public bool HarLogo => Tenant?.LogoData is { Length: > 0 } || Tenant is null || BrukerItlockLogo;
+
+    // Logoen i egne farger på tilbudsforsiden. Uten logo tegnes ingenting (navnet står der fra før).
+    public void TegnLogoForside(IContainer container, PdfLogo standardLogo, float maksBredde, float maksHoyde, string bakgrunn)
+    {
+        var boks = container.MaxWidth(maksBredde).MaxHeight(maksHoyde);
+        if (Tenant?.LogoData is { Length: > 0 } data)
+        {
+            try
+            {
+                if ((Tenant.LogoContentType ?? "").Contains("svg", StringComparison.OrdinalIgnoreCase))
+                {
+                    var tekst = System.Text.Encoding.UTF8.GetString(data);
+                    boks.Svg(SvgImage.FromText(LogoGraatone.ErLysSvg(tekst) ? LogoGraatone.Svg(tekst, TemaHex) : tekst)).FitArea();
+                }
+                else if (LogoGraatone.EgneFarger(data, bakgrunn, TemaHex) is { } bilde)
+                {
+                    boks.Image(bilde).FitArea();
+                }
+            }
+            catch (Exception)
+            {
+                // Logoen kan ikke leses: bare firmanavnet.
+            }
+            return;
+        }
+        if (Tenant is null || BrukerItlockLogo)
+        {
+            boks.Svg(SvgImage.FromText(standardLogo.Svg)).FitArea();
+        }
+    }
 
     // Organisasjonens egen logo i grått, på tilbudsforsiden.
     public void TegnLogoGraa(IContainer container, PdfLogo standardLogo) =>

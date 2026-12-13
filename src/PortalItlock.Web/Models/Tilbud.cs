@@ -56,6 +56,8 @@ public class Tilbud
 
     // Oppsettet på PDF-en: «Enkelt tilbud» uten forside, eller med forside som før.
     public bool PdfEnkel { get; set; }
+    // Egen forside på dette tilbudet (id fra TilbudForsider). Null = organisasjonens valg.
+    public string? PdfForside { get; set; }
     public bool EnkelVisMva { get; set; } = true;
     public bool EnkelVisDelsum { get; set; } = true;
     public bool EnkelVisBelop { get; set; } = true;

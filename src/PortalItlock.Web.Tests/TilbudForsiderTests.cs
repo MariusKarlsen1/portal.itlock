@@ -1,0 +1,129 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+using PortalItlock.Web.Data;
+using PortalItlock.Web.Models;
+using PortalItlock.Web.Services;
+
+namespace PortalItlock.Web.Tests;
+
+// Forsidene organisasjonen kan velge på tilbud, med farge og felt.
+public class TilbudForsiderTests
+{
+    private sealed class FastTenant(Tenant t) : ITenantContext
+    {
+        public Tenant? Current => t;
+    }
+
+    private sealed class TestMiljo(string webRoot) : IWebHostEnvironment
+    {
+        public string WebRootPath { get; set; } = webRoot;
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+        public string ApplicationName { get; set; } = "Test";
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        public string ContentRootPath { get; set; } = webRoot;
+        public string EnvironmentName { get; set; } = "Test";
+    }
+
+    private static PdfLogo Logo()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"><rect width=\"30\" height=\"10\" fill=\"#292927\"/></svg>");
+        return new PdfLogo(new TestMiljo(webRoot));
+    }
+
+    [Fact]
+    public void IdeneErUnike() => Assert.Equal(TilbudForsider.Alle.Count, TilbudForsider.Alle.Select(m => m.Id).Distinct().Count());
+
+    [Fact]
+    public void TekstfargenKanAlltidLeses()
+    {
+        foreach (var farge in new[] { "#E0A91B", "#FFFF00", "#FFFFFF", "#1F4E8C", "#000000" })
+        {
+            Assert.True(ForsideFarger.Kontrast(ForsideFarger.Lag(farge, "lys").Tekst, "#FFFFFF") >= 5, farge);
+        }
+    }
+
+    [Theory]
+    [InlineData("tull", "lys")]
+    [InlineData(null, "lys")]
+    [InlineData("gra", "gra")]
+    [InlineData("#12ab34", "#12ab34")]
+    public void FeltetRenses(string? inn, string ut) => Assert.Equal(ut, ForsideFarger.RensFelt(inn));
+
+    [Fact]
+    public void FeltetFolgerFargen()
+    {
+        Assert.NotEqual(ForsideFarger.Lag("#1F4E8C", "lys").Felt, ForsideFarger.Lag("#A32A2A", "lys").Felt);
+        Assert.Equal(ForsideFarger.Gra, ForsideFarger.Lag("#1F4E8C", "gra").Felt);
+    }
+
+    [Fact]
+    public async Task AlleForsiderKanTegnes_OgBlirEnSide()
+    {
+        var logo = Logo();
+        using var conn = new SqliteConnection("Data Source=:memory:");
+        conn.Open();
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
+        db.Database.EnsureCreated();
+        var kunde = new Kunde { Navn = "Testkunde Eiendomsforvaltning og Drift Sørlandet AS", Adresse = "Testveien 2", Postnr = "4611", Sted = "Kristiansand" };
+        var t = new Tilbud { Prosjekt = new Prosjekt { Navn = "Testbygget", Status = ProsjektStatus.Tilbud, Kunde = kunde }, Tittel = "Testbygget borettslag, nye låser og adgangskontroll i alle oppganger", KontaktpersonNavn = "Kari Nordmann", GyldigTil = DateTime.Today.AddDays(30), Leveringstid = "4-5 uker etter skriftlig bestilling" };
+        db.Tilbud.Add(t);
+        var valg = new TilbudForsideOppsett { Farge = "#1F4E8C", Felt = "middels" };
+        db.TilbudForsideOppsett.Add(valg);
+        await db.SaveChangesAsync();
+        var tenant = new Tenant { Id = 1, Navn = "Låsesmeden Testesen og Sønn AS", ConnectionString = "", Adresse = "Testgata 1", Postnr = "4400", Sted = "Flekkefjord", OrgNr = "999999999", Nettside = "www.testlas.test" };
+        var svc = new TilbudPdfService(db, logo, new FastTenant(tenant));
+        var ut = Environment.GetEnvironmentVariable("TPDF_UT");
+
+        var forste = 0;
+        foreach (var medBilde in new[] { false, true })
+        {
+            if (medBilde)
+            {
+                using var bmp = new SkiaSharp.SKBitmap(1600, 900);
+                using (var c = new SkiaSharp.SKCanvas(bmp)) c.Clear(SkiaSharp.SKColors.SteelBlue);
+                using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+                db.TilbudBilder.Add(new TilbudBilde { TilbudId = t.Id, Filnavn = "bygg.jpg", ContentType = "image/jpeg", Data = img.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 80).ToArray() });
+                await db.SaveChangesAsync();
+            }
+            foreach (var mal in TilbudForsider.Alle)
+            {
+                valg.Mal = mal.Id;
+                await db.SaveChangesAsync();
+                var pdf = await svc.GenerateAsync(t.Id);
+                Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+                var sider = PDFtoImage.Conversion.GetPageCount(pdf!);
+                if (forste == 0) forste = sider;
+                Assert.Equal(forste, sider);
+                if (ut is { Length: > 0 }) File.WriteAllBytes(Path.Combine(ut, $"forside-{mal.Id}-{(medBilde ? "m" : "u")}.pdf"), pdf!);
+            }
+        }
+    }
+
+    [Fact]
+    public void EksempelbildeErJpeg()
+    {
+        var logo = Logo();
+        var org = RapportProfil.Fra(new Tenant { Id = 1, Navn = "Testlås AS", ConnectionString = "" }, "#2F6B4F");
+        var ut = Environment.GetEnvironmentVariable("TPDF_UT");
+        foreach (var mal in TilbudForsider.Alle)
+        {
+            foreach (var medBilde in new[] { false, true })
+            {
+                var bilde = TilbudForsider.Eksempel(mal, ForsideFarger.Lag("#2F6B4F", "lys"), org, logo, medBilde);
+                Assert.Equal(0xFF, bilde[0]);
+                if (ut is { Length: > 0 }) File.WriteAllBytes(Path.Combine(ut, $"eks-{mal.Id}-{(medBilde ? "m" : "u")}.jpg"), bilde);
+            }
+        }
+    }
+
+    [Fact]
+    public void LangTittelFaarMindreSkrift()
+    {
+        Assert.Equal(39, TilbudForsider.TittelStorrelse("Nye låser", 480, 100, 39));
+        Assert.True(TilbudForsider.TittelStorrelse("Testbygget borettslag, nye låser og adgangskontroll i alle oppganger", 480, 100, 39) < 39);
+    }
+}

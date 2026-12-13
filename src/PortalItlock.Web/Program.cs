@@ -2346,6 +2346,37 @@ app.MapGet("/ordrebekreftelse-mal/eksempel", async (HttpContext context, Ordrebe
     Results.File(await ob.LagEksempelAsync(context.Request.Query["privat"] == "1"), "application/pdf"))
     .RequireAuthorization(new Microsoft.AspNetCore.Authorization.AuthorizeAttribute { Roles = "Admin" });
 
+// Bilde av en tilbudsforside med organisasjonens logo og valgt farge (Maler → Tilbudsforsider).
+var forsideKo = new SemaphoreSlim(2);
+app.MapGet("/maler/tilbudsforside/{id}", async (string id, HttpContext context, ITenantContext tenant, PdfLogo logo) =>
+{
+    if (TilbudForsider.Finn(id) is not { } mal)
+    {
+        return Results.NotFound();
+    }
+    var q = context.Request.Query;
+    var valgt = "#" + q["farge"];
+    var egen = ForsideFarger.ErFarge(valgt);
+    var felt = q["felt"].ToString();
+    if (ForsideFarger.ErFarge("#" + felt))
+    {
+        felt = "#" + felt;
+    }
+    var farger = ForsideFarger.Lag(egen ? valgt : OrganisasjonTema.FraId(tenant.Current?.Tema).Primaer, felt);
+    var org = RapportProfil.Fra(tenant.Current, egen ? farger.Tekst : null);
+    await forsideKo.WaitAsync(context.RequestAborted);
+    try
+    {
+        var bilde = await Task.Run(() => TilbudForsider.Eksempel(mal, farger, org, logo, q["bilde"] == "1", q["stor"] == "1" ? 144 : 72));
+        context.Response.Headers.CacheControl = "private, max-age=300";
+        return Results.File(bilde, "image/jpeg");
+    }
+    finally
+    {
+        forsideKo.Release();
+    }
+}).RequireAuthorization(new Microsoft.AspNetCore.Authorization.AuthorizeAttribute { Roles = "Admin" });
+
 app.MapGet("/lagretpdf/{id:int}", async (int id, HttpContext context, ApplicationDbContext db) =>
 {
     var pdf = await db.LagredePdfer.FindAsync(id);
