@@ -17,7 +17,7 @@ public class PlantegningDorPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
     private static readonly Dictionary<MontasjeStatus, string> StatusFarge = new()
     {
         [MontasjeStatus.FerdigMontert] = "#2b7a4b",
-        [MontasjeStatus.Montert] = "#d9a520",
+        [MontasjeStatus.Montert] = "#F5C400",
         [MontasjeStatus.IkkeStartet] = "#2f6fb3"
     };
 

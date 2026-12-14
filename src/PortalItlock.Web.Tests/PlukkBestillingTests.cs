@@ -100,7 +100,41 @@ public class PlukkBestillingTests : IDisposable
         File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"/>");
         var pdf = await new ArbeidsordrePlukklistePdf(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(ordre.Id);
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
+        {
+            using var side = File.Create(Path.Combine(ut, "ao-plukkliste.png"));
+            PDFtoImage.Conversion.SavePng(side, pdf!, page: 0);
+        }
         Assert.Null(await new ArbeidsordrePlukklistePdf(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(9999));
+    }
+
+    [Fact]
+    public async Task PlukklistePdfFolgerValgetIVis()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var dor = new Dor { Dornummer = "009-1", ProsjektId = _prosjekt.Id };
+        dor.Komponenter.Add(new DorKomponent { ComponentId = _las.Id, Antall = 5 });
+        dor.Komponenter.Add(new DorKomponent { ComponentId = _sylinder.Id, Antall = 5 });
+        _db.Dorer.Add(dor);
+        var godkjent = new Tilbud { ProsjektId = _prosjekt.Id, Tittel = "Del 1", Status = EndringsmeldingStatus.Godkjent };
+        godkjent.Linjer.Add(new TilbudLinje { Navn = "Låskasse 565", ComponentId = _las.Id, Antall = 2 });
+        var apent = new Tilbud { ProsjektId = _prosjekt.Id, Tittel = "Del 2" };
+        apent.Linjer.Add(new TilbudLinje { Navn = "Sylinder", ComponentId = _sylinder.Id, Antall = 3 });
+        _db.Tilbud.AddRange(godkjent, apent);
+        await _db.SaveChangesAsync();
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"/>");
+        var service = new PlukklistePdfService(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant());
+
+        var bareGodkjent = await service.HentBehovAsync(_prosjekt.Id, null, "godkjente");
+        Assert.Equal([(_las.Id, 2)], bareGodkjent.Select(b => (b.ComponentId, b.Antall)));
+        var ettTilbud = await service.HentBehovAsync(_prosjekt.Id, null, $"t{apent.Id}");
+        Assert.Equal([(_sylinder.Id, 3)], ettTilbud.Select(b => (b.ComponentId, b.Antall)));
+        Assert.Equal(2, (await service.HentBehovAsync(_prosjekt.Id, null, "alle")).Count);
+        Assert.Equal(10, (await service.HentBehovAsync(_prosjekt.Id, null, null)).Sum(b => b.Antall));
+        var pdf = await service.GenerateAsync(_prosjekt.Id, null, "godkjente");
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
     }
 
     [Fact]

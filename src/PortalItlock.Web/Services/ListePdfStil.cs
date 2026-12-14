@@ -75,6 +75,32 @@ public static class ListePdfStil
         cell.Background(zebra ? Zebra : Colors.White).BorderBottom(0.5f).BorderColor(Linje).PaddingVertical(4).PaddingHorizontal(6);
 
     // Varenavn med varenr (og evt. beslagstype) i grått under.
+    // Rute for OK. Haken tegnes som figur: skriften i PDF-en har ikke tegnet for hake.
+    private const string HakeSvg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M4 13l5 6L20 6' fill='none' stroke='#292927' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+
+    public static void OkRute(IContainer celle, bool ferdig)
+    {
+        var rute = celle.AlignCenter().AlignMiddle().Width(10).Height(10).Border(0.8f).BorderColor(Colors.Grey.Medium)
+            .Background(ferdig ? LysGra : Colors.White);
+        if (ferdig)
+        {
+            rute.Padding(1.2f).Svg(HakeSvg);
+        }
+    }
+
+    // Rest: det som mangler å plukke. Tomt når alt er plukket.
+    public static void Rest(IContainer celle, int rest)
+    {
+        if (rest > 0)
+        {
+            celle.AlignCenter().Text(rest.ToString()).FontSize(8.8f).Bold().FontColor(Color.FromHex("#A32A2A"));
+        }
+        else
+        {
+            celle.AlignCenter().Text("–").FontSize(8.8f).FontColor(Mut);
+        }
+    }
+
     public static void Vare(IContainer cell, string navn, params string?[] under)
     {
         cell.Column(c =>

@@ -1665,9 +1665,9 @@ app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetr
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
 
-app.MapGet("/prosjekt/{id:int}/plukkliste/pdf", async (int id, string? byggetrinn, HttpContext context, ApplicationDbContext db, PlukklistePdfService plukklisteService) =>
+app.MapGet("/prosjekt/{id:int}/plukkliste/pdf", async (int id, string? byggetrinn, string? kilde, HttpContext context, ApplicationDbContext db, PlukklistePdfService plukklisteService) =>
 {
-    var pdf = await plukklisteService.GenerateAsync(id, byggetrinn);
+    var pdf = await plukklisteService.GenerateAsync(id, byggetrinn, kilde);
     if (pdf is null)
     {
         return Results.NotFound();

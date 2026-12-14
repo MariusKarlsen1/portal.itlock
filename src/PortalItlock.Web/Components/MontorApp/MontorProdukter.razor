@@ -45,6 +45,10 @@
                 <span class="mpr-bar"><i style="width:@(tattUt * 100 / plan.Count)%"></i></span>
             </div>
         }
+        @if (!string.IsNullOrWhiteSpace(_ordre.Hentehylle))
+        {
+            <div class="mpr-hylle"><Icon Name="box" /><span>Varene ligger klare på <b>hylle @_ordre.Hentehylle</b></span></div>
+        }
         @if (_kanPlukke)
         {
             <div class="mpr-handling">
@@ -417,6 +421,12 @@
                     .OrderByDescending(b => b.Tidspunkt).Take(20).ToListAsync())
                 .Select(b => new Tilbake(b.Component?.Navn ?? "Vare", b.Antall, _lagerNavn.GetValueOrDefault(b.LagerId) ?? "lageret", b.Tidspunkt)).ToList();
             _iBil = _bil is null ? [] : (await LagerSvc.BeholdningAsync(lagerId: _bil.Id)).ToDictionary(b => b.ComponentId, b => b.Antall);
+            // Hylleplassen på hovedlageret, så montøren vet hvor varen står.
+            var ider = _rader.Select(r => r.Component?.Id).OfType<int>().Distinct().ToList();
+            _hylle = ider.Count == 0 ? [] : (await Db.VareLagerplasser.AsNoTracking()
+                    .Where(p => ider.Contains(p.ComponentId) && p.Hylle != null && p.Hylle != "" && p.Lager!.Type == LagerType.Hovedlager)
+                    .Select(p => new { p.ComponentId, p.Hylle }).ToListAsync())
+                .GroupBy(p => p.ComponentId).ToDictionary(g => g.Key, g => g.First().Hylle!);
         }
 
         await LastBilderAsync(_rader.Select(r => r.Component?.Id).OfType<int>());
@@ -452,10 +462,13 @@
 
     private string Kilde(Rad r) => r.Vare?.FraLagerId is { } l ? "fra " + (l == _bil?.Id ? "bilen" : _lagerNavn.GetValueOrDefault(l) ?? "lageret") : "";
 
+    private Dictionary<int, string> _hylle = [];
+
     private string UnderTekst(Rad r)
     {
         var deler = new List<string>();
         if (r.Component?.Produktkode is { Length: > 0 } kode) deler.Add(kode);
+        if (!r.Plukket && r.Component is { } hc && _hylle.TryGetValue(hc.Id, out var hylle)) deler.Add($"Hylle {hylle}");
         if (r.Ekstra) deler.Add(Kilde(r));
         else if (r.Plukket && r.PlukketDato is { } d) deler.Add($"Tatt ut {d:dd.MM HH:mm}");
         else if (_bil is not null && r.Component is { } c && _iBil.GetValueOrDefault(c.Id) > 0) deler.Add($"{_iBil[c.Id]} i bilen");

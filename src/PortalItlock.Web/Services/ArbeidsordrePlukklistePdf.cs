@@ -86,6 +86,7 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                         if (medHylle) c.RelativeColumn(1.2f);
                         c.RelativeColumn(1f);
                         c.RelativeColumn(1f);
+                        c.RelativeColumn(0.8f);
                         c.ConstantColumn(32);
                     });
 
@@ -96,6 +97,7 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                         if (medHylle) ListePdfStil.HodeTekst(h.Cell(), "Hylle");
                         ListePdfStil.HodeTekst(h.Cell(), "Antall", hoyre: true);
                         ListePdfStil.HodeTekst(h.Cell(), "Plukket", midt: true);
+                        ListePdfStil.HodeTekst(h.Cell(), "Rest", midt: true);
                         ListePdfStil.HodeTekst(h.Cell(), "OK", midt: true);
                     });
 
@@ -116,15 +118,16 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                             ListePdfStil.Rad(table.Cell(), false).AlignCenter().AlignBottom().Width(34).Height(11).BorderBottom(0.8f).BorderColor(Colors.Grey.Medium);
                         }
                         var ferdig = r.Plukket >= r.Antall;
-                        ListePdfStil.Rad(table.Cell(), false).AlignCenter().AlignMiddle().Width(10).Height(10).Border(0.8f).BorderColor(Colors.Grey.Medium)
-                            .Background(ferdig ? ListePdfStil.LysGra : Colors.White)
-                            .AlignCenter().AlignMiddle().Text(ferdig ? "✓" : "").FontSize(7).Bold();
+                        ListePdfStil.Rest(ListePdfStil.Rad(table.Cell(), false), Math.Max(0, r.Antall - r.Plukket));
+                        ListePdfStil.OkRute(ListePdfStil.Rad(table.Cell(), false), ferdig);
                     }
 
                     ListePdfStil.SumRad(table.Cell()).Text("");
                     ListePdfStil.SumRad(table.Cell().ColumnSpan(medHylle ? 2u : 1u)).Text("Totalt").Bold();
                     ListePdfStil.SumRad(table.Cell()).AlignRight().Text($"{sum} stk").Bold();
-                    ListePdfStil.SumRad(table.Cell().ColumnSpan(2)).Text("");
+                    ListePdfStil.SumRad(table.Cell()).AlignCenter().Text($"{rader.Sum(r => Math.Min(r.Plukket, r.Antall))}").Bold();
+                    ListePdfStil.SumRad(table.Cell()).AlignCenter().Text($"{rader.Sum(r => Math.Max(0, r.Antall - r.Plukket))}").Bold();
+                    ListePdfStil.SumRad(table.Cell()).Text("");
                 });
 
                 col.Item().PaddingTop(26).ShowEntire().Row(row =>
