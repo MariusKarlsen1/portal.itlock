@@ -7,10 +7,10 @@ using QuestPDF.Infrastructure;
 
 namespace PortalItlock.Web.Services;
 
-// Servicerapport for en servicerunde: forside i samme stil som FDV (grå kolonne
-// til venstre med logo og kontaktinfo) og en oppsummering med det som bør følges
-// opp og neste service i et grått felt øverst, deretter utført arbeid, byttede
-// deler, sjekkliste, bilder og signaturer. Er det mange punkter å følge opp, står
+// Servicerapport for en servicerunde: forside (valgt under Maler, ellers den gamle
+// med grå kolonne), en innholdsside med sidetall, og en oppsummering med kunde,
+// utført av og om servicen, det som bør følges opp, utført arbeid, funn (bare
+// dørene med avvik), byttede deler, sjekkliste, bilder og signaturer. Er det mange punkter å følge opp, står
 // bare de kritiske i det grå feltet, og alle punktene får egne sider bakerst.
 // Enkel og nøytral, slik at den passer for alle organisasjoner: bare logoen har
 // farge, og deler uten innhold faller bort.
@@ -67,10 +67,51 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
             .OrderBy(m => m.OpprettetDato)
             .ToListAsync();
 
-        return Bygg(runde, RapportProfil.Fra(tenantContext.Current), pdfLogo);
+        // Forside valgt under Maler → Servicerapport-forsider. Uten valg: forsiden som før.
+        var forsideValg = await db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync(o => o.Dokument == "servicerapport");
+        var forsideMal = TilbudForsider.Finn(forsideValg?.Mal);
+        var temaFarge = forsideValg?.Farge is { } egenFarge && ForsideFarger.ErFarge(egenFarge) ? egenFarge : OrganisasjonTema.FraId(tenantContext.Current?.Tema).Primaer;
+        var forsideFarger = ForsideFarger.Lag(temaFarge, forsideValg?.Felt);
+        var org = RapportProfil.Fra(tenantContext.Current, forsideValg?.Farge is null ? null : forsideFarger.Tekst);
+        // Bilde av bygget: det første bildet fra runden, ellers fra et tilbud i prosjektet.
+        var forsidebilde = forsideMal is null ? null
+            : runde.Media.Select(m => m.Data).FirstOrDefault()
+              ?? (runde.ProsjektId is { } pid ? await db.TilbudBilder.AsNoTracking().Where(b => b.Tilbud!.ProsjektId == pid).OrderBy(b => b.Id).Select(b => b.Data).FirstOrDefaultAsync() : null);
+
+        return Bygg(runde, org, pdfLogo, forsideMal, forsideFarger, forsidebilde);
     }
 
-    public static byte[] Bygg(Servicerunde runde, RapportProfil org, PdfLogo pdfLogo)
+    // Innholdet på forsiden når en av forsidene fra Maler brukes.
+    public static ForsideInnhold Forsideinnhold(Servicerunde runde, RapportProfil org, PdfLogo pdfLogo, byte[]? bilde)
+    {
+        var prosjekt = runde.Prosjekt;
+        var kunde = prosjekt?.Kunde;
+        var dato = runde.Dato.ToString("dd.MM.yyyy");
+        var tittel = !string.IsNullOrWhiteSpace(prosjekt?.Navn) ? prosjekt.Navn : "Servicerapport";
+        var bygg = string.Join(", ", new[] { prosjekt?.Adresse, string.Join(" ", new[] { prosjekt?.Postnr, prosjekt?.Sted }.Where(s => !string.IsNullOrWhiteSpace(s))) }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var kontakt = !string.IsNullOrWhiteSpace(prosjekt?.Kontaktperson) ? prosjekt.Kontaktperson : kunde?.Kontaktperson;
+        var kundeLinjer = new[]
+        {
+            string.IsNullOrWhiteSpace(kontakt) ? null : $"v/ {kontakt}",
+            kunde?.Adresse,
+            string.Join(" ", new[] { kunde?.Postnr, kunde?.Sted }.Where(s => !string.IsNullOrWhiteSpace(s)))
+        }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
+        var utforer = runde.UtfortAvBruker ?? prosjekt?.Prosjektleder;
+        var utforerLinjer = new[] { org.Telefon, utforer?.Epost ?? org.Epost }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
+        var fakta = new List<(string, string)> { (runde.ErPlanlagt ? "Planlagt" : "Utført", dato) };
+        if (runde.NesteServiceDato is { } neste)
+        {
+            fakta.Add(("Neste", neste.ToString("dd.MM.yyyy")));
+        }
+
+        return new ForsideInnhold(org, pdfLogo, $"Servicerapport {runde.Id}", tittel,
+            string.Join(" · ", new[] { $"Service {dato}", bygg }.Where(s => !string.IsNullOrWhiteSpace(s))),
+            kunde?.Navn, kundeLinjer, utforer?.Navn, utforerLinjer, fakta, bilde,
+            "Kunde", "Om servicen", null, null, "Utført av");
+    }
+
+    public static byte[] Bygg(Servicerunde runde, RapportProfil org, PdfLogo pdfLogo,
+        ForsideMal? forsideMal = null, ForsideFarger? forsideFarger = null, byte[]? forsidebilde = null)
     {
         var dato = runde.Dato.ToString("dd.MM.yyyy");
         var erUtfort = !runde.ErPlanlagt;
@@ -80,35 +121,62 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
 
         var document = Document.Create(doc =>
         {
-            doc.Page(page => Forside(page, runde, org, pdfLogo, tittel, dato, nesteService, erUtfort));
+            if (forsideMal is not null && forsideFarger is not null)
+            {
+                TilbudForsider.Tegn(doc, forsideMal, forsideFarger, Forsideinnhold(runde, org, pdfLogo, forsidebilde));
+            }
+            else
+            {
+                doc.Page(page => Forside(page, runde, org, pdfLogo, tittel, dato, nesteService, erUtfort));
+            }
+
+            // Hva rapporten inneholder, med sidetall. Bare deler som har innhold er med.
+            var dorer = runde.DorForDor ? runde.Dorer.OrderBy(d => d.Rekkefolge).ToList() : [];
+            var harFunn = dorer.Any(d => d.Status == ServicerundeDorStatus.Avvik);
+            var deler = new List<(string Navn, string Seksjon)> { ("Oppsummering", "s-oppsummering") };
+            if (!string.IsNullOrWhiteSpace(runde.Anbefalinger)) deler.Add(("Bør følges opp", "s-folg"));
+            if (!string.IsNullOrWhiteSpace(runde.StatusBeskrivelse)) deler.Add((erUtfort ? "Utført arbeid" : "Planlagt arbeid", "s-arbeid"));
+            if (harFunn) deler.Add(("Funn", "s-funn"));
+            if (runde.Deler.Count > 0) deler.Add(("Byttede deler", "s-deler"));
+            if (runde.Sjekkpunkter.Count > 0) deler.Add(("Sjekkliste", "s-sjekk"));
+            if (runde.Media.Count > 0) deler.Add(("Bilder", "s-bilder"));
+            deler.Add(("Signatur", "s-signatur"));
 
             doc.Page(page =>
             {
-                Innholdsside(page, org);
+                Innholdsside(page, org, pdfLogo, runde, tittel);
+                page.Content().Column(col => Innhold(col, deler));
+            });
+
+            doc.Page(page =>
+            {
+                Innholdsside(page, org, pdfLogo, runde, tittel);
 
                 page.Content().Column(col =>
                 {
-                    col.Item().Text("Oppsummering").FontSize(20).Bold().LineHeight(1.2f);
-                    col.Item().PaddingTop(2).Text($"{tittel} · {dato}").FontSize(9.6f).FontColor(Dempet);
+                    col.Item().Section("s-oppsummering").Text("Oppsummering").FontSize(20).Bold().LineHeight(1.2f);
+                    col.Item().PaddingTop(2).Text($"{(erUtfort ? "Service" : "Planlagt service")} {dato}").FontSize(9.6f).FontColor(Dempet);
+                    col.Item().PaddingTop(8).LineHorizontal(1.5f).LineColor(org.Aksent);
+                    Blokker(col, runde, org, dato, nesteService, erUtfort);
 
-                    Oppfolging(col, runde.Anbefalinger, anbefalinger, nesteService);
+                    Oppfolging(col, runde.Anbefalinger, anbefalinger, org);
 
                     if (!string.IsNullOrWhiteSpace(runde.StatusBeskrivelse))
                     {
-                        col.Item().PaddingTop(18).EnsureSpace(60).Column(c =>
+                        col.Item().PaddingTop(18).EnsureSpace(60).Section("s-arbeid").Column(c =>
                         {
-                            Overskrift(c, erUtfort ? "Utført arbeid" : "Planlagt arbeid");
+                            Overskrift(c, erUtfort ? "Utført arbeid" : "Planlagt arbeid", org);
                             RapportMal.Tekst(c.Item().PaddingTop(4).DefaultTextStyle(x => x.FontColor(Brodtekst)), ServiceAnbefalinger.MedPunkter(runde.StatusBeskrivelse));
                         });
                     }
 
-                    if (runde.DorForDor && runde.Dorer.Count > 0)
+                    if (harFunn)
                     {
-                        DorForDor(col, runde.Dorer.OrderBy(d => d.Rekkefolge).ToList());
+                        Funn(col, dorer, org);
                     }
-                    ByttedeDeler(col, runde.Deler);
-                    Sjekkliste(col, runde.Sjekkpunkter.OrderBy(p => p.Rekkefolge).ToList(), erUtfort);
-                    Bilder(col, runde.Media.Select(m => m.Data).ToList());
+                    ByttedeDeler(col, runde.Deler, org);
+                    Sjekkliste(col, runde.Sjekkpunkter.OrderBy(p => p.Rekkefolge).ToList(), erUtfort, org);
+                    Bilder(col, runde.Media.Select(m => m.Data).ToList(), org);
                     Signatur(col, runde, org, dato);
                 });
             });
@@ -117,7 +185,7 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
             {
                 doc.Page(page =>
                 {
-                    Innholdsside(page, org);
+                    Innholdsside(page, org, pdfLogo, runde, tittel);
                     page.Content().Column(col => PunktSider(col, anbefalinger.Linjer, tittel, dato));
                 });
             }
@@ -126,14 +194,120 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         return document.GeneratePdf();
     }
 
-    private static void Innholdsside(PageDescriptor page, RapportProfil org)
+    private static void Innholdsside(PageDescriptor page, RapportProfil org, PdfLogo pdfLogo, Servicerunde runde, string tittel)
     {
         page.Size(PageSizes.A4);
         page.MarginHorizontal(40);
-        page.MarginTop(34);
+        page.MarginTop(30);
         page.MarginBottom(24);
         page.DefaultTextStyle(x => x.FontSize(10.4f).FontColor(PdfStil.Ink).LineHeight(1.42f));
+        // Logo til venstre, rapportnummer og bygg til høyre, tynn linje under.
+        page.Header().PaddingBottom(18).Column(c =>
+        {
+            c.Item().Row(r =>
+            {
+                r.RelativeItem().AlignBottom().Element(e => org.TegnLogo(e, pdfLogo, 18));
+                r.RelativeItem().AlignRight().AlignBottom().Column(h =>
+                {
+                    h.Item().AlignRight().Text($"Servicerapport {runde.Id}").FontSize(8).FontColor(Svak);
+                    h.Item().AlignRight().Text(tittel).FontSize(8).FontColor(Svak);
+                });
+            });
+            c.Item().PaddingTop(6).LineHorizontal(0.5f).LineColor(Skille);
+        });
         Bunn(page.Footer(), org);
+    }
+
+    // Side 2: hva rapporten inneholder, med sidetall.
+    private static void Innhold(ColumnDescriptor col, List<(string Navn, string Seksjon)> deler)
+    {
+        col.Item().Text("Innhold").FontSize(20).Bold().LineHeight(1.2f);
+        col.Item().PaddingTop(14);
+        foreach (var (navn, seksjon) in deler)
+        {
+            col.Item().BorderBottom(0.5f).BorderColor(Linje).PaddingVertical(7).Row(r =>
+            {
+                r.RelativeItem().Text(navn).FontSize(10.6f);
+                r.ConstantItem(40).AlignRight().Text(t =>
+                {
+                    t.DefaultTextStyle(x => x.FontSize(10.6f).FontColor(Dempet));
+                    t.BeginPageNumberOfSection(seksjon);
+                });
+            });
+        }
+    }
+
+    // Tre blokker som på forsiden: kunde, utført av og om servicen (utført og neste).
+    private static void Blokker(ColumnDescriptor col, Servicerunde runde, RapportProfil org, string dato, string? nesteService, bool erUtfort)
+    {
+        var prosjekt = runde.Prosjekt;
+        var kunde = prosjekt?.Kunde;
+        var utforer = runde.UtfortAvBruker ?? prosjekt?.Prosjektleder;
+        col.Item().PaddingTop(12).Row(r =>
+        {
+            r.Spacing(20);
+            r.RelativeItem().Column(c =>
+            {
+                Etikett(c, "Kunde", org);
+                c.Item().PaddingTop(2).Text(kunde?.Navn ?? "–").FontSize(10.6f).Bold();
+                var adr = string.Join(", ", new[] { kunde?.Adresse, string.Join(" ", new[] { kunde?.Postnr, kunde?.Sted }.Where(s => !string.IsNullOrWhiteSpace(s))) }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                if (adr.Length > 0) c.Item().Text(adr).FontSize(8.8f).FontColor(Dempet);
+            });
+            r.RelativeItem().Column(c =>
+            {
+                Etikett(c, "Utført av", org);
+                c.Item().PaddingTop(2).Text(utforer?.Navn ?? org.Navn ?? "–").FontSize(10.6f).Bold();
+                if (!string.IsNullOrWhiteSpace(org.Telefon)) c.Item().Text(org.Telefon).FontSize(8.8f).FontColor(Dempet);
+            });
+            r.RelativeItem().Column(c =>
+            {
+                Etikett(c, "Om servicen", org);
+                Fakta(c, erUtfort ? "Utført" : "Planlagt", dato);
+                if (!string.IsNullOrWhiteSpace(nesteService)) Fakta(c, "Neste", nesteService);
+            });
+        });
+    }
+
+    private static void Fakta(ColumnDescriptor c, string navn, string verdi) =>
+        c.Item().PaddingTop(2).Row(r =>
+        {
+            r.RelativeItem().Text(navn).FontSize(9).FontColor(Dempet);
+            r.AutoItem().Text(verdi).FontSize(10).Bold();
+        });
+
+    // Funn: bare dørene med avvik, med én linje om hvor mange som ble kontrollert.
+    private static void Funn(ColumnDescriptor col, List<ServicerundeDor> dorer, RapportProfil org)
+    {
+        var avvik = dorer.Where(d => d.Status == ServicerundeDorStatus.Avvik).ToList();
+        col.Item().PaddingTop(18).Section("s-funn").Column(c =>
+        {
+            Overskrift(c, "Funn", org);
+            var kontrollert = dorer.Count(d => d.Status != ServicerundeDorStatus.IkkeKontrollert);
+            c.Item().PaddingTop(2).Text($"{kontrollert} {(kontrollert == 1 ? "dør" : "dører")} kontrollert. {avvik.Count} med avvik{(kontrollert > avvik.Count ? ", resten uten anmerkning" : "")}.")
+                .FontSize(9.4f).FontColor(Brodtekst);
+            c.Item().PaddingTop(4).DefaultTextStyle(x => x.FontSize(9.4f)).Table(table =>
+            {
+                table.ColumnsDefinition(cd => { cd.ConstantColumn(64); cd.RelativeColumn(2); cd.RelativeColumn(4); });
+                table.Header(h =>
+                {
+                    foreach (var kolonne in new[] { "Dør", "Rom", "Funn" })
+                    {
+                        h.Cell().BorderBottom(0.75f).BorderColor(PdfStil.Ink).PaddingVertical(3.5f).PaddingRight(8).Text(kolonne).FontSize(8).SemiBold().FontColor(Svak);
+                    }
+                });
+                foreach (var d in avvik)
+                {
+                    var punkter = d.Punkter.Where(p => p.Status == ServicerundeDorStatus.Avvik).OrderBy(p => p.Rekkefolge).ToList();
+                    var tekst = punkter.Count > 0
+                        ? string.Join(". ", punkter.Select(p => string.IsNullOrWhiteSpace(p.Kommentar) ? p.Tekst : $"{p.Tekst}: {p.Kommentar}"))
+                        : null;
+                    tekst = string.Join(". ", new[] { tekst, d.Notat }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                    Celle(table).Text(d.Dornummer).SemiBold();
+                    Celle(table).Text(string.IsNullOrWhiteSpace(d.Rom) ? "–" : d.Rom);
+                    Celle(table).Text(tekst.Length > 0 ? tekst : "Avvik");
+                }
+            });
+        });
     }
 
     private static void Forside(PageDescriptor page, Servicerunde runde, RapportProfil org, PdfLogo pdfLogo,
@@ -250,42 +424,25 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
     // Grått felt øverst. Det vises bare når det finnes noe å følge opp eller en
     // neste service, og tar da bare med det som faktisk er fylt ut. Lang tekst
     // står ikke her: da vises antall punkter, hvor de står og det som er kritisk.
-    private static void Oppfolging(ColumnDescriptor col, string? anbefalinger, ServiceAnbefalinger.Tolking tolking, string? nesteService)
+    // «Bør følges opp» som en vanlig del, uten farget felt. Lang tekst står ikke her:
+    // da vises antall punkter, hvor de står og det som er kritisk.
+    private static void Oppfolging(ColumnDescriptor col, string? anbefalinger, ServiceAnbefalinger.Tolking tolking, RapportProfil org)
     {
-        var harAnbefaling = !string.IsNullOrWhiteSpace(anbefalinger);
-        if (!harAnbefaling && string.IsNullOrWhiteSpace(nesteService))
+        if (string.IsNullOrWhiteSpace(anbefalinger))
         {
             return;
         }
 
-        col.Item().PaddingTop(14).Background(Graa).PaddingVertical(15).PaddingHorizontal(16).Row(row =>
+        col.Item().PaddingTop(18).EnsureSpace(60).Section("s-folg").Column(c =>
         {
-            if (harAnbefaling)
+            Overskrift(c, "Bør følges opp", org);
+            if (tolking.ErLang)
             {
-                row.RelativeItem().Column(c =>
-                {
-                    Etikett(c, "Bør følges opp");
-                    if (tolking.ErLang)
-                    {
-                        Sammendrag(c, tolking);
-                    }
-                    else
-                    {
-                        RapportMal.Tekst(c.Item().PaddingTop(3).DefaultTextStyle(x => x.FontSize(11).Medium()), ServiceAnbefalinger.MedPunkter(anbefalinger!));
-                    }
-                });
+                Sammendrag(c, tolking);
             }
-
-            if (!string.IsNullOrWhiteSpace(nesteService))
+            else
             {
-                var neste = harAnbefaling
-                    ? row.ConstantItem(125).PaddingLeft(16).BorderLeft(0.75f).BorderColor(Skille).PaddingLeft(16)
-                    : row.RelativeItem();
-                neste.Column(c =>
-                {
-                    Etikett(c, "Neste service");
-                    c.Item().PaddingTop(3).Text(nesteService).FontSize(13).Bold();
-                });
+                RapportMal.Tekst(c.Item().PaddingTop(4).DefaultTextStyle(x => x.FontColor(Brodtekst)), ServiceAnbefalinger.MedPunkter(anbefalinger));
             }
         });
     }
@@ -318,7 +475,7 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
             col.Item().Height(10);
         }
 
-        Etikett(col, "Kritisk");
+        Etikett(col, "Kritisk", null);
         foreach (var linje in tolking.Kritisk)
         {
             col.Item().PaddingTop(4).Text(t =>
@@ -366,73 +523,16 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         }
     }
 
-    // Fase 6: kontrolloversikt og avvik per dør for runder som føres dør for dør.
-    private static void DorForDor(ColumnDescriptor col, List<ServicerundeDor> dorer)
-    {
-        var avvik = dorer.Where(d => d.Status == ServicerundeDorStatus.Avvik).ToList();
-        if (avvik.Count > 0)
-        {
-            col.Item().PaddingTop(16).Column(c =>
-            {
-                Overskrift(c, "Avvik og anbefalte tiltak");
-                c.Item().PaddingTop(4).DefaultTextStyle(x => x.FontSize(9.4f)).Table(table =>
-                {
-                    table.ColumnsDefinition(cd => { cd.ConstantColumn(60); cd.RelativeColumn(2); cd.RelativeColumn(3); });
-                    table.Header(h =>
-                    {
-                        foreach (var kolonne in new[] { "Dør", "Kontrollpunkt", "Beskrivelse" })
-                        {
-                            h.Cell().BorderBottom(0.75f).BorderColor(PdfStil.Ink).PaddingVertical(3.5f).PaddingRight(8).Text(kolonne).FontSize(8).SemiBold().FontColor(Svak);
-                        }
-                    });
-                    foreach (var d in avvik)
-                    {
-                        foreach (var p in d.Punkter.Where(p => p.Status == ServicerundeDorStatus.Avvik).OrderBy(p => p.Rekkefolge))
-                        {
-                            Celle(table).Text(d.Dornummer).SemiBold();
-                            Celle(table).Text(p.Tekst);
-                            Celle(table).Text(string.Join(" ", new[] { p.Kommentar, d.Notat }.Where(s => !string.IsNullOrWhiteSpace(s))) is { Length: > 0 } t ? t : "–");
-                        }
-                    }
-                });
-            });
-        }
-
-        col.Item().PaddingTop(16).Column(c =>
-        {
-            Overskrift(c, $"Kontrolloversikt – {dorer.Count} dører");
-            c.Item().PaddingTop(4).DefaultTextStyle(x => x.FontSize(9.2f)).Table(table =>
-            {
-                table.ColumnsDefinition(cd => { cd.ConstantColumn(60); cd.RelativeColumn(2); cd.RelativeColumn(2); cd.ConstantColumn(90); });
-                table.Header(h =>
-                {
-                    foreach (var kolonne in new[] { "Dør", "Plassering", "Kategori", "Status" })
-                    {
-                        h.Cell().BorderBottom(0.75f).BorderColor(PdfStil.Ink).PaddingVertical(3.5f).PaddingRight(8).Text(kolonne).FontSize(8).SemiBold().FontColor(Svak);
-                    }
-                });
-                foreach (var d in dorer)
-                {
-                    Celle(table).Text(d.Dornummer).SemiBold();
-                    Celle(table).Text(string.Join(" · ", new[] { d.Rom, string.IsNullOrWhiteSpace(d.Etasje) ? null : $"{d.Etasje}. etg" }.Where(s => !string.IsNullOrWhiteSpace(s))) is { Length: > 0 } pl ? pl : "–");
-                    Celle(table).Text(d.Kategori ?? "–");
-                    Celle(table).Text(d.Status switch { ServicerundeDorStatus.Ok => "OK", ServicerundeDorStatus.Avvik => "Avvik", _ => "Ikke kontrollert" })
-                        .FontColor(d.Status == ServicerundeDorStatus.Avvik ? Color.FromHex("#B42318") : PdfStil.Ink);
-                }
-            });
-        });
-    }
-
-    private static void ByttedeDeler(ColumnDescriptor col, ICollection<ServicerundeDel> deler)
+    private static void ByttedeDeler(ColumnDescriptor col, ICollection<ServicerundeDel> deler, RapportProfil org)
     {
         if (deler.Count == 0)
         {
             return;
         }
 
-        col.Item().PaddingTop(16).Column(c =>
+        col.Item().PaddingTop(18).Section("s-deler").Column(c =>
         {
-            Overskrift(c, "Byttede deler");
+            Overskrift(c, "Byttede deler", org);
             c.Item().PaddingTop(4).DefaultTextStyle(x => x.FontSize(9.4f)).Table(table =>
             {
                 table.ColumnsDefinition(cd =>
@@ -464,16 +564,16 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
     private static IContainer Celle(TableDescriptor table) =>
         table.Cell().BorderBottom(0.5f).BorderColor(Linje).PaddingVertical(4.5f).PaddingRight(8);
 
-    private static void Sjekkliste(ColumnDescriptor col, List<ServicerundeSjekkpunkt> punkter, bool erUtfort)
+    private static void Sjekkliste(ColumnDescriptor col, List<ServicerundeSjekkpunkt> punkter, bool erUtfort, RapportProfil org)
     {
         if (punkter.Count == 0)
         {
             return;
         }
 
-        col.Item().PaddingTop(16).Column(c =>
+        col.Item().PaddingTop(18).Section("s-sjekk").Column(c =>
         {
-            Overskrift(c, "Sjekkliste");
+            Overskrift(c, "Sjekkliste", org);
             c.Item().PaddingTop(3).DefaultTextStyle(x => x.FontSize(9.4f)).Table(table =>
             {
                 table.ColumnsDefinition(cd =>
@@ -516,7 +616,7 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         });
     }
 
-    private static void Bilder(ColumnDescriptor col, List<byte[]> bilder)
+    private static void Bilder(ColumnDescriptor col, List<byte[]> bilder, RapportProfil org)
     {
         if (bilder.Count == 0)
         {
@@ -527,11 +627,16 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         for (var i = 0; i < rader.Count; i++)
         {
             var rad = rader[i];
-            col.Item().PaddingTop(i == 0 ? 16 : 7.5f).ShowEntire().Column(c =>
+            var rad0 = col.Item().PaddingTop(i == 0 ? 18 : 7.5f);
+            if (i == 0)
+            {
+                rad0 = rad0.Section("s-bilder");
+            }
+            rad0.ShowEntire().Column(c =>
             {
                 if (i == 0)
                 {
-                    Overskrift(c, "Bilder");
+                    Overskrift(c, "Bilder", org);
                 }
 
                 c.Item().PaddingTop(i == 0 ? 5 : 0).Row(r =>
@@ -567,7 +672,7 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
             ? $"{runde.KundeSignertAv}{(kunde?.Navn is { Length: > 0 } kn ? $", {kn}" : "")} · {runde.KundeSignertDato:dd.MM.yyyy}"
             : string.Join(", ", new[] { kontakt, kunde?.Navn }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
-        col.Item().ExtendVertical().AlignBottom().PaddingTop(20).PaddingBottom(14).ShowEntire().Row(r =>
+        col.Item().ExtendVertical().AlignBottom().PaddingTop(20).PaddingBottom(14).ShowEntire().Section("s-signatur").Row(r =>
         {
             r.Spacing(30);
             var i = 0;
@@ -604,11 +709,11 @@ public class ServicerapportPdfService(ApplicationDbContext db, PdfLogo pdfLogo, 
         });
     });
 
-    private static void Overskrift(ColumnDescriptor col, string tekst) =>
-        col.Item().Text(tekst).FontSize(10.6f).Bold();
+    private static void Overskrift(ColumnDescriptor col, string tekst, RapportProfil? org = null) =>
+        col.Item().Text(tekst).FontSize(11).Bold().FontColor(org?.Aksent ?? PdfStil.Ink);
 
-    private static void Etikett(ColumnDescriptor col, string tekst) =>
-        col.Item().Text(tekst.ToUpperInvariant()).FontSize(7.4f).Bold().FontColor(Dempet).LetterSpacing(0.05f);
+    private static void Etikett(ColumnDescriptor col, string tekst, RapportProfil? org = null) =>
+        col.Item().Text(tekst.ToUpperInvariant()).FontSize(7.4f).Bold().FontColor(org?.Aksent ?? Dempet).LetterSpacing(0.05f);
 
     private static void KontaktLinje(ColumnDescriptor col, string? tekst)
     {

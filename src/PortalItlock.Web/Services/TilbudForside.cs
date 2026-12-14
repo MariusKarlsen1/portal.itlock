@@ -555,6 +555,19 @@ public static class TilbudForsider
             .First();
     }
 
+    // Servicerapport-forsiden med eksempeltekst (Maler → Servicerapport-forsider).
+    public static byte[] EksempelServicerapport(ForsideMal mal, ForsideFarger f, RapportProfil org, PdfLogo logo, bool medBilde, int dpi = 88)
+    {
+        var d = new ForsideInnhold(org, logo, "Servicerapport 41", "Testbygget, blokk C", "Service 11.12.2026 · Testveien 10, 4611 Kristiansand",
+            "Testkunde AS", ["v/ Kari Nordmann", "Testveien 2", "4611 Kristiansand"],
+            "Ola Nordmann", ["900 00 001", "ola@testlas.test"],
+            [("Utført", "11.12.2026"), ("Neste", "11.06.2027")], medBilde ? EksempelBilde.Value : null,
+            "Kunde", "Om servicen", null, null, "Utført av");
+        return Document.Create(doc => Tegn(doc, mal, f, d))
+            .GenerateImages(new ImageGenerationSettings { ImageFormat = ImageFormat.Jpeg, ImageCompressionQuality = ImageCompressionQuality.High, RasterDpi = dpi })
+            .First();
+    }
+
     // Innholdet på FDV-forsiden: byggeier, utarbeidet av, service og feil, og overlevert dato.
     public static ForsideInnhold FdvInnhold(RapportProfil org, PdfLogo logo, string prosjektNavn, string? byggAdresse,
         string? byggeier, IReadOnlyList<string> byggeierLinjer, string? utarbeidetAv, IReadOnlyList<string> utarbeidetLinjer,

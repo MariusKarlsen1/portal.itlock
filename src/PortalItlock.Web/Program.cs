@@ -2386,9 +2386,12 @@ app.MapGet("/maler/tilbudsforside/{id}", async (string id, HttpContext context, 
     try
     {
         var dpi = q["stor"] == "1" ? 144 : 72;
-        var bilde = await Task.Run(() => q["dok"] == "fdv"
-            ? TilbudForsider.EksempelFdv(mal, farger, org, logo, q["bilde"] == "1", dpi)
-            : TilbudForsider.Eksempel(mal, farger, org, logo, q["bilde"] == "1", dpi));
+        var bilde = await Task.Run(() => q["dok"].ToString() switch
+        {
+            "fdv" => TilbudForsider.EksempelFdv(mal, farger, org, logo, q["bilde"] == "1", dpi),
+            "servicerapport" => TilbudForsider.EksempelServicerapport(mal, farger, org, logo, q["bilde"] == "1", dpi),
+            _ => TilbudForsider.Eksempel(mal, farger, org, logo, q["bilde"] == "1", dpi)
+        });
         context.Response.Headers.CacheControl = "private, max-age=300";
         return Results.File(bilde, "image/jpeg");
     }

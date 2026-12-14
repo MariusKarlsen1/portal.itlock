@@ -41,7 +41,38 @@ public class ServicerapportPdfTests
         var pdf = ServicerapportPdfService.Bygg(Full(), Org, null!);
 
         Assert.True(ErPdf(pdf));
-        Assert.Equal(2, Sider(pdf));
+        Assert.Equal(3, Sider(pdf));
+    }
+
+    [Fact]
+    public void ValgtForside_OgFunnMedBareAvvik()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var runde = Full();
+        runde.DorForDor = true;
+        runde.Prosjekt!.Navn = "Testbygget, blokk C";
+        runde.Prosjekt.Kunde!.Navn = "Testkunde AS";
+        runde.UtfortAvBruker = new Bruker { Navn = "Ola Nordmann", Epost = "ola@test.invalid" };
+        runde.Dorer =
+        [
+            new ServicerundeDor { Dornummer = "009-1", Rom = "Sluse", Status = ServicerundeDorStatus.Ok, Rekkefolge = 1 },
+            new ServicerundeDor { Dornummer = "010-1", Rom = "Trapperom", Status = ServicerundeDorStatus.Avvik, Rekkefolge = 2, Notat = "Dørlukker lukker ikke helt. Justert, bør byttes." },
+            new ServicerundeDor { Dornummer = "011-1", Rom = "Energisentral", Status = ServicerundeDorStatus.Ok, Rekkefolge = 3 }
+        ];
+        var farger = ForsideFarger.Lag("#2F6B4F", "lys");
+        var pdf = ServicerapportPdfService.Bygg(runde, Org, null!, TilbudForsider.Alle.First(), farger, null);
+
+        Assert.True(ErPdf(pdf));
+        Assert.Equal(3, Sider(pdf));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
+        {
+            var i = 0;
+            foreach (var side in PDFtoImage.Conversion.ToImages(pdf))
+            {
+                using var f = File.Create(Path.Combine(ut, $"srA-{++i}.png"));
+                side.Encode(f, SkiaSharp.SKEncodedImageFormat.Png, 90);
+            }
+        }
     }
 
     [Fact]
@@ -52,7 +83,7 @@ public class ServicerapportPdfTests
         var pdf = ServicerapportPdfService.Bygg(new Servicerunde { Id = 1, Dato = new DateTime(2026, 1, 2), ErPlanlagt = true, StatusBeskrivelse = "" }, Org, null!);
 
         Assert.True(ErPdf(pdf));
-        Assert.Equal(2, Sider(pdf));
+        Assert.Equal(3, Sider(pdf));
     }
 
     [Fact]
@@ -156,7 +187,7 @@ public class ServicerapportPdfTests
         var runde = Full();
         runde.Anbefalinger = Punkter;
 
-        Assert.Equal(3, Sider(ServicerapportPdfService.Bygg(runde, Org, null!)));
+        Assert.Equal(4, Sider(ServicerapportPdfService.Bygg(runde, Org, null!)));
     }
 
     [Fact]
@@ -166,7 +197,7 @@ public class ServicerapportPdfTests
         var runde = Full();
         runde.Anbefalinger = "Kritisk:\n" + string.Join("\n", Enumerable.Range(1, 12).Select(i => $"{i} - Døren må sjekkes."));
 
-        Assert.Equal(2, Sider(ServicerapportPdfService.Bygg(runde, Org, null!)));
+        Assert.Equal(3, Sider(ServicerapportPdfService.Bygg(runde, Org, null!)));
     }
 
     [Fact]
