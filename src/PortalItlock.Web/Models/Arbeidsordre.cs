@@ -134,9 +134,10 @@ public class Arbeidsordre
     public DateTime? OrdreimportDato { get; set; }
 
     // Valgt under Rediger: jobben trenger ikke sjekkliste og/eller sluttrapport.
-    // Da skjules fanene, og de teller ikke i fremdriften.
-    public bool UtenSjekkliste { get; set; }
-    public bool UtenSluttrapport { get; set; }
+    // Da skjules fanene, og de teller ikke i fremdriften. Nye ordrer er uten begge
+    // til man huker dem på; ordrer som finnes, beholder det de har.
+    public bool UtenSjekkliste { get; set; } = true;
+    public bool UtenSluttrapport { get; set; } = true;
 
     // Kun i bruk når arbeidsordren ikke er koblet til et tilbud - da har man ingen
     // Tilbud-linjer å hente montasjepris/DG fra, så det settes manuelt her.
