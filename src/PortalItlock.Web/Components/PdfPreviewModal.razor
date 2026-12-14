@@ -25,34 +25,19 @@
                 <iframe class="pdf-modal-frame" src="@_src" title="@Tittel" @onload="Lastet"></iframe>
                 @if (_laster)
                 {
-                    @* Forslag D2b (lasting-pdf-forslag.html): stegene med tykk linje mellom. *@
+                    @* Forslag D6b (lasting-pdf-forslag.html): ring delt i én bit per steg, prosent i midten. *@
                     <div class="pdf-laster" role="status" aria-live="polite">
-                        <b class="pdf-laster-tittel">@LasteTekst</b>
-                        <ol class="pdf-steg">
-                            @for (var i = 0; i < StegNavn.Count; i++)
-                            {
-                                var nr = i;
-                                var kl = nr < _steg ? "d" : nr == _steg ? "n" : "";
-                                <li class="@kl" aria-current="@(nr == _steg ? "step" : null)">
-                                    <span class="pdf-steg-pr">
-                                        @if (nr < _steg)
-                                        {
-                                            <span aria-hidden="true">✓</span>
-                                        }
-                                        else if (nr == _steg)
-                                        {
-                                            <span class="pdf-spin" aria-hidden="true"></span>
-                                        }
-                                        else
-                                        {
-                                            @(nr + 1)
-                                        }
-                                    </span>
-                                    <span>@StegNavn[nr]</span>
-                                </li>
-                            }
-                        </ol>
-                        <small class="pdf-laster-under">@Undertekst</small>
+                        @if (_prosent is int pst)
+                        {
+                            <div class="pdf-ring" style="background:@RingFarger(pst)" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@pst" aria-label="@LasteTekst">
+                                <span>@pst %</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="pdf-ring pdf-ring-ukjent" aria-hidden="true"><span></span></div>
+                        }
+                        <b class="pdf-laster-tittel">@(Steg is { Count: > 0 } ? StegNavn[_steg] : LasteTekst)</b>
                         @if (_tregt)
                         {
                             <small class="pdf-laster-under">Det tar litt tid fordi dokumentet er stort. Du kan vente her.</small>
@@ -74,8 +59,6 @@
     // Stegene som vises mens PDF-en lages. Dokumenter som melder fremdrift (FDV) gir egne steg.
     [Parameter] public IReadOnlyList<string>? Steg { get; set; }
     [Parameter] public string LasteTekst { get; set; } = "Lager PDF-en";
-    // Teksten under steget med antall, f.eks. "dokumenter" gir "12 av 24 dokumenter".
-    [Parameter] public string AntallNavn { get; set; } = "dokumenter";
 
     private static readonly string[] StandardSteg = ["Henter data", "Lager PDF"];
     private IReadOnlyList<string> StegNavn => Steg is { Count: > 0 } ? Steg : StandardSteg;
@@ -90,9 +73,41 @@
     private string? _nokkel;
     private CancellationTokenSource? _cts;
 
-    private string Undertekst => _status is { Av: int av, Ferdig: int ferdig } && av > 0 && _steg == _status.Steg
-        ? $"{Math.Min(ferdig + 1, av)} av {av} {AntallNavn}"
-        : "Vinduet viser PDF-en når den er klar.";
+    // Ringen delt i én bit per steg med et lite mellomrom, fylt opp til prosenten.
+    private string RingFarger(int pst)
+    {
+        var n = StegNavn.Count;
+        var deler = new List<string>();
+        for (var k = 0; k < n; k++)
+        {
+            var fra = 100.0 * k / n;
+            var til = 100.0 * (k + 1) / n - (n > 1 ? 1.2 : 0);
+            var fylt = Math.Clamp(pst, fra, til);
+            string P(double x) => x.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
+            deler.Add($"var(--itlock-accent) {P(fra)} {P(fylt)}");
+            deler.Add($"#E3E8F0 {P(fylt)} {P(til)}");
+            if (n > 1)
+            {
+                deler.Add($"#F6F7F9 {P(til)} {P(100.0 * (k + 1) / n)}");
+            }
+        }
+        return $"conic-gradient({string.Join(", ", deler)})";
+    }
+
+    // Prosent fra stegene (og antallet i steget som pågår). Går aldri bakover og
+    // stopper på 99 til PDF-en vises. Null = dokumentet melder ikke fremdrift.
+    private int? _prosent;
+
+    private int? Beregn(PortalItlock.Web.Services.PdfFremdrift.Status? status, int steg)
+    {
+        if (Steg is not { Count: > 0 } || status is null)
+        {
+            return Steg is { Count: > 0 } ? (_prosent ?? 0) : null;
+        }
+        var andel = status.Av is int av && av > 0 && status.Ferdig is int f ? (double)f / av : 0.0;
+        var pst = (int)Math.Round((steg + andel) / StegNavn.Count * 100);
+        return Math.Clamp(Math.Max(pst, _prosent ?? 0), 0, 99);
+    }
 
     protected override void OnParametersSet()
     {
@@ -114,6 +129,7 @@
         _tregt = false;
         _steg = 0;
         _status = null;
+        _prosent = Steg is { Count: > 0 } ? 0 : null;
         _cts = new CancellationTokenSource();
         _ = Folg(_cts.Token);
     }
@@ -132,9 +148,10 @@
                 var steg = status?.Steg ?? (Steg is null && gatt > TimeSpan.FromSeconds(1) ? 1 : 0);
                 steg = Math.Min(steg, StegNavn.Count - 1);
                 var tregt = gatt > TimeSpan.FromSeconds(20);
-                if (steg != _steg || status != _status || tregt != _tregt)
+                var prosent = Beregn(status, steg);
+                if (steg != _steg || status != _status || tregt != _tregt || prosent != _prosent)
                 {
-                    (_steg, _status, _tregt) = (steg, status, tregt);
+                    (_steg, _status, _tregt, _prosent) = (steg, status, tregt, prosent);
                     await InvokeAsync(StateHasChanged);
                 }
             }
