@@ -85,7 +85,12 @@ public sealed partial record ForsideFarger(string Hoved, string Tekst, string Fe
 public sealed record ForsideInnhold(
     RapportProfil Org, PdfLogo Logo, string Nummerlinje, string Tittel, string? Undertittel,
     string? KundeNavn, IReadOnlyList<string> KundeLinjer, string? KontaktNavn, IReadOnlyList<string> KontaktLinjer,
-    IReadOnlyList<(string Navn, string Verdi)> Fakta, byte[]? Bilde);
+    IReadOnlyList<(string Navn, string Verdi)> Fakta, byte[]? Bilde,
+    // Overskriftene endres når forsiden brukes på andre dokumenter (f.eks. FDV).
+    string KundeEtikett = "Tilbud til", string FaktaEtikett = "Om tilbudet",
+    // Ekstra blokk (FDV: «Service og feil» med telefon og e-post). Null = ingen.
+    string? EkstraEtikett = null, IReadOnlyList<string>? EkstraLinjer = null,
+    string KontaktEtikett = "Din kontakt hos oss");
 
 public enum ForsideJustering { Venstre, Midt, Hoyre }
 
@@ -449,9 +454,15 @@ public static class TilbudForsider
 
     private static void Fakta(ColumnDescriptor k, ForsideInnhold d, ForsideFarger f)
     {
-        Etikett(k, "Om tilbudet", f);
+        Etikett(k, d.FaktaEtikett, f);
         foreach (var (navn, verdi) in d.Fakta)
         {
+            // Uten navn står verdien alene, som en vanlig linje (FDV: bare overlevert dato).
+            if (string.IsNullOrEmpty(navn))
+            {
+                k.Item().PaddingBottom(2).Text(verdi).FontSize(12).Bold().LineHeight(1.25f);
+                continue;
+            }
             k.Item().PaddingVertical(2).Row(r =>
             {
                 r.ConstantItem(48).Text(navn).FontSize(9.4f).FontColor(Dempet);
@@ -465,11 +476,15 @@ public static class TilbudForsider
         var deler = new List<Action<ColumnDescriptor>>();
         if (!string.IsNullOrWhiteSpace(d.KundeNavn))
         {
-            deler.Add(k => Blokk(k, "Tilbud til", d.KundeNavn, d.KundeLinjer, f));
+            deler.Add(k => Blokk(k, d.KundeEtikett, d.KundeNavn, d.KundeLinjer, f));
         }
         if (!string.IsNullOrWhiteSpace(d.KontaktNavn))
         {
-            deler.Add(k => Blokk(k, "Din kontakt hos oss", d.KontaktNavn, d.KontaktLinjer, f));
+            deler.Add(k => Blokk(k, d.KontaktEtikett, d.KontaktNavn, d.KontaktLinjer, f));
+        }
+        if (!string.IsNullOrWhiteSpace(d.EkstraEtikett) && d.EkstraLinjer is { Count: > 0 } ekstra)
+        {
+            deler.Add(k => Blokk(k, d.EkstraEtikett!, ekstra[0], ekstra.Skip(1), f));
         }
         deler.Add(k => Fakta(k, d, f));
         return deler;
@@ -527,6 +542,29 @@ public static class TilbudForsider
         return Document.Create(doc => Tegn(doc, mal, f, d))
             .GenerateImages(new ImageGenerationSettings { ImageFormat = ImageFormat.Jpeg, ImageCompressionQuality = ImageCompressionQuality.High, RasterDpi = dpi })
             .First();
+    }
+
+    // FDV-forsiden med eksempeltekst (Maler → FDV-forsider).
+    public static byte[] EksempelFdv(ForsideMal mal, ForsideFarger f, RapportProfil org, PdfLogo logo, bool medBilde, int dpi = 88)
+    {
+        var d = FdvInnhold(org, logo, "Testbygget, blokk C", "Testveien 10, 4611 Kristiansand",
+            "Testkunde AS", ["Testveien 2", "4611 Kristiansand"], "Ola Nordmann", ["900 00 001", "ola@testlas.test"],
+            "11.12.2026", medBilde ? EksempelBilde.Value : null);
+        return Document.Create(doc => Tegn(doc, mal, f, d))
+            .GenerateImages(new ImageGenerationSettings { ImageFormat = ImageFormat.Jpeg, ImageCompressionQuality = ImageCompressionQuality.High, RasterDpi = dpi })
+            .First();
+    }
+
+    // Innholdet på FDV-forsiden: byggeier, utarbeidet av, service og feil, og overlevert dato.
+    public static ForsideInnhold FdvInnhold(RapportProfil org, PdfLogo logo, string prosjektNavn, string? byggAdresse,
+        string? byggeier, IReadOnlyList<string> byggeierLinjer, string? utarbeidetAv, IReadOnlyList<string> utarbeidetLinjer,
+        string overlevert, byte[]? bilde)
+    {
+        var service = new[] { org.Telefon, org.Epost }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
+        return new ForsideInnhold(org, logo, "FDV-dokumentasjon", prosjektNavn,
+            string.Join(" · ", new[] { "Forvaltning, drift og vedlikehold", byggAdresse }.Where(s => !string.IsNullOrWhiteSpace(s))),
+            byggeier, byggeierLinjer, utarbeidetAv, utarbeidetLinjer, [("", overlevert)], bilde,
+            "Byggeier", "Overlevering", service.Count > 0 ? "Service og feil" : null, service, "Utarbeidet av");
     }
 
     // Et enkelt, tegnet bygg til forhåndsvisningen.

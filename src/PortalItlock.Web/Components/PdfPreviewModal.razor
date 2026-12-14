@@ -1,3 +1,6 @@
+@implements IDisposable
+@inject PortalItlock.Web.Services.PdfFremdrift Fremdrift
+
 @if (Url is not null)
 {
     <div class="pdf-modal-overlay" @onclick="Lukk">
@@ -7,7 +10,7 @@
                 <div class="pdf-modal-actions">
                     @if (OnSave.HasDelegate)
                     {
-                        <button type="button" class="pdf-modal-save" disabled="@_lagrer" @onclick="Lagre">
+                        <button type="button" class="pdf-modal-save" disabled="@(_lagrer || _laster)" @onclick="Lagre">
                             @(_lagrer ? "Lagrer..." : SaveButtonText)
                         </button>
                     }
@@ -18,7 +21,45 @@
             {
                 <p class="pdf-modal-message">@SaveMessage</p>
             }
-            <iframe class="pdf-modal-frame" src="@Url" title="@Tittel"></iframe>
+            <div class="pdf-modal-body">
+                <iframe class="pdf-modal-frame" src="@_src" title="@Tittel" @onload="Lastet"></iframe>
+                @if (_laster)
+                {
+                    @* Forslag D2b (lasting-pdf-forslag.html): stegene med tykk linje mellom. *@
+                    <div class="pdf-laster" role="status" aria-live="polite">
+                        <b class="pdf-laster-tittel">@LasteTekst</b>
+                        <ol class="pdf-steg">
+                            @for (var i = 0; i < StegNavn.Count; i++)
+                            {
+                                var nr = i;
+                                var kl = nr < _steg ? "d" : nr == _steg ? "n" : "";
+                                <li class="@kl" aria-current="@(nr == _steg ? "step" : null)">
+                                    <span class="pdf-steg-pr">
+                                        @if (nr < _steg)
+                                        {
+                                            <span aria-hidden="true">✓</span>
+                                        }
+                                        else if (nr == _steg)
+                                        {
+                                            <span class="pdf-spin" aria-hidden="true"></span>
+                                        }
+                                        else
+                                        {
+                                            @(nr + 1)
+                                        }
+                                    </span>
+                                    <span>@StegNavn[nr]</span>
+                                </li>
+                            }
+                        </ol>
+                        <small class="pdf-laster-under">@Undertekst</small>
+                        @if (_tregt)
+                        {
+                            <small class="pdf-laster-under">Det tar litt tid fordi dokumentet er stort. Du kan vente her.</small>
+                        }
+                    </div>
+                }
+            </div>
         </div>
     </div>
 }
@@ -30,8 +71,92 @@
     [Parameter] public EventCallback OnSave { get; set; }
     [Parameter] public string SaveButtonText { get; set; } = "Lagre PDF";
     [Parameter] public string? SaveMessage { get; set; }
+    // Stegene som vises mens PDF-en lages. Dokumenter som melder fremdrift (FDV) gir egne steg.
+    [Parameter] public IReadOnlyList<string>? Steg { get; set; }
+    [Parameter] public string LasteTekst { get; set; } = "Lager PDF-en";
+    // Teksten under steget med antall, f.eks. "dokumenter" gir "12 av 24 dokumenter".
+    [Parameter] public string AntallNavn { get; set; } = "dokumenter";
+
+    private static readonly string[] StandardSteg = ["Henter data", "Lager PDF"];
+    private IReadOnlyList<string> StegNavn => Steg is { Count: > 0 } ? Steg : StandardSteg;
 
     private bool _lagrer;
+    private bool _laster;
+    private bool _tregt;
+    private int _steg;
+    private PortalItlock.Web.Services.PdfFremdrift.Status? _status;
+    private string? _forrigeUrl;
+    private string? _src;
+    private string? _nokkel;
+    private CancellationTokenSource? _cts;
+
+    private string Undertekst => _status is { Av: int av, Ferdig: int ferdig } && av > 0 && _steg == _status.Steg
+        ? $"{Math.Min(ferdig + 1, av)} av {av} {AntallNavn}"
+        : "Vinduet viser PDF-en når den er klar.";
+
+    protected override void OnParametersSet()
+    {
+        if (Url == _forrigeUrl)
+        {
+            return;
+        }
+        _forrigeUrl = Url;
+        Stopp();
+        if (Url is null)
+        {
+            _src = null;
+            _laster = false;
+            return;
+        }
+        _nokkel = Guid.NewGuid().ToString("N");
+        _src = Url + (Url.Contains('?') ? "&" : "?") + "fremdrift=" + _nokkel;
+        _laster = true;
+        _tregt = false;
+        _steg = 0;
+        _status = null;
+        _cts = new CancellationTokenSource();
+        _ = Folg(_cts.Token);
+    }
+
+    // Leser fremdriften hvert 400. ms til PDF-en er lastet i vinduet.
+    private async Task Folg(CancellationToken ct)
+    {
+        var start = DateTime.UtcNow;
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(400));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                var status = Fremdrift.Hent(_nokkel);
+                var gatt = DateTime.UtcNow - start;
+                var steg = status?.Steg ?? (Steg is null && gatt > TimeSpan.FromSeconds(1) ? 1 : 0);
+                steg = Math.Min(steg, StegNavn.Count - 1);
+                var tregt = gatt > TimeSpan.FromSeconds(20);
+                if (steg != _steg || status != _status || tregt != _tregt)
+                {
+                    (_steg, _status, _tregt) = (steg, status, tregt);
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void Lastet()
+    {
+        _laster = false;
+        Stopp();
+    }
+
+    private void Stopp()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        Fremdrift.Fjern(_nokkel);
+    }
 
     private async Task Lukk() => await OnClose.InvokeAsync();
 
@@ -41,4 +166,6 @@
         await OnSave.InvokeAsync();
         _lagrer = false;
     }
+
+    public void Dispose() => Stopp();
 }

@@ -8751,6 +8751,10 @@ namespace PortalItlock.Web.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Dokument")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Farge")
                         .HasColumnType("TEXT");
 

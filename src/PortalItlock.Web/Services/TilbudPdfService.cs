@@ -385,7 +385,7 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         // (logo, kontaktperson, firma) og tittel/kunde/datoer/pris til høyre,
         // deretter forbehold, produktsammendrag med montering som egen linje og
         // totalsum. Avsenderen er organisasjonen som er logget inn.
-        var forsideValg = await db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync();
+        var forsideValg = await db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync(o => o.Dokument == "tilbud");
         var temaFarge = forsideValg?.Farge is { } egenFarge && ForsideFarger.ErFarge(egenFarge) ? egenFarge : OrganisasjonTema.FraId(tenantContext.Current?.Tema).Primaer;
         var forsideFarger = ForsideFarger.Lag(temaFarge, forsideValg?.Felt);
         // Er fargen valgt under Maler, brukes den i hele tilbudet (mørk nok til å leses).

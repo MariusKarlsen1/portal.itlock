@@ -146,6 +146,7 @@ builder.Services.AddScoped<TilbudSyncService>();
 builder.Services.AddScoped<CeGodkjenningPdfService>();
 builder.Services.AddScoped<KassaService>();
 builder.Services.AddSingleton<KassaParkering>();
+builder.Services.AddSingleton<PdfFremdrift>();
 builder.Services.AddSingleton<KoblingsUtklipp>();
 // Bakgrunnsjobbene kjører for hver organisasjon (se OrganisasjonKjorer), og
 // påminnelsene går til mottakerne som er satt opp i adminportalen.
@@ -1995,9 +1996,9 @@ app.MapGet("/serviceavtale/{id:int}/tilbud/pdf", async (int id, HttpContext cont
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
 
-app.MapGet("/prosjekt/{id:int}/fdv/pdf", async (int id, string? byggetrinn, HttpContext context, ApplicationDbContext db, FdvPdfService fdvService) =>
+app.MapGet("/prosjekt/{id:int}/fdv/pdf", async (int id, string? byggetrinn, string? fremdrift, HttpContext context, ApplicationDbContext db, FdvPdfService fdvService) =>
 {
-    var pdf = await fdvService.GenerateAsync(id, byggetrinn);
+    var pdf = await fdvService.GenerateAsync(id, byggetrinn, fremdrift);
     if (pdf is null)
     {
         return Results.NotFound();
@@ -2384,7 +2385,10 @@ app.MapGet("/maler/tilbudsforside/{id}", async (string id, HttpContext context, 
     await forsideKo.WaitAsync(context.RequestAborted);
     try
     {
-        var bilde = await Task.Run(() => TilbudForsider.Eksempel(mal, farger, org, logo, q["bilde"] == "1", q["stor"] == "1" ? 144 : 72));
+        var dpi = q["stor"] == "1" ? 144 : 72;
+        var bilde = await Task.Run(() => q["dok"] == "fdv"
+            ? TilbudForsider.EksempelFdv(mal, farger, org, logo, q["bilde"] == "1", dpi)
+            : TilbudForsider.Eksempel(mal, farger, org, logo, q["bilde"] == "1", dpi));
         context.Response.Headers.CacheControl = "private, max-age=300";
         return Results.File(bilde, "image/jpeg");
     }

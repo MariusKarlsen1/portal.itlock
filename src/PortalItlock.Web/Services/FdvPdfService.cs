@@ -8,7 +8,7 @@ using SkiaSharp;
 
 namespace PortalItlock.Web.Services;
 
-public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext)
+public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext, PdfFremdrift? fremdrift = null)
 {
     public async Task<List<Component>> HentKomponenterMedFdvAsync(int prosjektId, string? byggetrinn = null)
     {
@@ -41,8 +41,10 @@ public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCont
     // service og feil, firma), innholdsfortegnelse med sidetall, og FDV-bladene
     // fra produsentene med en tynn topplinje (produkt, produsent og kode) og
     // sidetall nederst. Avsenderen er organisasjonen som er logget inn.
-    public async Task<byte[]?> GenerateAsync(int prosjektId, string? byggetrinn = null)
+    public async Task<byte[]?> GenerateAsync(int prosjektId, string? byggetrinn = null, string? fremdriftNokkel = null)
     {
+        // Stegene i forhåndsvisningen: 0 Dører, 1 FDV-dokumenter, 2 Innhold, 3 PDF.
+        fremdrift?.Meld(fremdriftNokkel, 0);
         var valgteByggetrinn = ByggetrinnHelper.ParseFilter(byggetrinn);
         var komponenter = await HentKomponenterMedFdvAsync(prosjektId, byggetrinn);
         var alleVedlegg = await db.FdvVedlegg
@@ -78,7 +80,16 @@ public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCont
             .Include(p => p.Prosjektleder)
             .FirstOrDefaultAsync(p => p.Id == prosjektId);
 
-        var org = RapportProfil.Fra(tenantContext.Current);
+        // Forside valgt under Maler → FDV-forsider. Uten valg: forsiden som før (F7).
+        var forsideValg = await db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync(o => o.Dokument == "fdv");
+        var forsideMal = TilbudForsider.Finn(forsideValg?.Mal);
+        var temaFarge = forsideValg?.Farge is { } egenFarge && ForsideFarger.ErFarge(egenFarge) ? egenFarge : OrganisasjonTema.FraId(tenantContext.Current?.Tema).Primaer;
+        var forsideFarger = ForsideFarger.Lag(temaFarge, forsideValg?.Felt);
+        // Er fargen valgt under Maler, brukes den i hele dokumentet.
+        var org = RapportProfil.Fra(tenantContext.Current, forsideValg?.Farge is null ? null : forsideFarger.Tekst);
+        // Bilde av bygget: det første bildet på et tilbud i prosjektet.
+        var forsidebilde = forsideMal is null ? null : await db.TilbudBilder.AsNoTracking()
+            .Where(b => b.Tilbud!.ProsjektId == prosjektId).OrderBy(b => b.Id).Select(b => b.Data).FirstOrDefaultAsync();
         var prosjektNavn = prosjekt?.Navn ?? "Prosjekt";
         var kontaktNavn = prosjekt?.Prosjektleder?.Navn ?? (org.ErStandard ? FirmaInfo.Kontaktperson : null);
         var kontaktEpost = prosjekt?.Prosjektleder?.Epost ?? org.Epost;
@@ -139,8 +150,10 @@ public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCont
         // Produsentens PDF-sider gjøres om til bilder på forhånd. Dokumenter som
         // ikke kan leses hoppes over (og vises ikke i innholdet).
         var sider = new Dictionary<string, List<byte[]>>();
+        var lest = 0;
         foreach (var del in deler)
         {
+            fremdrift?.Meld(fremdriftNokkel, 1, lest++, deler.Count);
             try
             {
                 var bilder = new List<byte[]>();
@@ -164,6 +177,7 @@ public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCont
             }
         }
         deler = deler.Where(d => sider.ContainsKey(d.Seksjon)).ToList();
+        fremdrift?.Meld(fremdriftNokkel, 2);
 
         static void Etikett(ColumnDescriptor c, string tekst, Color farge) =>
             c.Item().Text(tekst.ToUpperInvariant()).FontSize(7f).Bold().FontColor(farge).LetterSpacing(0.08f);
@@ -198,6 +212,15 @@ public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCont
         var document = Document.Create(doc =>
         {
             // Forside
+            if (forsideMal is not null)
+            {
+                var byggAdresse = string.Join(", ", new[] { prosjekt?.Adresse, string.Join(" ", new[] { prosjekt?.Postnr, prosjekt?.Sted }.Where(s => !string.IsNullOrWhiteSpace(s))) }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                var eierLinjer = kunde is null ? new List<string>() : new[] { kunde.Adresse, string.Join(" ", new[] { kunde.Postnr, kunde.Sted }.Where(s => !string.IsNullOrWhiteSpace(s))) }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
+                var kontaktLinjer = new[] { org.Telefon, kontaktEpost }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
+                TilbudForsider.Tegn(doc, forsideMal, forsideFarger, TilbudForsider.FdvInnhold(org, pdfLogo, prosjektNavn, byggAdresse,
+                    kunde?.Navn, eierLinjer, kontaktNavn, kontaktLinjer, prosjekt?.OverlevertDato?.ToString("dd.MM.yyyy") ?? "–", forsidebilde));
+            }
+            else
             doc.Page(page =>
             {
                 page.Size(PageSizes.A4);
@@ -408,6 +431,7 @@ public class FdvPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCont
             }
         });
 
+        fremdrift?.Meld(fremdriftNokkel, 3);
         return document.GeneratePdf();
     }
 }
