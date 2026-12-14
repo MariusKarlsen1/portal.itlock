@@ -144,6 +144,43 @@ public class TilbudForsiderTests
         }
     }
 
+    // Forsidene brukt på FDV-dokumentasjonen (forslag). Skriver bilder når TPDF_UT er satt.
+    [Fact]
+    public void ForsideneKanBrukesPaFdv()
+    {
+        var logo = Logo();
+        var org = RapportProfil.Fra(new Tenant { Id = 1, Navn = "Testlås AS", ConnectionString = "" }, "#2F6B4F");
+        var ut = Environment.GetEnvironmentVariable("TPDF_UT");
+        using var bmp = new SkiaSharp.SKBitmap(1200, 800);
+        using (var c = new SkiaSharp.SKCanvas(bmp))
+        {
+            c.Clear(SkiaSharp.SKColor.Parse("#D9E4EF"));
+            using var m = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#7D8FA4") };
+            c.DrawRect(140, 230, 600, 400, m);
+            m.Color = SkiaSharp.SKColor.Parse("#62768E");
+            c.DrawRect(740, 140, 340, 490, m);
+            m.Color = SkiaSharp.SKColor.Parse("#B4BDC7");
+            c.DrawRect(0, 630, 1200, 170, m);
+        }
+        using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+        var bilde = img.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 85).ToArray();
+        foreach (var mal in TilbudForsider.Alle)
+        {
+            foreach (var medBilde in new[] { false, true })
+            {
+                var d = new ForsideInnhold(org, logo, "FDV-dokumentasjon", "Testbygget, blokk C", "Forvaltning, drift og vedlikehold",
+                    "Testkunde AS", ["v/ Kari Nordmann", "Testveien 2", "4611 Kristiansand"],
+                    "Ola Nordmann", ["900 00 001", "ola@testlas.test"],
+                    [("Overlevert", "11.12.2026"), ("Prosjekt", "P-12"), ("Dører", "84")], medBilde ? bilde : null);
+                var jpg = QuestPDF.Fluent.GenerateExtensions.GenerateImages(QuestPDF.Fluent.Document.Create(doc => TilbudForsider.Tegn(doc, mal, ForsideFarger.Lag("#2F6B4F", "lys"), d)),
+                    new QuestPDF.Infrastructure.ImageGenerationSettings { ImageFormat = QuestPDF.Infrastructure.ImageFormat.Jpeg, ImageCompressionQuality = QuestPDF.Infrastructure.ImageCompressionQuality.High, RasterDpi = 88 })
+                    .First();
+                Assert.Equal(0xFF, jpg[0]);
+                if (ut is { Length: > 0 }) File.WriteAllBytes(Path.Combine(ut, $"fdv-{mal.Id}-{(medBilde ? "m" : "u")}.jpg"), jpg);
+            }
+        }
+    }
+
     [Fact]
     public void LangTittelFaarMindreSkrift()
     {

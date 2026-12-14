@@ -103,6 +103,30 @@ public class PlukkBestillingTests : IDisposable
         Assert.Null(await new ArbeidsordrePlukklistePdf(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(9999));
     }
 
+    [Fact]
+    public async Task BeslagslisteSomTabellKanSkrivesUt()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var dor = new Dor { Dornummer = "009-1", ProsjektId = _prosjekt.Id, Etasje = "1", DorTil = "Sluse", Slagretning = "H" };
+        dor.Komponenter.Add(new DorKomponent { ComponentId = _las.Id, Antall = 1, LevertAv = LevertAv.Ld });
+        dor.Komponenter.Add(new DorKomponent { ComponentId = _sylinder.Id, Antall = 2 });
+        _db.Dorer.Add(dor);
+        await _db.SaveChangesAsync();
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"/>");
+        var service = new DorBeslagslistePdfService(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant());
+        var tabell = await service.GenerateAsync(_prosjekt.Id, null, tabell: true);
+        var kort = await service.GenerateAsync(_prosjekt.Id);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(tabell!, 0, 4));
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(kort!, 0, 4));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
+        {
+            using var side = File.Create(Path.Combine(ut, "beslag-tabell.png"));
+            PDFtoImage.Conversion.SavePng(side, tabell!, page: 0);
+        }
+    }
+
     private sealed class FastTenant : ITenantContext
     {
         public Tenant? Current => null;

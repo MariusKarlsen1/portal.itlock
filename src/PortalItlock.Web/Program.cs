@@ -1638,7 +1638,7 @@ app.MapGet("/tilbud/{id:int}/tripletex-csv", async (int id, ApplicationDbContext
     return Results.File(data, "text/csv", filnavn);
 }).RequireAuthorization();
 
-app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetrinn, HttpContext context, ApplicationDbContext db, DorBeslagslistePdfService beslagslisteService) =>
+app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetrinn, string? oppsett, HttpContext context, ApplicationDbContext db, DorBeslagslistePdfService beslagslisteService) =>
 {
     var prosjekt = await db.Prosjekter.FindAsync(id);
     if (prosjekt is null)
@@ -1646,7 +1646,7 @@ app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetr
         return Results.NotFound();
     }
 
-    var pdf = await beslagslisteService.GenerateAsync(id, byggetrinn);
+    var pdf = await beslagslisteService.GenerateAsync(id, byggetrinn, oppsett == "tabell");
     if (pdf is null)
     {
         return Results.NotFound();

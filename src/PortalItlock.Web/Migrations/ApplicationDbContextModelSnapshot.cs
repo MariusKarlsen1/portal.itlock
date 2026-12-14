@@ -6209,6 +6209,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<DateTime?>("BankgarantiTil")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("BeslagslisteTabell")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Byggkategori")
                         .HasColumnType("TEXT");
 

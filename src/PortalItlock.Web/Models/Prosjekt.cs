@@ -32,6 +32,9 @@ public class Prosjekt
     public string? Info { get; set; }
     public string? FdvForside { get; set; }
     public string? LasplanSystemnr { get; set; }
+
+    // Beslagslisten skrives ut som tabell (én rad per dør) i stedet for dørkort. Valgt sist på prosjektet.
+    public bool BeslagslisteTabell { get; set; }
     public string? LasplanProsjektnummer { get; set; }
     public string? LasplanUtarbeidetAv { get; set; }
     public bool LasplanLast { get; set; } = true;
