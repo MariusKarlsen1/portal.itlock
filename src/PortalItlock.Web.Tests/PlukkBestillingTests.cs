@@ -82,4 +82,39 @@ public class PlukkBestillingTests : IDisposable
         var mangler = await Svc().ManglerAsync(_prosjekt.Id, null, new Dictionary<int, int> { [_sylinder.Id] = 7 });
         Assert.Equal(2, mangler[_sylinder.Id]);
     }
+
+    [Fact]
+    public async Task PlukklistePaOrdrenKanSkrivesUt()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var tilbud = new Tilbud { ProsjektId = _prosjekt.Id, Tittel = "Nye låser" };
+        tilbud.Linjer.Add(new TilbudLinje { Navn = "Låskasse 565", ComponentId = _las.Id, Antall = 8, AntallPlukket = 3 });
+        _db.Tilbud.Add(tilbud);
+        await _db.SaveChangesAsync();
+        var ordre = new Arbeidsordre { Tittel = "Montering", ProsjektId = _prosjekt.Id, TilbudId = tilbud.Id };
+        ordre.Varer.Add(new ArbeidsordreVare { Navn = "Sylinder", ComponentId = _sylinder.Id, Antall = 2 });
+        _db.Arbeidsordre.Add(ordre);
+        await _db.SaveChangesAsync();
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"/>");
+        var pdf = await new ArbeidsordrePlukklistePdf(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(ordre.Id);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+        Assert.Null(await new ArbeidsordrePlukklistePdf(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(9999));
+    }
+
+    private sealed class FastTenant : ITenantContext
+    {
+        public Tenant? Current => null;
+    }
+
+    private sealed class TestMiljo(string webRoot) : Microsoft.AspNetCore.Hosting.IWebHostEnvironment
+    {
+        public string WebRootPath { get; set; } = webRoot;
+        public Microsoft.Extensions.FileProviders.IFileProvider WebRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+        public string ApplicationName { get; set; } = "Test";
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+        public string ContentRootPath { get; set; } = webRoot;
+        public string EnvironmentName { get; set; } = "Test";
+    }
 }

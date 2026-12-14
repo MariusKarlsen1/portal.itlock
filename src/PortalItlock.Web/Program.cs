@@ -180,6 +180,7 @@ builder.Services.AddScoped<KrediteringService>();
 builder.Services.AddScoped<ReservasjonService>();
 builder.Services.AddScoped<PlukkService>();
 builder.Services.AddScoped<PlukkBestilling>();
+builder.Services.AddScoped<ArbeidsordrePlukklistePdf>();
 builder.Services.AddScoped<ProsjektOkonomiService>();
 builder.Services.AddScoped<ProsjektOppfolgingService>();
 builder.Services.AddScoped<PrisKodeService>();
@@ -2315,6 +2316,21 @@ app.MapGet("/lasutskifting/{id:int}/pdf", async (int id, HttpContext context, La
 
     var disposisjon = new ContentDispositionHeaderValue("inline");
     disposisjon.SetHttpFileName($"Utskiftning-av-las-{id}.pdf");
+    context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
+    return Results.File(pdf, "application/pdf");
+}).RequireAuthorization();
+
+// Plukkliste for arbeidsordren (Dørbeslag → Skriv ut).
+app.MapGet("/arbeidsordre/{id:int}/plukkliste/pdf", async (int id, HttpContext context, ArbeidsordrePlukklistePdf service) =>
+{
+    var pdf = await service.GenerateAsync(id);
+    if (pdf is null)
+    {
+        return Results.NotFound();
+    }
+
+    var disposisjon = new ContentDispositionHeaderValue("inline");
+    disposisjon.SetHttpFileName($"Plukkliste-{id}.pdf");
     context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
