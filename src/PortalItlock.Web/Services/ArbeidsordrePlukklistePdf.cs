@@ -11,7 +11,7 @@ namespace PortalItlock.Web.Services;
 // en rute å krysse av i. Samme stil som plukklisten på prosjektet.
 public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo, ITenantContext tenantContext)
 {
-    private sealed record Linje(string Navn, string? Varenr, string? Hylle, int Antall, string Enhet, int Plukket);
+    private sealed record Linje(string Navn, string? Varenr, string? Hylle, int Antall, string Enhet, int Plukket, string? Hente = null);
 
     public async Task<byte[]?> GenerateAsync(int arbeidsordreId)
     {
@@ -47,8 +47,12 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                 .Where(p => ider.Contains(p.ComponentId) && p.Hylle != null && p.Hylle != "" && p.Lager!.Type == LagerType.Hovedlager)
                 .Select(p => new { p.ComponentId, p.Hylle }).ToListAsync())
             .GroupBy(p => p.ComponentId).ToDictionary(g => g.Key, g => g.First().Hylle!);
-        var rader = linjer.Select(x => x.ComponentId is { } c && hylle.TryGetValue(c, out var h) ? x.Linje with { Hylle = h } : x.Linje).ToList();
+        // Hentehylla: egen hylle på varen, ellers ordrens. Kolonnen vises bare når varene ligger på flere hyller.
+        var egne = await Hentehyller.HentAsync(db, ordre.Id);
+        var rader = linjer.Select(x => (x.ComponentId is { } c && hylle.TryGetValue(c, out var h) ? x.Linje with { Hylle = h } : x.Linje)
+            with { Hente = Hentehyller.For(egne, x.ComponentId, ordre.Hentehylle) }).ToList();
         var medHylle = rader.Any(r => r.Hylle is not null);
+        var medHente = rader.Select(r => r.Hente?.ToUpperInvariant()).Distinct().Count() > 1;
 
         var org = RapportProfil.Fra(tenantContext.Current);
         var prosjekt = ordre.ProsjektId is { } pid ? await db.Prosjekter.AsNoTracking().Where(p => p.Id == pid).Select(p => p.Navn).FirstOrDefaultAsync() : null;
@@ -83,6 +87,7 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                     {
                         c.ConstantColumn(22);
                         c.RelativeColumn(4.4f);
+                        if (medHente) c.RelativeColumn(1.1f);
                         if (medHylle) c.RelativeColumn(1.2f);
                         c.RelativeColumn(1f);
                         c.RelativeColumn(1f);
@@ -94,7 +99,8 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                     {
                         ListePdfStil.HodeTekst(h.Cell(), "#");
                         ListePdfStil.HodeTekst(h.Cell(), "Vare");
-                        if (medHylle) ListePdfStil.HodeTekst(h.Cell(), "Hylle");
+                        if (medHente) ListePdfStil.HodeTekst(h.Cell(), "Hentehylle");
+                        if (medHylle) ListePdfStil.HodeTekst(h.Cell(), "Lagerhylle");
                         ListePdfStil.HodeTekst(h.Cell(), "Antall", hoyre: true);
                         ListePdfStil.HodeTekst(h.Cell(), "Plukket", midt: true);
                         ListePdfStil.HodeTekst(h.Cell(), "Rest", midt: true);
@@ -106,6 +112,7 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                         var r = rader[n];
                         ListePdfStil.Rad(table.Cell(), false).Text((n + 1).ToString()).FontSize(8).FontColor(ListePdfStil.Mut);
                         ListePdfStil.Vare(ListePdfStil.Rad(table.Cell(), false), r.Navn, r.Varenr);
+                        if (medHente) ListePdfStil.Rad(table.Cell(), false).Text(r.Hente ?? "").FontSize(8.8f).Bold();
                         if (medHylle) ListePdfStil.Rad(table.Cell(), false).Text(r.Hylle ?? "").FontSize(8.5f);
                         ListePdfStil.Rad(table.Cell(), false).AlignRight().Text($"{r.Antall} {r.Enhet.ToLowerInvariant()}").FontSize(8.8f).Bold();
                         // Allerede plukket står med; ellers en strek å skrive på.
@@ -123,7 +130,7 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
                     }
 
                     ListePdfStil.SumRad(table.Cell()).Text("");
-                    ListePdfStil.SumRad(table.Cell().ColumnSpan(medHylle ? 2u : 1u)).Text("Totalt").Bold();
+                    ListePdfStil.SumRad(table.Cell().ColumnSpan(1u + (medHylle ? 1u : 0u) + (medHente ? 1u : 0u))).Text("Totalt").Bold();
                     ListePdfStil.SumRad(table.Cell()).AlignRight().Text($"{sum} stk").Bold();
                     ListePdfStil.SumRad(table.Cell()).AlignCenter().Text($"{rader.Sum(r => Math.Min(r.Plukket, r.Antall))}").Bold();
                     ListePdfStil.SumRad(table.Cell()).AlignCenter().Text($"{rader.Sum(r => Math.Max(0, r.Antall - r.Plukket))}").Bold();

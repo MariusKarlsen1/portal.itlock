@@ -829,7 +829,7 @@ else if (_ordre is not null)
                 {
                     <label for="db-hylle">Hentehylle</label>
                     <input id="db-hylle" @bind="_ordre.Hentehylle" @bind:after="LagreHylle" placeholder="F.eks. 4B" maxlength="40" />
-                    <small>Montøren ser hyllen i appen under Produkter.</small>
+                    <small>Standard for alle varene. Ligger en vare et annet sted, endre hylla på varen. Montøren ser hyllene i appen.</small>
                 }
                 else
                 {
@@ -941,6 +941,10 @@ else if (_ordre is not null)
                         <tr>
                             <th>Vare</th>
                             <th class="db-h">Antall</th>
+                            @if (VisVareHylle)
+                            {
+                                <th>Hylle</th>
+                            }
                             <th>@KlarOrd</th>
                             <th>Status</th>
                             <th></th>
@@ -955,7 +959,7 @@ else if (_ordre is not null)
                                 dbSisteGruppe = dbG.Nr;
                                 @if (!string.IsNullOrWhiteSpace(dbG.Navn))
                                 {
-                                    <tr @key="@($"g{dbG.Nr}")" class="db-grp"><td colspan="5">@dbG.Navn</td></tr>
+                                    <tr @key="@($"g{dbG.Nr}")" class="db-grp"><td colspan="@(VisVareHylle ? 6 : 5)">@dbG.Navn</td></tr>
                                 }
                             }
                             <tr @key="r.Nokkel" class="@(r.Plukket ? "ok" : "")">
@@ -976,6 +980,21 @@ else if (_ordre is not null)
                                         <b class="db-ant">@r.Antall @(r.Enhet ?? "stk")</b>
                                     }
                                 </td>
+                                @if (VisVareHylle)
+                                {
+                                    <td>
+                                        @if (r.ComponentId is { } hc && KanEndreOrdre)
+                                        {
+                                            var egen = _egneHyller.ContainsKey(hc);
+                                            <input class="db-vhylle @(egen ? "eg" : "")" value="@(egen ? _egneHyller[hc] : "")" placeholder="@(_ordre.Hentehylle ?? "–")" maxlength="40"
+                                                   aria-label="@($"Hylle for {r.Navn}")" @onchange="@(e => LagreVareHylle(hc, e.Value?.ToString()))" />
+                                        }
+                                        else
+                                        {
+                                            <span class="db-tom">@(Hentehyller.For(_egneHyller, r.ComponentId, _ordre.Hentehylle) ?? "–")</span>
+                                        }
+                                    </td>
+                                }
                                 <td>
                                     @if (r.FraBil)
                                     {
@@ -2383,6 +2402,20 @@ else if (_ordre is not null)
     }
 
     private bool _hylleRediger;
+
+    // Hentehylle per vare (komponent-id → hylle). Varer uten egen hylle ligger på ordrens.
+    private Dictionary<int, string> _egneHyller = [];
+    private bool VisVareHylle => !ErSalgsordre;
+
+    private async Task LagreVareHylle(int componentId, string? hylle)
+    {
+        if (_ordre is null || !KanEndreOrdre)
+        {
+            return;
+        }
+        await Hentehyller.LagreAsync(Db, _ordre.Id, componentId, hylle, _ordre.Hentehylle);
+        _egneHyller = await Hentehyller.HentAsync(Db, _ordre.Id);
+    }
     private bool VisHylle => _ordre is not null && (_ordre.Status is ArbeidsordreStatus.Pakket or ArbeidsordreStatus.KlarTilHenting || !string.IsNullOrWhiteSpace(_ordre.Hentehylle) || _hylleRediger);
 
     private async Task LagreHylle()
@@ -3695,6 +3728,7 @@ else if (_ordre is not null)
         }
 
         _opprinneligMontorId = _ordre.AnsvarligMontorId;
+        _egneHyller = await Hentehyller.HentAsync(Db, _ordre.Id);
         if (_ordre.ErDirektesalg)
         {
             _harTimer = false;

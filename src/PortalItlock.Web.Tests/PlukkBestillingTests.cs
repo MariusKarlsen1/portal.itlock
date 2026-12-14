@@ -109,6 +109,25 @@ public class PlukkBestillingTests : IDisposable
     }
 
     [Fact]
+    public async Task HentehyllePerVare_FolgerOrdrenNaarDenErLikEllerTom()
+    {
+        var ordre = new Arbeidsordre { Tittel = "Hylletest", Hentehylle = "4B" };
+        _db.Arbeidsordre.Add(ordre);
+        await _db.SaveChangesAsync();
+
+        await Hentehyller.LagreAsync(_db, ordre.Id, _las.Id, "7", ordre.Hentehylle);
+        await Hentehyller.LagreAsync(_db, ordre.Id, _sylinder.Id, "4b", ordre.Hentehylle);
+        var egne = await Hentehyller.HentAsync(_db, ordre.Id);
+
+        Assert.Equal("7", Hentehyller.For(egne, _las.Id, ordre.Hentehylle));
+        Assert.Equal("4B", Hentehyller.For(egne, _sylinder.Id, ordre.Hentehylle));
+        Assert.Single(egne);
+
+        await Hentehyller.LagreAsync(_db, ordre.Id, _las.Id, "", ordre.Hentehylle);
+        Assert.Empty(await Hentehyller.HentAsync(_db, ordre.Id));
+    }
+
+    [Fact]
     public async Task PlukklistePdfFolgerValgetIVis()
     {
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;

@@ -327,6 +327,30 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("Arbeidsordre");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.ArbeidsordreHylle", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ArbeidsordreId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ComponentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Hylle")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArbeidsordreId", "ComponentId");
+
+                    b.ToTable("ArbeidsordreHyller");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.ArbeidsordreKodeLinje", b =>
                 {
                     b.Property<int>("Id")
@@ -9559,6 +9583,17 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Prosjekt");
 
                     b.Navigation("Tilbud");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ArbeidsordreHylle", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Arbeidsordre", "Arbeidsordre")
+                        .WithMany()
+                        .HasForeignKey("ArbeidsordreId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Arbeidsordre");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.ArbeidsordreKodeLinje", b =>

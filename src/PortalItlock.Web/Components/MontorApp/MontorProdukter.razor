@@ -45,9 +45,21 @@
                 <span class="mpr-bar"><i style="width:@(tattUt * 100 / plan.Count)%"></i></span>
             </div>
         }
-        @if (!string.IsNullOrWhiteSpace(_ordre.Hentehylle))
+        @if (Hyller.Count == 1)
         {
-            <div class="mpr-hylle"><Icon Name="box" /><span>Varene ligger klare på <b>hylle @_ordre.Hentehylle</b></span></div>
+            <div class="mpr-hylle"><Icon Name="box" /><span>Varene ligger klare på <b>hylle @Hyller[0].Hylle</b></span></div>
+        }
+        else if (Hyller.Count > 1)
+        {
+            <div class="mpr-hylle mpr-hylle-fl">
+                <span class="mpr-hylle-t"><Icon Name="box" /><b>Varene ligger klare på @Hyller.Count hyller</b></span>
+                <span class="mpr-hylle-l">
+                    @foreach (var (h, n) in Hyller)
+                    {
+                        <span class="mpr-hylle-m">Hylle @h · @n @(n == 1 ? "vare" : "varer")</span>
+                    }
+                </span>
+            </div>
         }
         @if (_kanPlukke)
         {
@@ -413,6 +425,7 @@
             _kanPlukke = false;
         }
 
+        _hentehyller = await Hentehyller.HentAsync(Db, _ordre.Id);
         await SikreLagerAsync();
         if (_harLager)
         {
@@ -463,12 +476,21 @@
     private string Kilde(Rad r) => r.Vare?.FraLagerId is { } l ? "fra " + (l == _bil?.Id ? "bilen" : _lagerNavn.GetValueOrDefault(l) ?? "lageret") : "";
 
     private Dictionary<int, string> _hylle = [];
+    private Dictionary<int, string> _hentehyller = [];
+
+    private string? Hentehylle(Rad r) => _ordre is null ? null : Hentehyller.For(_hentehyller, r.Component?.Id, _ordre.Hentehylle);
+
+    // Hentehyllene varene på ordren ligger på, med antall varer på hver.
+    private List<(string Hylle, int Antall)> Hyller => _rader.Where(r => !r.Ekstra)
+        .Select(Hentehylle).OfType<string>()
+        .GroupBy(h => h, StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, g.Count())).OrderBy(g => g.Key).ToList();
 
     private string UnderTekst(Rad r)
     {
         var deler = new List<string>();
         if (r.Component?.Produktkode is { Length: > 0 } kode) deler.Add(kode);
-        if (!r.Plukket && r.Component is { } hc && _hylle.TryGetValue(hc.Id, out var hylle)) deler.Add($"Hylle {hylle}");
+        if (!r.Ekstra && Hyller.Count > 1 && Hentehylle(r) is { } hh) deler.Add($"Hentehylle {hh}");
+        if (!r.Plukket && r.Component is { } hc && _hylle.TryGetValue(hc.Id, out var hylle)) deler.Add($"Lagerhylle {hylle}");
         if (r.Ekstra) deler.Add(Kilde(r));
         else if (r.Plukket && r.PlukketDato is { } d) deler.Add($"Tatt ut {d:dd.MM HH:mm}");
         else if (_bil is not null && r.Component is { } c && _iBil.GetValueOrDefault(c.Id) > 0) deler.Add($"{_iBil[c.Id]} i bilen");

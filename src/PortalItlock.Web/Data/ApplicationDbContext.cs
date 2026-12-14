@@ -217,6 +217,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ServicerundeMedia> ServicerundeMedia => Set<ServicerundeMedia>();
     public DbSet<ArbeidsordreMedia> ArbeidsordreMedia => Set<ArbeidsordreMedia>();
     public DbSet<ArbeidsordreVare> ArbeidsordreVarer => Set<ArbeidsordreVare>();
+    public DbSet<ArbeidsordreHylle> ArbeidsordreHyller => Set<ArbeidsordreHylle>();
     public DbSet<OrdreKreditering> OrdreKrediteringer => Set<OrdreKreditering>();
     public DbSet<OrdreKrediteringLinje> OrdreKrediteringLinjer => Set<OrdreKrediteringLinje>();
     public DbSet<ArbeidsordreTilbud> ArbeidsordreTilbud => Set<ArbeidsordreTilbud>();
@@ -1459,6 +1460,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .WithMany(a => a.Media)
             .HasForeignKey(m => m.ArbeidsordreId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<ArbeidsordreHylle>(e =>
+        {
+            e.HasOne(h => h.Arbeidsordre).WithMany().HasForeignKey(h => h.ArbeidsordreId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(h => new { h.ArbeidsordreId, h.ComponentId });
+            e.Property(h => h.Hylle).HasMaxLength(40);
+        });
 
         modelBuilder.Entity<ArbeidsordreVare>()
             .HasOne(v => v.Arbeidsordre)
