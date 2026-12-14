@@ -96,7 +96,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
             var medRabatt = harRabatt && l.RabattProsent > 0 && l.PrisVeiledende is > 0;
             return new PdfLinje(
                 l.Component?.Produktkode ?? "", l.Navn,
-                string.Join(" · ", new[] { l.Component?.Overflate, l.Component?.Leverandor }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                l.Component?.Overflate?.Trim() ?? "",
                 $"{l.Antall}{(string.IsNullOrWhiteSpace(l.Enhet) || l.Enhet.Equals("stk", StringComparison.OrdinalIgnoreCase) ? "" : " " + l.Enhet)}",
                 medRabatt ? l.PrisVeiledende!.Value : l.Utpris, medRabatt ? l.RabattProsent : null, l.Utpris * l.Antall);
         }).ToList();
@@ -157,7 +157,7 @@ public class OrdrebekreftelsePdfService(ApplicationDbContext db, PdfLogo pdfLogo
         {
             var medRabatt = v.RabattProsent > 0 && v.Listepris is > 0;
             return new PdfLinje(v.Component?.Produktkode ?? "", v.Navn,
-                string.Join(" · ", new[] { v.Component?.Overflate, v.Component?.Leverandor }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                v.Component?.Overflate?.Trim() ?? "",
                 v.Antall.ToString(Kultur), medRabatt ? v.Listepris!.Value : v.Utpris, medRabatt ? v.RabattProsent : null, v.Utpris * v.Antall);
         }
         PdfLinje Arbeid(ArbeidsordreOkonomiBeregner.ArbeidLinje a) => new(a.Kode, a.Navn, null,
