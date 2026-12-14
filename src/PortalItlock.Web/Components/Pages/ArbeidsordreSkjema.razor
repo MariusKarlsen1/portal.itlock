@@ -25,6 +25,7 @@
 @inject PortalItlock.Web.Services.OkonomisystemService Okonomi
 @inject TilleggsmodulService Tilleggsmoduler
 @inject PlukkService PlukkSvc
+@inject PlukkBestilling PlukkBest
 @inject ReservasjonService ResSvc
 @inject LagerService LagerSvc
 @inject VisningPreferanseService VisningPref
@@ -801,7 +802,7 @@ else if (_ordre is not null)
             <span class="db-knapper">
                 @if (dbMangler > (ErSalgsordre ? 1 : 0) && ErAdminEllerPl && _harLager)
                 {
-                    <a class="db-lenke" href="/lager/innkjop"><Icon Name="receipt" />Bestill det som mangler</a>
+                    <button type="button" class="db-lenke" @onclick="ApneBestill"><Icon Name="receipt" />Bestill det som mangler</button>
                 }
                 @if (!_reserverAuto && KanEndreOrdre && dbRader.Count(r => !r.Plukket && VareStatus(r.ComponentId, false)?.Klasse == "ledig") > 1)
                 {
@@ -814,6 +815,39 @@ else if (_ordre is not null)
                 }
             </span>
         </div>
+
+        @if (_bestillListe is { } bl)
+        {
+            <div class="db-bestill" role="region" aria-label="Bestill det som mangler">
+                @if (bl.Count == 0)
+                {
+                    <p>Alt som mangler er allerede bestilt eller ligger i et utkast.</p>
+                    <div class="db-bestill-kn"><button type="button" class="db-knapp" @onclick="@(() => _bestillListe = null)">Lukk</button></div>
+                }
+                else
+                {
+                    <b>Bestill til denne ordren</b>
+                    <table>
+                        <thead><tr><th>Vare</th><th>Leverandør</th><th class="n">Antall</th></tr></thead>
+                        <tbody>
+                            @foreach (var b in bl)
+                            {
+                                <tr><td>@b.Navn<small>@b.Varenr</small></td><td>@b.Leverandor</td><td class="n">@b.Antall</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                    <p>Lager én innkjøpsordre per leverandør, merket med prosjektet og ordren. Den legges som utkast under Lager → Bestilling, så du kan se over før den sendes.</p>
+                    <div class="db-bestill-kn">
+                        <button type="button" class="db-knapp" @onclick="@(() => _bestillListe = null)">Avbryt</button>
+                        <button type="button" class="db-knapp db-knapp-p" @onclick="Bestill" disabled="@_bestiller">Lag innkjøpsordre</button>
+                    </div>
+                }
+            </div>
+        }
+        @if (_bestillMelding is { } bm)
+        {
+            <p class="db-bestill-ok" role="status">@bm <a href="/lager/innkjop">Til innkjøp →</a></p>
+        }
 
         @* D1 (arbeidsordre-forslag.html): søk og filter, varene i tabell med annenhver
            grå/hvit rad og bunnlinje med hvor mye som er plukket. *@
@@ -5019,6 +5053,57 @@ else if (_ordre is not null)
     private Dictionary<int, string> _hylle = [];
     private Dictionary<int, int> _ledig = [];
 
+    private Dictionary<int, int> _prosjektRest = [];
+    private Dictionary<int, int> _prosjektMangler = [];
+    private Dictionary<int, PlukkBestilling.Bestilt> _prosjektBestilt = [];
+
+    // Det som gjenstår å plukke per vare, for varer uten egen reservasjon på ordren.
+    private Dictionary<int, int> RestUtenReservasjon() =>
+        DorbeslagRader().Where(r => r.ComponentId is not null && !r.FraBil && !_res.ContainsKey(r.ComponentId.Value))
+            .GroupBy(r => r.ComponentId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(r => Math.Max(0, r.Antall - r.AntallPlukket)))
+            .Where(x => x.Value > 0).ToDictionary(x => x.Key, x => x.Value);
+
+    private sealed record BestillLinje(int ComponentId, string Navn, string? Varenr, string Leverandor, int Antall);
+    private List<BestillLinje>? _bestillListe;
+    private bool _bestiller;
+    private string? _bestillMelding;
+
+    // «Bestill det som mangler»: det som ikke er plukket, ikke dekkes av lageret
+    // og ikke er bestilt til prosjektet eller ordren fra før.
+    private async Task ApneBestill()
+    {
+        _bestillMelding = null;
+        var rest = DorbeslagRader().Where(r => r.ComponentId is not null && !r.FraBil)
+            .GroupBy(r => r.ComponentId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(r => Math.Max(0, r.Antall - r.AntallPlukket)));
+        var mangler = await PlukkBest.ManglerAsync(_ordre?.ProsjektId, Id, rest);
+        var ider = mangler.Keys.ToList();
+        var varer = await Db.Components.AsNoTracking().Where(c => ider.Contains(c.Id)).ToListAsync();
+        _bestillListe = varer.Select(c => new BestillLinje(c.Id, c.Navn, c.Produktkode, string.IsNullOrWhiteSpace(c.Leverandor) ? "Uten leverandør" : c.Leverandor!, mangler[c.Id]))
+            .OrderBy(b => b.Leverandor).ThenBy(b => b.Navn).ToList();
+    }
+
+    private async Task Bestill()
+    {
+        if (_bestillListe is not { Count: > 0 } liste || _bestiller)
+        {
+            return;
+        }
+        _bestiller = true;
+        try
+        {
+            var nye = await PlukkBest.BestillAsync(_ordre?.ProsjektId, Id, liste.ToDictionary(b => b.ComponentId, b => b.Antall), _naverendeBruker?.Navn);
+            _bestillListe = null;
+            _bestillMelding = $"{string.Join(", ", nye.Select(o => o.Visningsnummer))} er laget som utkast.";
+            await SikreVarerAsync();
+        }
+        finally
+        {
+            _bestiller = false;
+        }
+    }
+
     private static readonly InnkjopStatus[] AapneInnkjop =
         [InnkjopStatus.Sendt, InnkjopStatus.Bekreftet, InnkjopStatus.Avvik, InnkjopStatus.DelvisMottatt];
 
@@ -5050,6 +5135,10 @@ else if (_ordre is not null)
             .GroupBy(l => l.ComponentId)
             .ToDictionary(g => g.Key, g => { var l = g.OrderBy(x => x.Dato ?? DateTime.MaxValue).First(); return (l.Nummer, l.Dato); });
 
+        _prosjektRest = RestUtenReservasjon();
+        _prosjektMangler = _prosjektRest.Count == 0 ? [] : await PlukkBest.ManglerAsync(_ordre.ProsjektId, Id, _prosjektRest);
+        _prosjektBestilt = _prosjektRest.Count == 0 ? [] : await PlukkBest.BestiltAsync(_ordre.ProsjektId, Id);
+
         var satt = _res.Keys
             .Concat(_tilbudVarer.Where(l => l.ComponentId is not null).Select(l => l.ComponentId!.Value))
             .Concat(_ordre.Varer.Where(v => v.ComponentId is not null).Select(v => v.ComponentId!.Value))
@@ -5074,10 +5163,19 @@ else if (_ordre is not null)
 
         if (!_res.TryGetValue(cid, out var r))
         {
-            // Manuell reservasjon: vis om varen finnes, så den kan reserveres.
+            // Varer som reserveres på prosjektet (dørene): det som gjenstår regnes mot
+            // prosjektets reservasjon, lageret og det som er bestilt til prosjektet.
             if (_reserverAuto)
             {
-                return null;
+                if (_prosjektMangler.TryGetValue(cid, out var pm))
+                {
+                    return new($"{pm} må bestilles", "bestill");
+                }
+                if (_prosjektBestilt.TryGetValue(cid, out var pb))
+                {
+                    return new($"Bestilt {pb.Nummer}{(pb.Dato is { } pd ? $" · {pd:dd.MM}" : "")}", "bestilt");
+                }
+                return _prosjektRest.ContainsKey(cid) ? new(_hylle.TryGetValue(cid, out var ph) ? $"På lager · {ph}" : "På lager", "lager") : null;
             }
 
             return _ledig.GetValueOrDefault(cid) > 0
@@ -5553,6 +5651,8 @@ else if (_ordre is not null)
         }
 
         await Db.SaveChangesAsync();
+        // Prosjektets plukkliste teller det samme, så neste tilbud ikke plukkes eller bestilles på nytt.
+        await PlukkBestilling.EndrePlukketAsync(Db, _ordre?.ProsjektId, r.ComponentId, okning);
         if (okning > 0)
         {
             await TrekkUtUtenReservasjonAsync(r.ComponentId, okning, r.Linje?.Component ?? r.Vare?.Component);

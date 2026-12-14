@@ -11,6 +11,9 @@
 @inject LagretPdfService LagretPdfService
 @inject IJSRuntime JS
 @inject VisningPreferanseService VisningPref
+@inject PlukkBestilling PlukkBest
+@inject TilleggsmodulService Tilleggsmoduler
+@inject Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider Auth
 
 <PageTitle>Plukkliste - @(_prosjekt?.Navn)</PageTitle>
 
@@ -33,6 +36,10 @@ else
                 <h1>Plukkliste – @_prosjekt.Navn</h1>
             </div>
             <span class="pl-handl">
+                @if (_kanBestille && _rader.Any(r => _mangler.ContainsKey(r.Component.Id)))
+                {
+                    <button type="button" class="pl-kn" @onclick="ApneBestill"><Icon Name="receipt" />Bestill det som mangler (@_rader.Count(r => _mangler.ContainsKey(r.Component.Id)))</button>
+                }
                 @if (_rader.Count > 0)
                 {
                     <button type="button" class="pl-kn pl-kn-p" @onclick="GenererPdf"><Icon Name="file-text" />Last ned PDF</button>
@@ -40,9 +47,58 @@ else
                 <button type="button" class="pl-utvid" title="@(_full ? "Vanlig bredde" : "Utvid til hele vinduet")" @onclick="VekslFull"><Icon Name="@(_full ? "minimize" : "maximize")" /></button>
             </span>
         </div>
-        <p class="pl-hint">Alt beslag vi leverer på prosjektet. Fyll inn hvor mange som er plukket – trykk «Alt» når hele antallet er plukket.</p>
+        <p class="pl-hint">Beslaget vi leverer på prosjektet. Det som plukkes på arbeidsordrene, telles også her. Fyll inn hvor mange som er plukket – trykk «Alt» når hele antallet er plukket.</p>
 
-        @if (_byggetrinnListe.Count > 1)
+        @if (_tilbudListe.Count > 0)
+        {
+            <div class="pl-rad">
+                <label class="pl-lbl" for="pl-kilde">Vis</label>
+                <select id="pl-kilde" class="pl-velg" @bind="_kilde" @bind:after="LastRader">
+                    <option value="godkjente">Godkjente tilbud (@_tilbudListe.Count(t => t.Status == EndringsmeldingStatus.Godkjent))</option>
+                    <option value="alle">Alle tilbud (@_tilbudListe.Count)</option>
+                    @foreach (var t in _tilbudListe)
+                    {
+                        <option value="@($"t{t.Id}")">Tilbud @t.Nr – @t.Tittel (@t.StatusNavn.ToLowerInvariant())</option>
+                    }
+                    <option value="dorer">Alle dører på prosjektet</option>
+                </select>
+            </div>
+        }
+
+        @if (_bestillListe is { } bl)
+        {
+            <div class="pl-bestill" role="region" aria-label="Bestill det som mangler">
+                @if (bl.Count == 0)
+                {
+                    <p>Alt som mangler er allerede bestilt eller ligger i et utkast.</p>
+                    <div class="pl-bestill-kn"><button type="button" class="pl-kn" @onclick="@(() => _bestillListe = null)">Lukk</button></div>
+                }
+                else
+                {
+                    <b>Bestill til prosjektet</b>
+                    <table>
+                        <thead><tr><th>Vare</th><th>Leverandør</th><th class="pl-h">Antall</th></tr></thead>
+                        <tbody>
+                            @foreach (var b in bl)
+                            {
+                                <tr><td>@b.Navn<small>@b.Varenr</small></td><td>@b.Leverandor</td><td class="pl-h">@b.Antall</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                    <p>Lager én innkjøpsordre per leverandør, merket med prosjektet. Den legges som utkast under Lager → Bestilling, så du kan se over før den sendes.</p>
+                    <div class="pl-bestill-kn">
+                        <button type="button" class="pl-kn" @onclick="@(() => _bestillListe = null)">Avbryt</button>
+                        <button type="button" class="pl-kn pl-kn-p" @onclick="Bestill" disabled="@_bestiller">Lag innkjøpsordre</button>
+                    </div>
+                }
+            </div>
+        }
+        @if (_bestillMelding is { } bm)
+        {
+            <p class="pl-bestill-ok" role="status">@bm <a href="/lager/innkjop">Til innkjøp →</a></p>
+        }
+
+        @if (_kilde == "dorer" && _byggetrinnListe.Count > 1)
         {
             <div class="pl-rad">
                 <span class="pl-lbl">Byggetrinn</span>
@@ -56,7 +112,7 @@ else
 
         @if (_rader.Count == 0)
         {
-            <p class="list-empty">Ingen beslag levert av oss er registrert på prosjektets dører ennå.</p>
+            <p class="list-empty">@(_kilde == "dorer" ? "Ingen beslag levert av oss er registrert på prosjektets dører ennå." : "Ingen varer fra oss på tilbudene som er valgt.")</p>
         }
         else
         {
@@ -75,6 +131,10 @@ else
                         <tr>
                             <th>Vare</th>
                             <th>Leverandør</th>
+                            @if (_kilde != "dorer")
+                            {
+                                <th>Tilbud</th>
+                            }
                             <th class="pl-h">Antall</th>
                             <th class="pl-c">Plukket</th>
                             <th>Status</th>
@@ -87,6 +147,10 @@ else
                             <tr @key="rad.Linje.Id">
                                 <td><b>@rad.Component.Navn</b><small>@string.Join(" · ", new[] { rad.Component.Produktkode, rad.Component.Type?.Navn }.Where(x => !string.IsNullOrWhiteSpace(x)))</small></td>
                                 <td>@rad.Component.Leverandor</td>
+                                @if (_kilde != "dorer")
+                                {
+                                    <td class="pl-tilbud">@rad.Tilbud</td>
+                                }
                                 <td class="pl-h pl-tall-n">@rad.AntallTrengs @((rad.Component.Enhet ?? "stk").ToLowerInvariant())</td>
                                 <td class="pl-c">
                                     <span class="pl-plukk">
@@ -97,11 +161,23 @@ else
                                         </span>
                                         <button type="button" class="pl-alt @(r.Ferdig ? "pa" : "")" title="@(r.Ferdig ? "Nullstill" : "Alt er plukket")" @onclick="@(() => VekslAlt(r))"><Icon Name="check" />Alt</button>
                                     </span>
+                                    @if (r.PaArbeidsordre > 0)
+                                    {
+                                        <small class="pl-ao">@r.PaArbeidsordre plukket på arbeidsordre</small>
+                                    }
                                 </td>
                                 <td>
                                     @if (rad.Ferdig)
                                     {
                                         <span class="pl-pill pl-ok"><Icon Name="check" />Plukket</span>
+                                    }
+                                    else if (_mangler.TryGetValue(rad.Component.Id, out var mangler))
+                                    {
+                                        <span class="pl-pill pl-oransje">@mangler må bestilles</span>
+                                    }
+                                    else if (_bestilt.TryGetValue(rad.Component.Id, out var bestilt))
+                                    {
+                                        <span class="pl-pill pl-bla">Bestilt @bestilt.Nummer@(bestilt.Dato is { } bd ? $" · {bd:dd.MM}" : "")</span>
                                     }
                                     else if (rad.Linje.AntallPlukket > 0)
                                     {
@@ -116,7 +192,7 @@ else
                         }
                         @if (visRader.Count == 0)
                         {
-                            <tr><td colspan="5" class="pl-mut">Ingen treff.</td></tr>
+                            <tr><td colspan="@(_kilde == "dorer" ? 5 : 6)" class="pl-mut">Ingen treff.</td></tr>
                         }
                     </tbody>
                 </table>
@@ -180,6 +256,7 @@ else
     {
         r.Linje.AntallPlukket = Math.Clamp(r.Linje.AntallPlukket + endring, 0, r.AntallTrengs);
         await Db.SaveChangesAsync();
+        await LastStatus();
     }
 
     // «Alt»: hele antallet er plukket - trykk igjen for å nullstille.
@@ -187,6 +264,7 @@ else
     {
         r.Linje.AntallPlukket = r.Ferdig ? 0 : r.AntallTrengs;
         await Db.SaveChangesAsync();
+        await LastStatus();
     }
 
     private void GenererPdf()
@@ -269,6 +347,8 @@ else
         public required PlukklisteLinje Linje { get; set; }
         public required Component Component { get; set; }
         public int AntallTrengs { get; set; }
+        public string? Tilbud { get; set; }
+        public int PaArbeidsordre { get; set; }
         public bool Ferdig => Linje.AntallPlukket >= AntallTrengs;
     }
 
@@ -304,11 +384,69 @@ else
             .ToListAsync();
         _byggetrinnListe = ByggetrinnHelper.Sorter(byggetrinnFraPlantegninger).ToList();
         _lagredePdfer = await LagretPdfService.HentAsync("Plukkliste", Id);
+
+        // Tilbudene på prosjektet med varer fra oss. Avslåtte og ikke valgte er ikke med.
+        _tilbudListe = await Db.Tilbud.AsNoTracking()
+            .Where(t => t.ProsjektId == Id && t.Status != EndringsmeldingStatus.Avslatt && !t.IkkeValgt
+                && Db.TilbudLinjer.Any(l => l.TilbudId == t.Id && l.ComponentId != null && l.LevertAv == LevertAv.F && !l.ErGruppering))
+            .OrderBy(t => t.Id).ToListAsync();
+        _kilde ??= _tilbudListe.Any(t => t.Status == EndringsmeldingStatus.Godkjent) ? "godkjente" : "dorer";
+        var bruker = (await Auth.GetAuthenticationStateAsync()).User;
+        _kanBestille = (bruker.IsInRole("Admin") || bruker.IsInRole("Prosjektleder")) && await Tilleggsmoduler.HarAsync(TilleggsModuler.Lager);
         await LastRader();
+    }
+
+    private List<Tilbud> _tilbudListe = [];
+    // "godkjente", "alle", "t{id}" (ett tilbud) eller "dorer" (alle dørene, som før).
+    private string? _kilde;
+    private bool _kanBestille;
+    private Dictionary<int, int> _mangler = [];
+    private Dictionary<int, PlukkBestilling.Bestilt> _bestilt = [];
+
+    private sealed record BestillLinje(int ComponentId, string Navn, string? Varenr, string Leverandor, int Antall);
+    private List<BestillLinje>? _bestillListe;
+    private bool _bestiller;
+    private string? _bestillMelding;
+
+    private void ApneBestill()
+    {
+        _bestillMelding = null;
+        _bestillListe = _rader.Where(r => _mangler.ContainsKey(r.Component.Id))
+            .Select(r => new BestillLinje(r.Component.Id, r.Component.Navn, r.Component.Produktkode,
+                string.IsNullOrWhiteSpace(r.Component.Leverandor) ? "Uten leverandør" : r.Component.Leverandor!, _mangler[r.Component.Id]))
+            .OrderBy(b => b.Leverandor).ThenBy(b => b.Navn).ToList();
+    }
+
+    private async Task Bestill()
+    {
+        if (_bestillListe is not { Count: > 0 } liste || _bestiller)
+        {
+            return;
+        }
+        _bestiller = true;
+        try
+        {
+            var navn = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var bruker = navn is null ? null : await Db.Brukere.AsNoTracking().Where(b => b.Epost == navn).Select(b => b.Navn).FirstOrDefaultAsync();
+            var nye = await PlukkBest.BestillAsync(Id, null, liste.ToDictionary(b => b.ComponentId, b => b.Antall), bruker ?? navn);
+            _bestillListe = null;
+            _bestillMelding = $"{string.Join(", ", nye.Select(o => o.Visningsnummer))} er laget som utkast.";
+            await LastRader();
+        }
+        finally
+        {
+            _bestiller = false;
+        }
     }
 
     private async Task LastRader()
     {
+        if (_kilde is not null && _kilde != "dorer")
+        {
+            await LastFraTilbud();
+            return;
+        }
+
         var behov = await Db.DorKomponenter
             .Where(k => k.Dor!.ProsjektId == Id && k.LevertAv == LevertAv.F && !k.ErOpsjon && k.ComponentId != 0
                 && (_valgteByggetrinn.Count == 0 || (k.Dor!.Plantegning != null && _valgteByggetrinn.Contains(k.Dor!.Plantegning!.Byggetrinn))))
@@ -342,6 +480,87 @@ else
 
         await Db.SaveChangesAsync();
         _rader = rader;
+        await LastStatus();
+    }
+
+    // Varene fra tilbudene som er valgt, med tilbudsnumrene de står på.
+    private async Task LastFraTilbud()
+    {
+        var ider = _kilde switch
+        {
+            "godkjente" => _tilbudListe.Where(t => t.Status == EndringsmeldingStatus.Godkjent).Select(t => t.Id).ToList(),
+            "alle" => _tilbudListe.Select(t => t.Id).ToList(),
+            _ => _tilbudListe.Where(t => $"t{t.Id}" == _kilde).Select(t => t.Id).ToList()
+        };
+        var linjer = await Db.TilbudLinjer.AsNoTracking()
+            .Where(l => ider.Contains(l.TilbudId) && l.ComponentId != null && l.LevertAv == LevertAv.F && !l.ErGruppering && !l.Component!.ErForbruksvare)
+            .Include(l => l.Component).ThenInclude(c => c!.Type)
+            .ToListAsync();
+        var nr = _tilbudListe.ToDictionary(t => t.Id, t => t.Nr);
+        var gruppert = linjer.Where(l => l.Component is not null)
+            .GroupBy(l => l.ComponentId!.Value)
+            .Select(g => new
+            {
+                ComponentId = g.Key,
+                Component = g.First().Component!,
+                Antall = g.Sum(l => l.Antall),
+                Tilbud = string.Join(", ", g.Select(l => nr[l.TilbudId]).Distinct())
+            })
+            .Where(g => g.Antall > 0)
+            .OrderBy(g => g.Component.Type?.Navn).ThenBy(g => g.Component.Navn)
+            .ToList();
+
+        var eksisterende = await Db.PlukklisteLinjer.Where(p => p.ProsjektId == Id).ToListAsync();
+        var rader = new List<PlukklisteRad>();
+        foreach (var g in gruppert)
+        {
+            var linje = eksisterende.FirstOrDefault(l => l.ComponentId == g.ComponentId);
+            if (linje is null)
+            {
+                linje = new PlukklisteLinje { ProsjektId = Id, ComponentId = g.ComponentId };
+                Db.PlukklisteLinjer.Add(linje);
+            }
+            rader.Add(new PlukklisteRad { Linje = linje, Component = g.Component, AntallTrengs = g.Antall, Tilbud = g.Tilbud });
+        }
+
+        await Db.SaveChangesAsync();
+        _rader = rader;
+        await LastStatus();
+    }
+
+    // Plukket på arbeidsordrene, bestilt til prosjektet og hva som må bestilles.
+    private async Task LastStatus()
+    {
+        var ider = _rader.Select(r => r.Component.Id).ToList();
+        var aoIder = await Db.Arbeidsordre.AsNoTracking().Where(a => a.ProsjektId == Id).Select(a => new { a.Id, a.TilbudId }).ToListAsync();
+        var tilbudPaAo = aoIder.Where(a => a.TilbudId != null).Select(a => a.TilbudId!.Value)
+            .Concat(await Db.ArbeidsordreTilbud.AsNoTracking().Where(x => x.Arbeidsordre!.ProsjektId == Id).Select(x => x.TilbudId).ToListAsync())
+            .Distinct().ToList();
+        var paAo = (await Db.TilbudLinjer.AsNoTracking()
+                .Where(l => tilbudPaAo.Contains(l.TilbudId) && l.ComponentId != null && ider.Contains(l.ComponentId!.Value) && (l.Plukket || l.AntallPlukket > 0))
+                .Select(l => new { Cid = l.ComponentId!.Value, l.Plukket, l.Antall, l.AntallPlukket }).ToListAsync())
+            .Select(l => (l.Cid, Antall: PlukkBestilling.Plukket(l.Plukket, l.Antall, l.AntallPlukket)));
+        var aoListe = aoIder.Select(a => a.Id).ToList();
+        var paAoVarer = (await Db.ArbeidsordreVarer.AsNoTracking()
+                .Where(v => aoListe.Contains(v.ArbeidsordreId) && v.ComponentId != null && ider.Contains(v.ComponentId!.Value) && v.FraLagerId == null && (v.Plukket || v.AntallPlukket > 0))
+                .Select(v => new { Cid = v.ComponentId!.Value, v.Plukket, v.Antall, v.AntallPlukket }).ToListAsync())
+            .Select(v => (v.Cid, Antall: PlukkBestilling.Plukket(v.Plukket, v.Antall, v.AntallPlukket)));
+        var sum = paAo.Concat(paAoVarer).GroupBy(x => x.Cid).ToDictionary(g => g.Key, g => g.Sum(x => x.Antall));
+        foreach (var r in _rader)
+        {
+            r.PaArbeidsordre = sum.GetValueOrDefault(r.Component.Id);
+        }
+
+        if (!await Tilleggsmoduler.HarAsync(TilleggsModuler.Lager))
+        {
+            _mangler = [];
+            _bestilt = [];
+            return;
+        }
+        _bestilt = await PlukkBest.BestiltAsync(Id);
+        var rest = _rader.Where(r => !r.Ferdig).GroupBy(r => r.Component.Id)
+            .ToDictionary(g => g.Key, g => g.Sum(r => r.AntallTrengs - Math.Min(r.Linje.AntallPlukket, r.AntallTrengs)));
+        _mangler = await PlukkBest.ManglerAsync(Id, null, rest);
     }
 
     private async Task LagreLinje(PlukklisteLinje linje)

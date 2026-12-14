@@ -39,6 +39,8 @@ public class Innkjopsordre
 
     public int? ProsjektId { get; set; }
     public Prosjekt? Prosjekt { get; set; }
+    // Arbeidsordren varene ble bestilt til (Bestill det som mangler på ordren).
+    public int? ArbeidsordreId { get; set; }
 
     public InnkjopStatus Status { get; set; }
 

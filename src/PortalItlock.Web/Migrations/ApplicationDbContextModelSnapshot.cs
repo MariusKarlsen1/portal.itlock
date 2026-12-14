@@ -3415,6 +3415,9 @@ namespace PortalItlock.Web.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("ArbeidsordreId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("AvvikKommentar")
                         .HasColumnType("TEXT");
 
