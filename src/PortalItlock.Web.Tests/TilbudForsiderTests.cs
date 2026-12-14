@@ -220,6 +220,43 @@ public class TilbudForsiderTests
     }
 
     [Fact]
+    public void ForsideneKanBrukesPaServicerapport()
+    {
+        var logo = Logo();
+        var org = RapportProfil.Fra(new Tenant { Id = 1, Navn = "Testlås AS", ConnectionString = "" }, "#2F6B4F");
+        var ut = Environment.GetEnvironmentVariable("TPDF_UT");
+        using var bmp = new SkiaSharp.SKBitmap(1200, 800);
+        using (var c = new SkiaSharp.SKCanvas(bmp))
+        {
+            c.Clear(SkiaSharp.SKColor.Parse("#D9E4EF"));
+            using var m = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#7D8FA4") };
+            c.DrawRect(140, 230, 600, 400, m);
+            m.Color = SkiaSharp.SKColor.Parse("#62768E");
+            c.DrawRect(740, 140, 340, 490, m);
+            m.Color = SkiaSharp.SKColor.Parse("#B4BDC7");
+            c.DrawRect(0, 630, 1200, 170, m);
+        }
+        using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+        var bilde = img.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 85).ToArray();
+        foreach (var mal in TilbudForsider.Alle)
+        {
+            foreach (var medBilde in new[] { false, true })
+            {
+                var d = new ForsideInnhold(org, logo, "Servicerapport SR-2026-041", "Testbygget, blokk C", "Service 11.12.2026 · Testveien 10, 4611 Kristiansand",
+                    "Testkunde AS", ["v/ Kari Nordmann", "Testveien 2", "4611 Kristiansand"],
+                    "Ola Nordmann", ["900 00 001", "ola@testlas.test"],
+                    [("Utført", "11.12.2026"), ("Dører", "7 kontrollert"), ("Avvik", "2"), ("Neste", "Juni 2027")], medBilde ? bilde : null,
+                    "Kunde", "Om servicen", null, null, "Utført av");
+                var jpg = QuestPDF.Fluent.GenerateExtensions.GenerateImages(QuestPDF.Fluent.Document.Create(doc => TilbudForsider.Tegn(doc, mal, ForsideFarger.Lag("#2F6B4F", "lys"), d)),
+                    new QuestPDF.Infrastructure.ImageGenerationSettings { ImageFormat = QuestPDF.Infrastructure.ImageFormat.Jpeg, ImageCompressionQuality = QuestPDF.Infrastructure.ImageCompressionQuality.High, RasterDpi = 88 })
+                    .First();
+                Assert.Equal(0xFF, jpg[0]);
+                if (ut is { Length: > 0 }) File.WriteAllBytes(Path.Combine(ut, $"sr-{mal.Id}-{(medBilde ? "m" : "u")}.jpg"), jpg);
+            }
+        }
+    }
+
+    [Fact]
     public void LangTittelFaarMindreSkrift()
     {
         Assert.Equal(39, TilbudForsider.TittelStorrelse("Nye låser", 480, 100, 39));
