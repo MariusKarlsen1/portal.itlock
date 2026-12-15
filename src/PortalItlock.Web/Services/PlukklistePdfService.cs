@@ -60,7 +60,7 @@ public class PlukklistePdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITen
             .OrderBy(l => l.Navn)
             .ToList();
 
-    public async Task<byte[]?> GenerateAsync(int prosjektId, string? byggetrinn = null, string? kilde = null)
+    public async Task<byte[]?> GenerateAsync(int prosjektId, string? byggetrinn = null, string? kilde = null, string? baseUrl = null)
     {
         var prosjekt = await db.Prosjekter.FindAsync(prosjektId);
         if (prosjekt is null)
@@ -107,12 +107,13 @@ public class PlukklistePdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITen
 
                 page.Content().PaddingTop(12).Column(col =>
                 {
-                    ListePdfStil.Info(col,
-                        ("Kunde", kunde?.Navn ?? "–"),
+                    ListePdfStil.Fakta(col,
+                        ("Kunde", kunde?.Navn),
                         ("Prosjekt", $"P-{prosjekt.Id}"),
                         fraTilbud ? ("Utvalg", utvalg ?? "Tilbud") : ("Byggetrinn", byggetrinnTekst),
                         ("Utskrevet", DateTime.Now.ToString("dd.MM.yyyy")),
-                        ("Varer / stk", $"{gruppert.Count} varer · {sum} stk"));
+                        ("Varer", $"{gruppert.Count} varer · {sum} stk"));
+                    ListePdfStil.Qr(col, baseUrl is null ? null : $"{baseUrl}/app/prosjekt/{prosjekt.Id}", "Skann for å åpne prosjektet i appen");
 
                     col.Item().Table(table =>
                     {
@@ -129,43 +130,35 @@ public class PlukklistePdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITen
 
                         table.Header(h =>
                         {
-                            ListePdfStil.HodeTekst(h.Cell(), "#");
-                            ListePdfStil.HodeTekst(h.Cell(), "Vare");
-                            ListePdfStil.HodeTekst(h.Cell(), "Leverandør");
-                            ListePdfStil.HodeTekst(h.Cell(), "Antall", hoyre: true);
-                            ListePdfStil.HodeTekst(h.Cell(), "Plukket", midt: true);
-                            ListePdfStil.HodeTekst(h.Cell(), "Rest", midt: true);
-                            ListePdfStil.HodeTekst(h.Cell(), "OK", midt: true);
+                            ListePdfStil.HodeTynn(h.Cell(), "#");
+                            ListePdfStil.HodeTynn(h.Cell(), "Vare");
+                            ListePdfStil.HodeTynn(h.Cell(), "Leverandør");
+                            ListePdfStil.HodeTynn(h.Cell(), "Antall", hoyre: true);
+                            ListePdfStil.HodeTynn(h.Cell(), "Plukket", midt: true);
+                            ListePdfStil.HodeTynn(h.Cell(), "Rest", midt: true);
+                            ListePdfStil.HodeTynn(h.Cell(), "OK", midt: true);
                         });
 
                         for (var n = 0; n < gruppert.Count; n++)
                         {
                             var g = gruppert[n];
-                            const bool zebra = false; // ingen grå/hvite rader
                             var plukket = plukketPer.GetValueOrDefault(g.ComponentId);
-                            ListePdfStil.Rad(table.Cell(), zebra).Text((n + 1).ToString()).FontSize(8).FontColor(ListePdfStil.Mut);
-                            ListePdfStil.Vare(ListePdfStil.Rad(table.Cell(), zebra), g.Component.Navn, g.Component.Produktkode, g.Component.Type?.Navn);
-                            ListePdfStil.Rad(table.Cell(), zebra).Text(g.Component.Leverandor ?? "").FontSize(8.5f);
-                            ListePdfStil.Rad(table.Cell(), zebra).AlignRight().Text($"{g.Antall} {(g.Component.Enhet ?? "stk").ToLowerInvariant()}").FontSize(8.8f).Bold();
+                            ListePdfStil.RadTynn(table.Cell()).Text((n + 1).ToString()).FontSize(8).FontColor(ListePdfStil.Mut);
+                            ListePdfStil.Vare(ListePdfStil.RadTynn(table.Cell()), g.Component.Navn, g.Component.Produktkode, g.Component.Type?.Navn);
+                            ListePdfStil.RadTynn(table.Cell()).Text(g.Component.Leverandor ?? "").FontSize(8.5f);
+                            ListePdfStil.RadTynn(table.Cell()).AlignRight().Text($"{g.Antall} {(g.Component.Enhet ?? "stk").ToLowerInvariant()}").FontSize(8.8f).Bold();
                             // Allerede plukket står med; ellers en strek å skrive på.
                             if (plukket > 0)
                             {
-                                ListePdfStil.Rad(table.Cell(), zebra).AlignCenter().Text($"{Math.Min(plukket, g.Antall)}").FontSize(8.8f).Bold();
+                                ListePdfStil.RadTynn(table.Cell()).AlignCenter().Text($"{Math.Min(plukket, g.Antall)}").FontSize(8.8f).Bold();
                             }
                             else
                             {
-                                ListePdfStil.Rad(table.Cell(), zebra).AlignCenter().AlignBottom().Width(34).Height(11).BorderBottom(0.8f).BorderColor(Colors.Grey.Medium);
+                                ListePdfStil.RadTynn(table.Cell()).AlignCenter().AlignBottom().Width(34).Height(11).BorderBottom(0.8f).BorderColor(Colors.Grey.Medium);
                             }
-                            ListePdfStil.Rest(ListePdfStil.Rad(table.Cell(), zebra), Math.Max(0, g.Antall - plukket));
-                            ListePdfStil.OkRute(ListePdfStil.Rad(table.Cell(), zebra), plukket >= g.Antall);
+                            ListePdfStil.Rest(ListePdfStil.RadTynn(table.Cell()), Math.Max(0, g.Antall - plukket));
+                            ListePdfStil.OkRute(ListePdfStil.RadTynn(table.Cell()), plukket >= g.Antall);
                         }
-
-                        ListePdfStil.SumRad(table.Cell()).Text("");
-                        ListePdfStil.SumRad(table.Cell().ColumnSpan(2)).Text("Totalt").Bold();
-                        ListePdfStil.SumRad(table.Cell()).AlignRight().Text($"{sum} stk").Bold();
-                        ListePdfStil.SumRad(table.Cell()).AlignCenter().Text($"{gruppert.Sum(g => Math.Min(plukketPer.GetValueOrDefault(g.ComponentId), g.Antall))}").Bold();
-                        ListePdfStil.SumRad(table.Cell()).AlignCenter().Text($"{gruppert.Sum(g => Math.Max(0, g.Antall - plukketPer.GetValueOrDefault(g.ComponentId)))}").Bold();
-                        ListePdfStil.SumRad(table.Cell()).Text("");
                     });
 
                     col.Item().PaddingTop(26).ShowEntire().Row(row =>

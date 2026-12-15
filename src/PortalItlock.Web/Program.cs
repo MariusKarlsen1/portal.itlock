@@ -1667,7 +1667,7 @@ app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetr
 
 app.MapGet("/prosjekt/{id:int}/plukkliste/pdf", async (int id, string? byggetrinn, string? kilde, HttpContext context, ApplicationDbContext db, PlukklistePdfService plukklisteService) =>
 {
-    var pdf = await plukklisteService.GenerateAsync(id, byggetrinn, kilde);
+    var pdf = await plukklisteService.GenerateAsync(id, byggetrinn, kilde, $"{context.Request.Scheme}://{context.Request.Host}");
     if (pdf is null)
     {
         return Results.NotFound();
@@ -2324,7 +2324,7 @@ app.MapGet("/lasutskifting/{id:int}/pdf", async (int id, HttpContext context, La
 // Plukkliste for arbeidsordren (Dørbeslag → Skriv ut).
 app.MapGet("/arbeidsordre/{id:int}/plukkliste/pdf", async (int id, HttpContext context, ArbeidsordrePlukklistePdf service) =>
 {
-    var pdf = await service.GenerateAsync(id);
+    var pdf = await service.GenerateAsync(id, $"{context.Request.Scheme}://{context.Request.Host}");
     if (pdf is null)
     {
         return Results.NotFound();

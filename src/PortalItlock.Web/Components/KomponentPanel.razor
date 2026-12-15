@@ -161,6 +161,15 @@
                     <label class="sjekk-pille"><input type="checkbox" @bind="_entity.KreverBatterier" />Krever batterier</label>
                     <label class="sjekk-pille" title="Skruer, plugger, silikon o.l. – med på tilbudet, men ikke på plukklisten"><input type="checkbox" @bind="_entity.ErForbruksvare" />Forbruksvare – ikke på plukkliste</label>
                 </div>
+                @if (_entity.ILagerstyring)
+                {
+                    @* Hylla på hovedlageret: vises på plukklisten og i appen. Samme felt som i lagermodulen. *@
+                    <div class="lager-hylle">
+                        <label for="lager-hylle">Lagerhylle</label>
+                        <input id="lager-hylle" maxlength="40" placeholder="Hvor varen ligger, f.eks. A-03" @bind="_lagerhylle" />
+                        <small>Vises på plukklisten og i montørappen.</small>
+                    </div>
+                }
 
                 <div class="spec-underoverskrift">Dokumenter</div>
                 <div class="fil-grid" id="fil-rad">
@@ -487,6 +496,7 @@
 
     private Component? _entity;
     private bool _ingenPris;
+    private string? _lagerhylle;
     private List<ComponentType> _types = [];
     private List<Rabattgruppe> _rabattgrupper = [];
     private List<Inntektskonto> _inntektskontoer = [];
@@ -678,6 +688,10 @@
 
         _ingenPris = _entity.PrisNetto is null && _entity.PrisVeiledende is null;
         _nyttNavn = _entity.Navn;
+        var entId = _entity.Id;
+        _lagerhylle = await Db.VareLagerplasser.AsNoTracking()
+            .Where(p => p.ComponentId == entId && p.Lager!.Type == LagerType.Hovedlager && p.Lager.Aktiv)
+            .OrderBy(p => p.LagerId).Select(p => p.Hylle).FirstOrDefaultAsync();
         _types = await Db.ComponentTypes.OrderBy(t => t.Sortering).ThenBy(t => t.Navn).ToListAsync();
         _rabattgrupper = await Db.Rabattgrupper.Where(r => r.Aktiv).OrderBy(r => r.Leverandor).ThenBy(r => r.Kode).ToListAsync();
         _inntektskontoer = await Db.Inntektskontoer.OrderBy(k => k.Nummer).ToListAsync();
@@ -725,6 +739,10 @@
         _entity.PrisNetto = nyNetto;
         _entity.PrisVeiledende = nyVeil;
         _entity.Navn = _entity.Navn.Trim();
+        if (_entity.ILagerstyring)
+        {
+            await SettLagerhylleAsync();
+        }
 
         if (!await LagreTrygt())
         {
@@ -732,6 +750,34 @@
         }
         _melding = "Lagret.";
         await OnSaved.InvokeAsync();
+    }
+
+    // Lagerhylla lagres på hovedlageret (lages første gang, som i lagermodulen), sammen med resten av varekortet.
+    private async Task SettLagerhylleAsync()
+    {
+        var hylle = string.IsNullOrWhiteSpace(_lagerhylle) ? null : _lagerhylle.Trim().ToUpperInvariant();
+        var hoved = await Db.Lagre.OrderBy(l => l.Id).FirstOrDefaultAsync(l => l.Type == LagerType.Hovedlager && l.Aktiv);
+        if (hoved is null)
+        {
+            if (hylle is null)
+            {
+                return;
+            }
+            hoved = new Lager { Navn = "Hovedlager", Type = LagerType.Hovedlager };
+            Db.Lagre.Add(hoved);
+        }
+        var plass = hoved.Id == 0 ? null : await Db.VareLagerplasser.FirstOrDefaultAsync(p => p.ComponentId == _entity!.Id && p.LagerId == hoved.Id);
+        if (plass is null)
+        {
+            if (hylle is null)
+            {
+                return;
+            }
+            plass = new VareLagerplass { ComponentId = _entity!.Id, Lager = hoved };
+            Db.VareLagerplasser.Add(plass);
+        }
+        plass.Hylle = hylle;
+        _lagerhylle = hylle;
     }
 
     private async Task ToggleKomplett()

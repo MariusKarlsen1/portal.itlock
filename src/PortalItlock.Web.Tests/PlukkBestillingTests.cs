@@ -98,7 +98,7 @@ public class PlukkBestillingTests : IDisposable
 
         var webRoot = Directory.CreateTempSubdirectory().FullName;
         File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"/>");
-        var pdf = await new ArbeidsordrePlukklistePdf(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(ordre.Id);
+        var pdf = await new ArbeidsordrePlukklistePdf(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(ordre.Id, "https://test.invalid");
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
         if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
         {
@@ -152,8 +152,13 @@ public class PlukkBestillingTests : IDisposable
         Assert.Equal([(_sylinder.Id, 3)], ettTilbud.Select(b => (b.ComponentId, b.Antall)));
         Assert.Equal(2, (await service.HentBehovAsync(_prosjekt.Id, null, "alle")).Count);
         Assert.Equal(10, (await service.HentBehovAsync(_prosjekt.Id, null, null)).Sum(b => b.Antall));
-        var pdf = await service.GenerateAsync(_prosjekt.Id, null, "godkjente");
+        var pdf = await service.GenerateAsync(_prosjekt.Id, null, "godkjente", "https://test.invalid");
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf!, 0, 4));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
+        {
+            using var side = File.Create(Path.Combine(ut, "prosjekt-plukkliste.png"));
+            PDFtoImage.Conversion.SavePng(side, pdf!, page: 0);
+        }
     }
 
     [Fact]
@@ -177,6 +182,8 @@ public class PlukkBestillingTests : IDisposable
         {
             using var side = File.Create(Path.Combine(ut, "beslag-tabell.png"));
             PDFtoImage.Conversion.SavePng(side, tabell!, page: 0);
+            using var kortSide = File.Create(Path.Combine(ut, "beslag-kort.png"));
+            PDFtoImage.Conversion.SavePng(kortSide, kort!, page: 0);
         }
     }
 

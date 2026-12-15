@@ -114,6 +114,52 @@ public static class ListePdfStil
         });
     }
 
+    // ---- Plukkliste Q (plukkliste-pdf-forslag-3.html): tynne linjer, ingen grå flater ----
+
+    // Nøkkelinfo på én linje uten boks. Tomme felt vises ikke.
+    public static void Fakta(ColumnDescriptor col, params (string Etikett, string? Verdi)[] felter)
+    {
+        var vis = felter.Where(f => !string.IsNullOrWhiteSpace(f.Verdi) && f.Verdi != "–").ToList();
+        col.Item().PaddingBottom(10).Row(row =>
+        {
+            foreach (var (etikett, verdi) in vis)
+            {
+                row.AutoItem().PaddingRight(22).Column(c =>
+                {
+                    c.Item().Text(etikett.ToUpperInvariant()).FontSize(6.5f).FontColor(Mut).LetterSpacing(0.06f);
+                    c.Item().PaddingTop(1).Text(verdi!).FontSize(9).SemiBold();
+                });
+            }
+        });
+    }
+
+    // QR-kode som åpner ordren/prosjektet i montørappen.
+    public static void Qr(ColumnDescriptor col, string? lenke, string tekst)
+    {
+        if (lenke is null)
+        {
+            return;
+        }
+        col.Item().PaddingBottom(12).Row(row =>
+        {
+            row.ConstantItem(48).Height(48).Image(QrCodeService.GeneratePng(lenke, 8));
+            row.ConstantItem(10);
+            row.RelativeItem().AlignMiddle().Text(tekst).FontSize(9).SemiBold();
+        });
+    }
+
+    public static void HodeTynn(IContainer cell, string tekst, bool hoyre = false, bool midt = false)
+    {
+        var c = cell.BorderBottom(0.9f).BorderColor(Ink).PaddingVertical(4).PaddingHorizontal(5);
+        c = hoyre ? c.AlignRight() : midt ? c.AlignCenter() : c;
+        c.Text(tekst.ToUpperInvariant()).FontSize(6.8f).SemiBold().FontColor(Mut).LetterSpacing(0.05f);
+    }
+
+    public static IContainer RadTynn(IContainer cell) =>
+        cell.BorderBottom(0.5f).BorderColor(Linje).PaddingVertical(5).PaddingHorizontal(5).AlignMiddle();
+
+    public static IContainer SumTynn(IContainer cell) => cell.BorderTop(0.9f).BorderColor(Ink).PaddingVertical(5).PaddingHorizontal(5);
+
     public static IContainer SumRad(IContainer cell) => cell.Background(LysGra).PaddingVertical(5).PaddingHorizontal(6);
 
     public static string Levering(LevertAv levertAv) => levertAv switch
