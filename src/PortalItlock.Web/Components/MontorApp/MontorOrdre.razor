@@ -5,6 +5,7 @@
 @using PortalItlock.Web.Data
 @using PortalItlock.Web.Models
 @inject ApplicationDbContext Db
+@inject NavigationManager Nav
 
 <PageTitle>Ordre</PageTitle>
 
@@ -14,6 +15,10 @@
     <AppHode Ikon="tool" Sand="true" Tittel="Ordre" Under="@(_alle ? "Alle åpne arbeidsordre" : "Mine arbeidsordre")">
         <span class="ma-skille"></span>
         <a class="ma-ikonknapp" href="@($"/app/kart{(_alle ? "?alle=1" : "")}")" aria-label="Vis ordrene på kart"><Icon Name="map" /></a>
+        @if (_erAdmin)
+        {
+            <button type="button" class="ma-ikonknapp" @onclick="VisNy" aria-label="Ny arbeidsordre"><Icon Name="plus" /></button>
+        }
     </AppHode>
 
     <div class="ma-sok">
@@ -70,6 +75,95 @@
         }
     </div>
     <div class="ma-bunnlinje">@Liste.Count ordre</div>
+
+    @if (_visNy && _erAdmin)
+    {
+        <div class="ma-ark-bak" @onclick="@(() => _visNy = false)">
+            <div class="ma-ark" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Ny arbeidsordre">
+                <div class="ma-ark-handtak"></div>
+                <h2>Ny arbeidsordre</h2>
+                <label class="ma-felt"><b>Hva skal gjøres</b><input type="text" @bind="_nyTittel" @bind:event="oninput" placeholder="F.eks. Bytte låskasse" /></label>
+                <label class="ma-felt"><b>Kunde</b>
+                    <select @bind="_nyKundeId" @bind:after="KundeValgt">
+                        <option value="">Ingen kunde ennå</option>
+                        @foreach (var k in _kunder)
+                        {
+                            <option value="@k.Id">@k.Navn</option>
+                        }
+                    </select>
+                </label>
+                @if (_prosjekter.Count > 0)
+                {
+                    <label class="ma-felt"><b>Prosjekt (valgfritt)</b>
+                        <select @bind="_nyProsjektId">
+                            <option value="">Uten prosjekt</option>
+                            @foreach (var pr in _prosjekter)
+                            {
+                                <option value="@pr.Id">@pr.Navn</option>
+                            }
+                        </select>
+                    </label>
+                }
+                <label class="ma-felt"><b>Beskrivelse</b><textarea rows="4" @bind="_nyBeskrivelse" placeholder="Hva skal gjøres, hvor på bygget, hva må tas med …"></textarea></label>
+                <label class="ma-felt"><b>Adresse</b><input type="text" @bind="_nyAdresse" placeholder="F.eks. Storgata 5" /></label>
+                <div class="ma-to">
+                    <label class="ma-felt"><b>Postnr</b><input type="text" inputmode="numeric" maxlength="4" @bind="_nyPostnr" /></label>
+                    <label class="ma-felt"><b>Sted</b><input type="text" @bind="_nySted" /></label>
+                </div>
+                <label class="ma-felt"><b>Kontaktperson på stedet</b><input type="text" @bind="_nyKontakt" placeholder="Navn og telefon" /></label>
+                <div class="ma-to">
+                    <label class="ma-felt"><b>Dato</b><input type="date" @bind="_nyDato" /></label>
+                    <label class="ma-felt"><b>Klokkeslett</b><input type="time" @bind="_nyTid" /></label>
+                </div>
+                <div class="ma-to">
+                    <label class="ma-felt"><b>Estimerte timer</b><input type="number" inputmode="decimal" min="0" step="0.5" @bind="_nyTimer" /></label>
+                    <label class="ma-felt"><b>Ordretype</b>
+                        <select @bind="_nyType">
+                            <option value="">Ikke valgt</option>
+                            <option value="@ArbeidsordreType.Fastpris">Fastpris</option>
+                            <option value="@ArbeidsordreType.TidMedgatt">Tid medgått</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="ma-felt"><b>Prioritet</b>
+                    <select @bind="_nyPrioritet">
+                        @foreach (var pri in Enum.GetValues<ArbeidsordrePrioritet>())
+                        {
+                            <option value="@pri">@pri.Visningsnavn()</option>
+                        }
+                    </select>
+                </label>
+                <label class="ma-felt"><b>Jobbansvarlig</b>
+                    <select @bind="_nyAnsvarligId">
+                        <option value="">Ikke tildelt</option>
+                        @foreach (var m in _montorer)
+                        {
+                            <option value="@m.Id">@m.Navn@(m.Id == _brukerId ? " (meg)" : "")</option>
+                        }
+                    </select>
+                </label>
+                <div class="ma-felt"><b>Flere montører</b>
+                    <div class="ma-velg">
+                        @foreach (var m in _montorer.Where(m => m.Id != _nyAnsvarligId))
+                        {
+                            var mid = m.Id;
+                            <button type="button" class="@(_nyMontorer.Contains(mid) ? "pa" : "")" aria-pressed="@_nyMontorer.Contains(mid)"
+                                    @onclick="@(() => { if (!_nyMontorer.Remove(mid)) { _nyMontorer.Add(mid); } })">@m.Navn</button>
+                        }
+                    </div>
+                </div>
+                <label class="ma-felt"><b>Hentehylle (valgfritt)</b><input type="text" maxlength="40" @bind="_nyHylle" placeholder="F.eks. 4B" /></label>
+                @if (_feil is not null)
+                {
+                    <p class="ma-feil">@_feil</p>
+                }
+                <div class="ma-under">
+                    <button type="button" class="ma-knapp" @onclick="OpprettNy" disabled="@_lagrer"><Icon Name="plus" />Opprett og åpne</button>
+                    <button type="button" class="ma-knapp sek" @onclick="@(() => _visNy = false)">Avbryt</button>
+                </div>
+            </div>
+        </div>
+    }
 
     @if (_info is { } i)
     {
@@ -147,6 +241,131 @@
 
     private bool _lastet;
     private bool _alle;
+
+    // Ny arbeidsordre fra appen (bare admin), med det samme som på kontoret:
+    // kunde, prosjekt, beskrivelse, adresse, tid, type, prioritet og montører.
+    private bool _erAdmin;
+    private bool _visNy;
+    private bool _lagrer;
+    private string? _feil;
+    private int? _nyKundeId;
+    private int? _nyProsjektId;
+    private string _nyTittel = "";
+    private string? _nyBeskrivelse;
+    private string? _nyAdresse;
+    private string? _nyPostnr;
+    private string? _nySted;
+    private string? _nyKontakt;
+    private DateTime? _nyDato;
+    private TimeOnly? _nyTid;
+    private decimal? _nyTimer;
+    private ArbeidsordreType? _nyType;
+    private ArbeidsordrePrioritet _nyPrioritet = ArbeidsordrePrioritet.Normal;
+    private int? _nyAnsvarligId;
+    private HashSet<int> _nyMontorer = [];
+    private string? _nyHylle;
+    private List<Kunde> _kunder = [];
+    private List<(int Id, string Navn)> _prosjekter = [];
+    private List<(int Id, string Navn)> _montorer = [];
+
+    private async Task VisNy()
+    {
+        _nyKundeId = null; _nyProsjektId = null; _nyTittel = ""; _nyBeskrivelse = null;
+        _nyAdresse = null; _nyPostnr = null; _nySted = null; _nyKontakt = null;
+        _nyDato = null; _nyTid = null; _nyTimer = null; _nyType = null; _nyPrioritet = ArbeidsordrePrioritet.Normal;
+        _nyAnsvarligId = _brukerId > 0 ? _brukerId : null; _nyMontorer = []; _nyHylle = null;
+        _prosjekter = []; _feil = null;
+        if (_kunder.Count == 0)
+        {
+            _kunder = await Db.Kunder.AsNoTracking().Where(k => k.Navn != "").OrderBy(k => k.Navn)
+                .Select(k => new Kunde { Id = k.Id, Navn = k.Navn, Adresse = k.Adresse, Postnr = k.Postnr, Sted = k.Sted, Kontaktperson = k.Kontaktperson, Telefon = k.Telefon }).ToListAsync();
+            _montorer = (await Db.Brukere.AsNoTracking()
+                    .Where(m => m.Aktiv && m.SlettetDato == null && !m.ErSkjult
+                        && (m.Rolle == BrukerRolle.Admin || m.Rolle == BrukerRolle.Prosjektleder || m.Rolle == BrukerRolle.Montor))
+                    .OrderBy(m => m.Navn).Select(m => new { m.Id, m.Navn }).ToListAsync())
+                .Select(m => (m.Id, m.Navn)).ToList();
+        }
+        _visNy = true;
+    }
+
+    // Fyller adresse og kontakt fra kunden når feltene er tomme, og henter kundens prosjekter.
+    private async Task KundeValgt()
+    {
+        _nyProsjektId = null;
+        _prosjekter = [];
+        if (_kunder.FirstOrDefault(k => k.Id == _nyKundeId) is not { } k)
+        {
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_nyAdresse))
+        {
+            _nyAdresse = k.Adresse; _nyPostnr = k.Postnr; _nySted = k.Sted;
+        }
+        if (string.IsNullOrWhiteSpace(_nyKontakt))
+        {
+            _nyKontakt = string.Join(", ", new[] { k.Kontaktperson, k.Telefon }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        }
+        var kid = k.Id;
+        _prosjekter = (await Db.Prosjekter.AsNoTracking().Where(p => p.KundeId == kid).OrderBy(p => p.Navn)
+            .Select(p => new { p.Id, p.Navn }).ToListAsync()).Select(p => (p.Id, p.Navn)).ToList();
+    }
+
+    private static string? Tekst(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private async Task OpprettNy()
+    {
+        if (!_erAdmin || _lagrer)
+        {
+            return;
+        }
+        _lagrer = true;
+        try
+        {
+            var dato = _nyDato?.Date;
+            if (dato is not null && _nyTid is { } tid)
+            {
+                dato = dato.Value.Add(tid.ToTimeSpan());
+            }
+            var navn = _montorer.FirstOrDefault(m => m.Id == _brukerId).Navn;
+            var ordre = new Arbeidsordre
+            {
+                Tittel = Tekst(_nyTittel) ?? "Ny arbeidsordre",
+                Beskrivelse = Tekst(_nyBeskrivelse),
+                KundeId = _nyKundeId,
+                ProsjektId = _nyProsjektId,
+                Adresse = Tekst(_nyAdresse),
+                Postnr = Tekst(_nyPostnr),
+                Sted = Tekst(_nySted),
+                Kontaktperson = Tekst(_nyKontakt),
+                PlanlagtDato = dato,
+                EstimerteTimer = _nyTimer is > 0 ? _nyTimer : null,
+                Type = _nyType,
+                Prioritet = _nyPrioritet,
+                AnsvarligMontorId = _nyAnsvarligId,
+                Hentehylle = Tekst(_nyHylle)?.ToUpperInvariant(),
+                OpprettetAvBrukerId = _brukerId > 0 ? _brukerId : null,
+                OpprettetAvNavn = navn,
+                ErDirekte = true
+            };
+            foreach (var mid in _nyMontorer.Where(m => m != _nyAnsvarligId))
+            {
+                ordre.Montorer.Add(new ArbeidsordreMontor { BrukerId = mid });
+            }
+            Db.Arbeidsordre.Add(ordre);
+            await Db.SaveChangesAsync();
+            _visNy = false;
+            Nav.NavigateTo($"/app/ordre/{ordre.Id}");
+        }
+        catch (Exception ex)
+        {
+            _feil = "Kunne ikke opprette ordren: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            _lagrer = false;
+        }
+    }
+
     private string _sok = "";
     private string _grupper = "ingen";
     private string _sorter = "dato";
@@ -185,9 +404,14 @@
     protected override async Task OnInitializedAsync()
     {
         _alle = AlleQuery == 1;
-        if (AuthStateTask is not null && int.TryParse((await AuthStateTask).User.FindFirst("BrukerId")?.Value, out var id))
+        if (AuthStateTask is not null)
         {
-            _brukerId = id;
+            var bruker = (await AuthStateTask).User;
+            _erAdmin = bruker.IsInRole("Admin");
+            if (int.TryParse(bruker.FindFirst("BrukerId")?.Value, out var id))
+            {
+                _brukerId = id;
+            }
         }
 
         _ordre = await Db.Arbeidsordre.AsNoTracking().Include(a => a.Kunde).Include(a => a.Montorer).Include(a => a.Prosjekt).ThenInclude(p => p!.Kunde)
