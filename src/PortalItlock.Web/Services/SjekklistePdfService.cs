@@ -63,7 +63,7 @@ public class SjekklistePdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITen
                                 foreach (var p in punkter)
                                 {
                                     var underTekst = p.Fullfort && p.FullfortDato.HasValue
-                                        ? $"Fullført {p.FullfortDato.Value.ToString("dd.MM.yyyy HH:mm")}{(p.FullfortAvBruker is not null ? $" av {p.FullfortAvBruker.Navn}" : "")}"
+                                        ? $"Fullført {p.FullfortDato.Value.ToString("dd.MM.yyyy")}{(p.FullfortAvBruker is not null ? $" av {p.FullfortAvBruker.Navn}" : "")}"
                                         : null;
                                     PdfStil.SjekkRad(sjekkCol, p.Fullfort, p.Tekst, underTekst);
                                 }

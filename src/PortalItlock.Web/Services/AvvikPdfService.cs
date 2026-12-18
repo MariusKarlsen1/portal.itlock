@@ -109,7 +109,7 @@ public class AvvikPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantCo
                         {
                             inner.Item().PaddingTop(4).Background(PdfStil.Sand).Border(1).BorderColor(PdfStil.SandBorder).Padding(6)
                                 .Height(70).Width(200).Image(avvik.Signatur).FitArea();
-                            inner.Item().PaddingTop(3).Text($"{avvik.SignertAvNavn} - signert {avvik.SignertDato?.ToString("dd.MM.yyyy HH:mm")}").FontSize(8.5f).FontColor(Colors.Grey.Darken1);
+                            inner.Item().PaddingTop(3).Text($"{avvik.SignertAvNavn} - signert {avvik.SignertDato?.ToString("dd.MM.yyyy")}").FontSize(8.5f).FontColor(Colors.Grey.Darken1);
                         }
                         else
                         {

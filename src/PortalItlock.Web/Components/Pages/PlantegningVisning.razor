@@ -321,6 +321,17 @@ else if (_plantegning is not null)
                 <button type="button" class="@(_visPdfSkuff ? "edit-button-active" : "add-button")" @onclick="@(() => _visPdfSkuff = !_visPdfSkuff)">
                     PDF (@_lagredePdfer.Count)
                 </button>
+
+                @* Søk i tegningen: dører som passer (dørnr., Dør ID, rom) utheves, resten tones ned. *@
+                <label class="plan-sok @(SokAktivt ? "aktiv" : "")">
+                    <Icon Name="search" />
+                    <input type="search" value="@_dorSok" @oninput="@(e => _dorSok = e.Value?.ToString() ?? "")" placeholder="Søk i tegningen, f.eks. ID-14" aria-label="Søk etter dører i tegningen" />
+                    @if (SokAktivt)
+                    {
+                        <span class="plan-sok-treff">@SokTreff.Count @(SokTreff.Count == 1 ? "treff" : "treff")</span>
+                        <button type="button" class="plan-sok-tom" title="Tøm søket" aria-label="Tøm søket" @onclick="@(() => _dorSok = "")"><Icon Name="x" /></button>
+                    }
+                </label>
             </div>
 
             <div class="plan-legend-rad">
@@ -346,7 +357,7 @@ else if (_plantegning is not null)
                 <img src="@BildeUrl" alt="@_plantegning.Navn" class="plan-image" />
                 @foreach (var d in SynligeDorer)
                 {
-                    <div @key="d.Id" class="dor-marker @(_selectedDoor?.Id == d.Id ? "dor-marker-selected" : "")"
+                    <div @key="d.Id" class="dor-marker @(_selectedDoor?.Id == d.Id ? "dor-marker-selected" : "") @(SokAktivt ? (SokTreff.Contains(d.Id) ? "dor-marker-treff" : "dor-marker-dempet") : "")"
                          style="left:@(d.PosX!.Value.ToString(CultureInfo.InvariantCulture))%; top:@(d.PosY!.Value.ToString(CultureInfo.InvariantCulture))%;"
                          data-dorid="@d.Id">
                         @{ var forkortelser = FunksjonForkortelser(d); }
@@ -737,6 +748,45 @@ else if (_plantegning is not null)
 
     private HashSet<MontasjeStatus> _valgteStatus = [];
     private int AntallAktiveFiltre => _valgteFilterIds.Count + _valgteStatus.Count;
+
+    // ---------- Søk i tegningen ----------
+    // «ID-14» finner dører der dørnummer, Dør ID, dørtype, romnummer eller «dør til»
+    // inneholder ID-14 - uten å bry seg om bindestrek, mellomrom og store/små bokstaver.
+    // ID-14 treffer ikke ID-140.
+    private string _dorSok = "";
+    private bool SokAktivt => SokNorm(_dorSok).Length > 0;
+
+    private HashSet<int> SokTreff
+    {
+        get
+        {
+            var q = SokNorm(_dorSok);
+            return q.Length == 0 ? [] : SynligeDorer.Where(d => new[]
+                {
+                    d.Dornummer, d.Dortype, d.Romnr, d.DorTil,
+                    d.DorIdMalId is int m && _dorIdKoder.TryGetValue(m, out var kode) ? kode : null
+                }.Any(felt => SokPasser(felt, q))).Select(d => d.Id).ToHashSet();
+        }
+    }
+
+    private static string SokNorm(string? s) => new((s ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    private static bool SokPasser(string? felt, string q)
+    {
+        var f = SokNorm(felt);
+        for (var i = f.IndexOf(q, StringComparison.Ordinal); i >= 0; i = f.IndexOf(q, i + 1, StringComparison.Ordinal))
+        {
+            var slutt = i + q.Length;
+            var forSlutt = char.IsDigit(q[^1]) && slutt < f.Length && char.IsDigit(f[slutt]);
+            var forStart = char.IsDigit(q[0]) && i > 0 && char.IsDigit(f[i - 1]);
+            if (!forSlutt && !forStart)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private List<Dor> SynligeDorer => AntallAktiveFiltre == 0
         ? _dorer
