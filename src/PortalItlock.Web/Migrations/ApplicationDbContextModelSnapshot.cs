@@ -5167,6 +5167,67 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("MonteringLinjer");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.MontorKjop", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Antall")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ArbeidsordreId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ArbeidsordreVareId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("Behandlet")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BehandletAv")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("BrukerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BrukerNavn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Butikk")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ComponentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("KvitteringMediaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Pris")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("Registrert")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArbeidsordreId");
+
+                    b.HasIndex("ComponentId");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("MontorKjop");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.NedlastningsFil", b =>
                 {
                     b.Property<int>("Id")
@@ -10718,6 +10779,24 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Component");
 
                     b.Navigation("Prosjekt");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.MontorKjop", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Arbeidsordre", "Arbeidsordre")
+                        .WithMany()
+                        .HasForeignKey("ArbeidsordreId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PortalItlock.Web.Models.Component", "Component")
+                        .WithMany()
+                        .HasForeignKey("ComponentId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Arbeidsordre");
+
+                    b.Navigation("Component");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.NedlastningsFil", b =>

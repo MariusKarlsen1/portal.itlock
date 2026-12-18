@@ -190,7 +190,7 @@ public static class PortalModulRegister
             "Systemer, prosjektering og prosjekter",
             [
                 new LenkeGruppe("Moduler", [
-                    new Lenke("Prosjekt modul", "Prosjekter, dørpakker og systemregister samlet på ett sted", "prosjekteringmodul", "folder", ProsjekteringUndermoduler),
+                    new Lenke("Prosjekt modul", "Prosjekter, arbeidsordre og systemregister samlet på ett sted", "prosjekteringmodul", "folder", ProsjekteringUndermoduler),
                     new Lenke("Kunder", "Kunderegister, oppfølging, portaltilgang og tilvalg samlet på ett sted", "kundemodul", "users", KunderUndermoduler),
                     new Lenke("Drift", "Kart, kalender og fravær samlet på ett sted", "driftmodul", "map", DriftUndermoduler),
                     new Lenke("Forespørsler", "E-poster sendt til post@itlock.no", "foresporsler", "mail"),
@@ -231,7 +231,6 @@ public static class PortalModulRegister
                 new LenkeGruppe("Moduler", [
                     new Lenke("Prosjekter", "Dører, tegninger og status per prosjekt.", "prosjekter", "folder"),
                     new Lenke("Arbeidsordre", "Jobber, timer og status samlet.", "arbeidsordre", "check-circle"),
-                    new Lenke("Finn dørpakke", "Velg krav og få riktig dørpakke.", "finn-dorpakke", "box"),
                     new Lenke("Serviceavtaler", "Avtaler, servicerunder og årshjul.", "service", "clock", null, ModulTilgang.Alle),
                     new Lenke("Tilbud", "Gi pris på mindre jobber og service.", "tilbud-service", "receipt", null, ModulTilgang.FraProsjektleder),
                     // Kalkulatorene (ARX og StepLock) er tatt ut av modulmenyen 2026-11-25.
@@ -327,6 +326,8 @@ public static class PortalModulRegister
             [
                 new LenkeGruppe("Moduler", [
                     new Lenke("Oppsett og maler", "Dørpakker, krav, sjekklister, tilvalg og dokumenter samlet på ett sted", "oppsettmodul", "settings", OppsettUndermoduler, ModulTilgang.KunAdmin),
+                    // Flyttet hit fra «Prosjekt, service og tilbud» 2026-12-18.
+                    new Lenke("Finn dørpakke", "Velg krav og få riktig dørpakke.", "finn-dorpakke", "box", null, ModulTilgang.KunAdmin),
                     new Lenke("Komponenter og priser", "Komponentregister, prisimport, leverandører, rabattgrupper og produktgrupper samlet på ett sted", "komponentprismodul", "box", KomponentPrisUndermoduler, ModulTilgang.KunAdmin),
                     new Lenke("Brukere og kunder", "Brukere, kundetilgang og driftslisenser samlet på ett sted", "brukerkundemodul", "users", BrukerKundeUndermoduler, ModulTilgang.KunAdmin),
                     new Lenke("Rapporter", "Kunde-, produkt- og resultatrapport beregnet fra egne arbeidsordre", "rapportermodul", "receipt", RapporterUndermoduler, ModulTilgang.KunAdmin),

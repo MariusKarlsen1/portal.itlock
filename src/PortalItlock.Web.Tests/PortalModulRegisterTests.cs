@@ -58,6 +58,10 @@ public class PortalModulRegisterTests
     // Merk at "fravar" IKKE staar her: den ble bare fjernet som duplikat under
     // Brukere og kunder, og ligger fortsatt under Prosjekt, service og tilbud.
     // Tickets (2026-11-17) er slått av med Funksjonsbrytere.Tickets.
+    // Flyttet til Administrasjon (bare admin). Sidene virker fortsatt for de andre.
+    // Finn dørpakke: 2026-12-18.
+    private static readonly string[] FlyttetTilAdministrasjon = ["finn-dorpakke"];
+
     private static readonly string[] BevisstFjernet = ["nyheter", "notater", "hjemmesidetekster", "min-dag", "min-bil", "tickets", "ticket-kategorier"];
 
     [Theory]
@@ -69,7 +73,7 @@ public class PortalModulRegisterTests
         var gamle = GamleModulerFor(rolle);
         var nye = PortalModulRegister.BladLenkerFor(rolle, new HashSet<string> { TilleggsModuler.Ce, TilleggsModuler.Timer, TilleggsModuler.Okonomi }).Select(l => l.Href).ToHashSet();
 
-        var mistet = gamle.Except(nye).Except(BevisstFjernet).OrderBy(h => h).ToList();
+        var mistet = gamle.Except(nye).Except(BevisstFjernet).Except(rolle == BrukerRolle.Admin ? [] : FlyttetTilAdministrasjon).OrderBy(h => h).ToList();
         var nyeEkstra = nye.Except(gamle).Except(BevisstLagtTil[rolle]).OrderBy(h => h).ToList();
 
         Assert.True(mistet.Count == 0, $"{rolle} mistet tilgang til: {string.Join(", ", mistet)}");

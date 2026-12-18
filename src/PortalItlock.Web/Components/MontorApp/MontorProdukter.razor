@@ -12,6 +12,7 @@
 @inject PlukkService PlukkSvc
 @inject ReservasjonService ResSvc
 @inject TilleggsmodulService Tilleggsmoduler
+@inject MontorKjopService KjopSvc
 
 <PageTitle>Produkter</PageTitle>
 
@@ -68,6 +69,12 @@
                 <button type="button" class="ma-knapp sek" @onclick="ApneLeggTil"><Icon Name="plus" />Legg til vare</button>
             </div>
         }
+        @if (_kanKjope)
+        {
+            <div class="mpr-handling mpr-handling-en">
+                <button type="button" class="ma-knapp sek" @onclick="ApneKjop"><Icon Name="receipt" />Kjøpt selv</button>
+            </div>
+        }
         @if (_melding is not null)
         {
             <p class="ma-melding" role="status" style="margin:0.6rem 0.75rem 0">@_melding</p>
@@ -119,6 +126,20 @@
                         {
                             <span class="ma-merke gra">@rad.Antall stk</span>
                         }
+                    </div>
+                }
+            </div>
+        }
+        @if (_kjop.Count > 0)
+        {
+            <div class="mpr-gruppe"><span>Kjøpt selv</span><span>@_kjop.Sum(k => k.Antall) stk</span></div>
+            <div class="ma-liste">
+                @foreach (var k in _kjop)
+                {
+                    <div class="mpr-logg">
+                        <span class="mpr-logg-ik"><Icon Name="receipt" /></span>
+                        <span class="mpr-tekst"><b>@k.Antall × @k.Navn</b><small>@(k.Butikk ?? "Kjøpt selv") · @k.Registrert.ToString("dd.MM HH:mm")</small></span>
+                        <span class="ma-merke @(k.Status switch { MontorKjopStatus.Godkjent => "gronn", MontorKjopStatus.Avvist => "rod", _ => "gra" })">@(k.Status switch { MontorKjopStatus.Godkjent => "Godkjent", MontorKjopStatus.Avvist => "Avvist", _ => "Til godkjenning" })</span>
                     </div>
                 }
             </div>
@@ -256,6 +277,81 @@
         </div>
     }
 
+    @* Kjøpt selv: vare kjøpt i butikk på vei til jobben, med bilde av kvitteringen. *@
+    @if (_visKjop)
+    {
+        <div class="ma-ark-bak" @onclick="@(() => _visKjop = false)">
+            <div class="ma-ark mpr-ark-hoy" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Kjøpt selv">
+                <div class="ma-ark-handtak"></div>
+                <h2 style="margin-bottom:0.2rem">Kjøpt selv</h2>
+                <small class="mpr-dempet">Ta bilde av kvitteringen og skriv hva du kjøpte. Kontoret godkjenner, og varen føres på ordre @Id.</small>
+
+                <label class="mpr-kvittering @(_kvittering is null ? "" : "har")">
+                    @if (_kvitteringVisning is not null)
+                    {
+                        <img src="@_kvitteringVisning" alt="Kvittering" />
+                        <span>Ta nytt bilde</span>
+                    }
+                    else
+                    {
+                        <Icon Name="camera" />
+                        <span>Ta bilde av kvitteringen</span>
+                    }
+                    <InputFile OnChange="KvitteringValgt" accept="image/*" capture="environment" />
+                </label>
+
+                <div class="ma-felt">
+                    <label for="kjop-vare">Vare</label>
+                    <input id="kjop-vare" type="search" placeholder="Søk i vareregisteret, eller skriv hva det er" @bind="_kjopSok" @bind:event="oninput" @bind:after="SokKjopVare" autocomplete="off" />
+                </div>
+                @if (_kjopVare is { } valgtVare)
+                {
+                    <div class="mpr-forslag">
+                        @Bilde(valgtVare, false, false)
+                        <span class="mpr-tekst"><b>@valgtVare.Navn</b><small>@valgtVare.Produktkode</small></span>
+                        <button type="button" class="ma-ikonknapp" aria-label="Fjern" @onclick="@(() => { _kjopVare = null; _kjopSok = ""; })"><Icon Name="x" /></button>
+                    </div>
+                }
+                else if (_kjopTreff.Count > 0)
+                {
+                    <div class="mpr-liste mpr-liste-kort">
+                        @foreach (var c in _kjopTreff)
+                        {
+                            var vare = c;
+                            <button type="button" class="mpr-velg" @onclick="@(() => { _kjopVare = vare; _kjopSok = vare.Navn; _kjopTreff = []; })">
+                                @Bilde(vare, false, false)
+                                <span class="mpr-tekst"><b>@vare.Navn</b><small>@vare.Produktkode</small></span>
+                            </button>
+                        }
+                    </div>
+                }
+
+                <div class="mpr-linje"><b>Antall</b>
+                    <span class="mpr-stepper">
+                        <button type="button" aria-label="Færre" @onclick="@(() => _kjopAntall = Math.Max(1, _kjopAntall - 1))">−</button>
+                        <span>@_kjopAntall</span>
+                        <button type="button" aria-label="Flere" @onclick="@(() => _kjopAntall++)">+</button>
+                    </span>
+                </div>
+                <div class="ma-felt">
+                    <label for="kjop-belop">Beløp på kvitteringen (inkl. mva)</label>
+                    <input id="kjop-belop" type="text" inputmode="decimal" placeholder="F.eks. 459" @bind="_kjopBelop" />
+                </div>
+                <div class="ma-felt">
+                    <label for="kjop-butikk">Butikk</label>
+                    <input id="kjop-butikk" type="text" placeholder="F.eks. Låsgrossisten Sandnes" @bind="_kjopButikk" />
+                </div>
+                @if (_feil is not null)
+                {
+                    <p class="ma-feil" role="alert">@_feil</p>
+                }
+                <div class="ma-under">
+                    <button type="button" class="ma-knapp" disabled="@_lagrer" @onclick="LagreKjop"><Icon Name="check" />@(_lagrer ? "Sender …" : "Send til godkjenning")</button>
+                </div>
+            </div>
+        </div>
+    }
+
     @if (_visSkanner)
     {
         var blokkert = _skannFeil?.Contains("blokkert", StringComparison.OrdinalIgnoreCase) == true;
@@ -367,6 +463,122 @@
     private int _ltAntall = 1;
     private int? _ltMaks;
 
+    // Kjøpt selv
+    private bool _visKjop;
+    private bool _kanKjope;
+    private List<MontorKjop> _kjop = [];
+    private byte[]? _kvittering;
+    private string? _kvitteringType;
+    private string? _kvitteringNavn;
+    private string? _kvitteringVisning;
+    private string _kjopSok = "";
+    private List<Component> _kjopTreff = [];
+    private Component? _kjopVare;
+    private int _kjopAntall = 1;
+    private string? _kjopBelop;
+    private string? _kjopButikk;
+
+    private void ApneKjop()
+    {
+        _visKjop = true;
+        _feil = null;
+        _kvittering = null;
+        _kvitteringVisning = null;
+        _kjopSok = "";
+        _kjopTreff = [];
+        _kjopVare = null;
+        _kjopAntall = 1;
+        _kjopBelop = null;
+        _kjopButikk = null;
+    }
+
+    private async Task KvitteringValgt(InputFileChangeEventArgs e)
+    {
+        _feil = null;
+        try
+        {
+            // Bildet skaleres ned på telefonen, så opplastingen går fort også med dårlig dekning.
+            var fil = await e.File.RequestImageFileAsync("image/jpeg", 1600, 1600);
+            using var buffer = new MemoryStream();
+            await using (var strom = fil.OpenReadStream(maxAllowedSize: 15 * 1024 * 1024))
+            {
+                await strom.CopyToAsync(buffer);
+            }
+
+            _kvittering = buffer.ToArray();
+            _kvitteringType = "image/jpeg";
+            _kvitteringNavn = $"Kvittering {DateTime.Now:dd.MM.yyyy HH.mm}.jpg";
+            _kvitteringVisning = "data:image/jpeg;base64," + Convert.ToBase64String(_kvittering);
+        }
+        catch (Exception)
+        {
+            _feil = "Klarte ikke å lese bildet. Prøv igjen.";
+        }
+    }
+
+    private async Task SokKjopVare()
+    {
+        _kjopVare = null;
+        var s = _kjopSok.Trim();
+        if (s.Length < 2)
+        {
+            _kjopTreff = [];
+            return;
+        }
+
+        _kjopTreff = await Db.Components.AsNoTracking().Where(c => c.Aktiv)
+            .Where(c => c.Navn.Contains(s) || (c.Produktkode != null && c.Produktkode.Contains(s)) || (c.Gtin != null && c.Gtin == s))
+            .OrderBy(c => c.Navn).Take(6).ToListAsync();
+    }
+
+    private async Task LagreKjop()
+    {
+        var navn = _kjopVare?.Navn ?? _kjopSok.Trim();
+        if (string.IsNullOrWhiteSpace(navn))
+        {
+            _feil = "Skriv hva du kjøpte.";
+            return;
+        }
+
+        if (_kvittering is null)
+        {
+            _feil = "Ta bilde av kvitteringen først.";
+            return;
+        }
+
+        var tekst = (_kjopBelop ?? "").Replace(" ", "").Replace("kr", "", StringComparison.OrdinalIgnoreCase).Replace(',', '.');
+        if (!decimal.TryParse(tekst, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var belop) || belop < 0)
+        {
+            _feil = "Skriv beløpet som står på kvitteringen.";
+            return;
+        }
+
+        _lagrer = true;
+        _feil = null;
+        try
+        {
+            var media = new ArbeidsordreMedia { ArbeidsordreId = Id, Data = _kvittering, ContentType = _kvitteringType ?? "image/jpeg", Filnavn = _kvitteringNavn ?? "Kvittering.jpg" };
+            Db.ArbeidsordreMedia.Add(media);
+            await Db.SaveChangesAsync();
+            Db.Entry(media).State = EntityState.Detached;
+
+            // Beløpet på kvitteringen er inkl. mva - lagres som pris per stk eks. mva.
+            var prisPerStk = Math.Round(belop / 1.25m / _kjopAntall, 2);
+            await KjopSvc.RegistrerAsync(Id, _kjopVare?.Id, navn, _kjopAntall, prisPerStk, _kjopButikk, media.Id, _brukerId, _brukerNavn);
+            _visKjop = false;
+            _melding = $"{_kjopAntall} × {navn} er sendt til godkjenning.";
+            await LastKjopAsync();
+        }
+        finally
+        {
+            _lagrer = false;
+        }
+    }
+
+    private async Task LastKjopAsync() =>
+        _kjop = await Db.MontorKjop.AsNoTracking().Where(k => k.ArbeidsordreId == Id && k.Status != MontorKjopStatus.Godkjent)
+            .OrderByDescending(k => k.Registrert).ToListAsync();
+
     private bool _visSkanner;
     private bool _skannerSkalStarte;
     private string? _treff;
@@ -426,6 +638,8 @@
         }
 
         _hentehyller = await Hentehyller.HentAsync(Db, _ordre.Id);
+        _kanKjope = _brukerId > 0 && _ordre.Status is not (ArbeidsordreStatus.Ferdig or ArbeidsordreStatus.Fakturert);
+        await LastKjopAsync();
         await SikreLagerAsync();
         if (_harLager)
         {

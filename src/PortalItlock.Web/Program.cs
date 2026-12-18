@@ -180,6 +180,7 @@ builder.Services.AddScoped<LagerService>();
 builder.Services.AddScoped<KrediteringService>();
 builder.Services.AddScoped<ReservasjonService>();
 builder.Services.AddScoped<PlukkService>();
+builder.Services.AddScoped<MontorKjopService>();
 builder.Services.AddScoped<PlukkBestilling>();
 builder.Services.AddScoped<ArbeidsordrePlukklistePdf>();
 builder.Services.AddScoped<ProsjektOkonomiService>();

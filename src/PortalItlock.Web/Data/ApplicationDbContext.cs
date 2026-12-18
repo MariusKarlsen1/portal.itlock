@@ -185,6 +185,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<InnkjopsordreLinje> InnkjopsordreLinjer => Set<InnkjopsordreLinje>();
     public DbSet<InnkjopsordreFil> InnkjopsordreFiler => Set<InnkjopsordreFil>();
     public DbSet<LagerReservasjon> LagerReservasjoner => Set<LagerReservasjon>();
+    public DbSet<MontorKjop> MontorKjop => Set<MontorKjop>();
     public DbSet<LagerInnstillinger> LagerInnstillinger => Set<LagerInnstillinger>();
     public DbSet<OkonomiInnstillinger> OkonomiInnstillinger => Set<OkonomiInnstillinger>();
     public DbSet<SikkerhetInnstillinger> SikkerhetInnstillinger => Set<SikkerhetInnstillinger>();
@@ -846,6 +847,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasIndex(t => t.BrukerId).IsUnique();
             e.HasOne(t => t.Bruker).WithMany().HasForeignKey(t => t.BrukerId).OnDelete(DeleteBehavior.Cascade);
             e.Ignore(t => t.Timekost);
+        });
+        modelBuilder.Entity<MontorKjop>(e =>
+        {
+            e.HasIndex(k => k.ArbeidsordreId);
+            e.HasIndex(k => k.Status);
+            e.Property(k => k.Pris).HasPrecision(18, 2);
+            e.HasOne(k => k.Arbeidsordre).WithMany().HasForeignKey(k => k.ArbeidsordreId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(k => k.Component).WithMany().HasForeignKey(k => k.ComponentId).OnDelete(DeleteBehavior.SetNull);
         });
         modelBuilder.Entity<LagerReservasjon>(e =>
         {
