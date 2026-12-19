@@ -187,6 +187,33 @@ public class PlukkBestillingTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DorskjemaKanSkrivesUtForProsjektOgEnDor()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var dor = new Dor { Dornummer = "009-2", ProsjektId = _prosjekt.Id, Etasje = "1", DorTil = "Sluse", Slagretning = "H", Notater = "Tilkobles brannsignal." };
+        dor.Komponenter.Add(new DorKomponent { ComponentId = _las.Id, Antall = 1, LevertAv = LevertAv.Ld });
+        dor.Komponenter.Add(new DorKomponent { ComponentId = _sylinder.Id, Antall = 2 });
+        _db.Dorer.Add(dor);
+        await _db.SaveChangesAsync();
+
+        var service = new DorskjemaPdfService(_db, new FastTenant());
+        var alle = await service.GenerateAsync(_prosjekt.Id, "https://test.invalid");
+        var en = await service.GenerateAsync(_prosjekt.Id, "https://test.invalid", dorId: dor.Id);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(alle!, 0, 4));
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(en!, 0, 4));
+        Assert.Null(await service.GenerateAsync(_prosjekt.Id, "https://test.invalid", dorId: 999999));
+
+        var eksempel = DorskjemaPdfService.Lag("Testbygget", [DorskjemaEksempel.Dor()], RapportProfil.Fra(null), _ => "https://test.invalid/dor/1");
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
+        {
+            using var side = File.Create(Path.Combine(ut, "dorskjema-eksempel.png"));
+            PDFtoImage.Conversion.SavePng(side, eksempel, page: 0);
+            using var ekte = File.Create(Path.Combine(ut, "dorskjema-en.png"));
+            PDFtoImage.Conversion.SavePng(ekte, en!, page: 0);
+        }
+    }
+
     private sealed class FastTenant : ITenantContext
     {
         public Tenant? Current => null;

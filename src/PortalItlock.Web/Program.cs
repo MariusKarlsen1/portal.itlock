@@ -116,6 +116,7 @@ builder.Services.AddScoped<OrdrebekreftelsePdfService>();
 builder.Services.AddScoped<TimeoversiktService>();
 builder.Services.AddScoped<FdvPdfService>();
 builder.Services.AddScoped<DorBeslagslistePdfService>();
+builder.Services.AddScoped<DorskjemaPdfService>();
 builder.Services.AddScoped<PlukklistePdfService>();
 builder.Services.AddScoped<TicketRapportPdfService>();
 builder.Services.AddScoped<ProduktsammendragPdfService>();
@@ -1665,6 +1666,42 @@ app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetr
     context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
+
+// Dørskjema: én dør per side, for hele prosjektet (valgfritt byggetrinn) eller én dør.
+static IResult DorskjemaFil(HttpContext context, byte[] pdf, string navn)
+{
+    var filnavn = $"Dørskjema - {navn} - {DateTime.Now:dd.MM.yyyy}.pdf";
+    foreach (var ugyldig in Path.GetInvalidFileNameChars())
+    {
+        filnavn = filnavn.Replace(ugyldig, '-');
+    }
+    var disposisjon = new ContentDispositionHeaderValue("inline");
+    disposisjon.SetHttpFileName(filnavn);
+    context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
+    return Results.File(pdf, "application/pdf");
+}
+
+app.MapGet("/prosjekt/{id:int}/dorskjema/pdf", async (int id, string? byggetrinn, HttpContext context, ApplicationDbContext db, DorskjemaPdfService service) =>
+{
+    var prosjekt = await db.Prosjekter.FindAsync(id);
+    var pdf = prosjekt is null ? null : await service.GenerateAsync(id, $"{context.Request.Scheme}://{context.Request.Host}", byggetrinn);
+    return pdf is null ? Results.NotFound() : DorskjemaFil(context, pdf, prosjekt!.Navn);
+}).RequireAuthorization();
+
+app.MapGet("/dor/{id:int}/dorskjema.pdf", async (int id, HttpContext context, ApplicationDbContext db, DorskjemaPdfService service) =>
+{
+    var dor = await db.Dorer.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
+    var pdf = dor is null ? null : await service.GenerateAsync(dor.ProsjektId, $"{context.Request.Scheme}://{context.Request.Host}", dorId: id);
+    return pdf is null ? Results.NotFound() : DorskjemaFil(context, pdf, dor!.Dornummer);
+}).RequireAuthorization();
+
+// Forhåndsvisning under Maler → Dørskjema, med en eksempeldør og fargen som er valgt på siden.
+app.MapGet("/maler/dorskjema/eksempel.pdf", (string? farge, ITenantContext tenant) =>
+{
+    var org = RapportProfil.Fra(tenant.Current, string.IsNullOrWhiteSpace(farge) ? null : "#" + farge.TrimStart('#'));
+    var pdf = DorskjemaPdfService.Lag("Testbygget – bygg F", [DorskjemaEksempel.Dor()], org, _ => "https://eksempel.invalid/dor/1");
+    return Results.File(pdf, "application/pdf");
+}).RequireAuthorization(p => p.RequireRole("Admin"));
 
 app.MapGet("/prosjekt/{id:int}/plukkliste/pdf", async (int id, string? byggetrinn, string? kilde, HttpContext context, ApplicationDbContext db, PlukklistePdfService plukklisteService) =>
 {

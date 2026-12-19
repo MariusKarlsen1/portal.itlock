@@ -1,0 +1,118 @@
+@page "/maler/dorskjema"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject ITenantContext TenantCtx
+
+<PageTitle>Dørskjema - Full Kontroll</PageTitle>
+
+@* Organisasjonen velger mal og farge på dørskjemaet (én dør per side). Forhåndsvisningen er den
+   ekte PDF-en med en eksempeldør. Ingenting endres før man trykker Lagre. *@
+<a class="back-link" href="/maler"><Icon Name="arrow-left" />Til maler</a>
+
+<div class="ds">
+    <h1>Dørskjema</h1>
+    <p class="ds-under">Én dør per side med dørinfo, beslag og merknader. Lages fra beslagslisten på prosjektet eller fra dørsiden. Logo og firmanavn er deres egne.</p>
+
+    @if (_klar)
+    {
+        <div class="ds-kort">
+            <div class="ds-rad">
+                <b>Farge</b>
+                @foreach (var (navn, hex) in Farger)
+                {
+                    <button type="button" class="ds-farge @(Lik(hex, Farge) ? "pa" : "")" style="background:@hex" title="@navn" aria-label="@navn" aria-pressed="@(Lik(hex, Farge) ? "true" : "false")" @onclick="@(() => VelgFarge(hex))"></button>
+                }
+                <label class="ds-egen"><input type="color" value="@Farge.ToLowerInvariant()" @onchange="@(e => VelgFarge(e.Value?.ToString()))" />Egen farge</label>
+                @if (_farge is not null)
+                {
+                    <button type="button" class="ds-lenke" @onclick="@(() => VelgFarge(null))">Bruk fargen fra portalen</button>
+                }
+            </div>
+        </div>
+
+        <div class="ds-rut">
+            <div class="ds-mal valgt">
+                <iframe class="ds-bilde" src="@Url" title="Forhåndsvisning av dørskjema"></iframe>
+                <div class="ds-fot">
+                    <span><b>Ryddig</b><small>Fargestrek øverst, døra til venstre, beslag til høyre og merknader nederst.</small></span>
+                    <span class="ds-valgt">Valgt</span>
+                </div>
+            </div>
+        </div>
+
+        @if (Endret || _melding is not null)
+        {
+            <div class="ds-lagre" role="status">
+                @if (Endret)
+                {
+                    <span>Endringene er ikke lagret</span>
+                    <button type="button" class="ds-kn" @onclick="Angre">Angre</button>
+                    <button type="button" class="ds-kn p" @onclick="Lagre" disabled="@_lagrer">Lagre</button>
+                }
+                else
+                {
+                    <span class="ok">@_melding</span>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private static readonly (string Navn, string Hex)[] Farger =
+    [
+        ("Brun", "#835E41"), ("Blå", "#1F4E8C"), ("Lys blå", "#1B7FB8"), ("Petrol", "#17646B"), ("Grønn", "#2F6B4F"), ("Rød", "#A32A2A"),
+        ("Burgunder", "#6E2438"), ("Oransje", "#C9691E"), ("Gul", "#E0A91B"), ("Lilla", "#5B3E8A"), ("Grå", "#59636E"), ("Svart", "#1E2329")
+    ];
+
+    private bool _klar;
+    private bool _lagrer;
+    private string? _farge;
+    private string? _lagret;
+    private string? _melding;
+
+    private string Temafarge => OrganisasjonTema.FraId(TenantCtx.Current?.Tema).Primaer;
+    private string Farge => _farge ?? Temafarge;
+    private bool Endret => _farge != _lagret;
+    private string Url => $"/maler/dorskjema/eksempel.pdf?farge={Farge.TrimStart('#')}#toolbar=0&navpanes=0&view=FitH";
+
+    private static bool Lik(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var rad = await Db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync(o => o.Dokument == DorskjemaPdfService.Dokument);
+        _lagret = ForsideFarger.ErFarge(rad?.Farge) ? rad!.Farge : null;
+        _farge = _lagret;
+        _klar = true;
+    }
+
+    private void VelgFarge(string? hex)
+    {
+        _farge = ForsideFarger.ErFarge(hex) ? hex!.ToUpperInvariant() : null;
+        _melding = null;
+    }
+
+    private void Angre() => _farge = _lagret;
+
+    private async Task Lagre()
+    {
+        _lagrer = true;
+        var rad = await Db.TilbudForsideOppsett.FirstOrDefaultAsync(o => o.Dokument == DorskjemaPdfService.Dokument);
+        if (rad is null)
+        {
+            rad = new TilbudForsideOppsett { Dokument = DorskjemaPdfService.Dokument };
+            Db.TilbudForsideOppsett.Add(rad);
+        }
+        rad.Mal = "ryddig";
+        rad.Farge = _farge;
+        await Db.SaveChangesAsync();
+        _lagret = _farge;
+        _lagrer = false;
+        _melding = "Lagret. Brukes på alle nye dørskjema.";
+    }
+}
