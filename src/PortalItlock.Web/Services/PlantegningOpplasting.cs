@@ -12,7 +12,7 @@ public static class PlantegningOpplasting
 {
     public sealed record Resultat(Plantegning Plantegning, bool Revidert);
 
-    public sealed record LestTegning(byte[]? Data, string ContentType, string? Feil);
+    public sealed record LestTegning(byte[]? Data, string ContentType, string? Feil, byte[]? Pdf = null);
 
     // Leser en opplastet tegningsfil. PDF gjøres om til PNG (første side), bilder brukes som de er.
     public static async Task<LestTegning> LesAsync(Microsoft.AspNetCore.Components.Forms.IBrowserFile file)
@@ -40,7 +40,7 @@ public static class PlantegningOpplasting
             using var bitmap = PDFtoImage.Conversion.ToImage(raw, page: 0, options: new PDFtoImage.RenderOptions(Dpi: 200));
             using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
             using var encoded = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
-            return new LestTegning(encoded.ToArray(), "image/png", null);
+            return new LestTegning(encoded.ToArray(), "image/png", null, raw);
         }
         catch (Exception)
         {
@@ -85,7 +85,7 @@ public static class PlantegningOpplasting
     // revisjon, den nye lagres akkurat som den er, og dører og utstyr blir
     // stående (posisjonene er i prosent av tegningen).
     public static async Task NyRevisjonAsync(ApplicationDbContext db, Plantegning tegning,
-        string filnavn, string contentType, byte[] data)
+        string filnavn, string contentType, byte[] data, byte[]? pdf = null)
     {
         await db.Entry(tegning).Reference(p => p.Fil).LoadAsync();
         db.PlantegningRevisjoner.Add(new PlantegningRevisjon
@@ -103,10 +103,37 @@ public static class PlantegningOpplasting
         tegning.Revisjon++;
         tegning.RevidertDato = DateTime.UtcNow;
         await db.SaveChangesAsync();
+        await LagrePdfAsync(db, tegning.Id, pdf);
+    }
+
+    // Tar vare på PDF-en til «Finn dører». Ny revisjon uten PDF (bilde) fjerner den gamle,
+    // så dørene aldri leses fra en annen versjon enn den som vises.
+    public static async Task LagrePdfAsync(ApplicationDbContext db, int plantegningId, byte[]? pdf)
+    {
+        var rad = await db.PlantegningPdfer.FirstOrDefaultAsync(p => p.PlantegningId == plantegningId);
+        if (pdf is null || pdf.Length == 0)
+        {
+            if (rad is not null)
+            {
+                db.PlantegningPdfer.Remove(rad);
+                await db.SaveChangesAsync();
+            }
+            return;
+        }
+
+        if (rad is null)
+        {
+            db.PlantegningPdfer.Add(new PlantegningPdf { PlantegningId = plantegningId, Data = pdf });
+        }
+        else
+        {
+            rad.Data = pdf;
+        }
+        await db.SaveChangesAsync();
     }
 
     public static async Task<Resultat> LagreAsync(ApplicationDbContext db, int prosjektId, string navn,
-        string? byggetrinn, string filnavn, string contentType, byte[] data)
+        string? byggetrinn, string filnavn, string contentType, byte[] data, byte[]? pdf = null)
     {
         var rent = UtenKopiNummer(TekstReparasjon.Fiks(navn).Trim());
         var nokkel = Nokkel(rent);
@@ -117,7 +144,7 @@ public static class PlantegningOpplasting
 
         if (eksisterende is not null)
         {
-            await NyRevisjonAsync(db, eksisterende, filnavn, contentType, data);
+            await NyRevisjonAsync(db, eksisterende, filnavn, contentType, data, pdf);
             return new Resultat(eksisterende, true);
         }
 
@@ -132,6 +159,7 @@ public static class PlantegningOpplasting
         };
         db.Plantegninger.Add(ny);
         await db.SaveChangesAsync();
+        await LagrePdfAsync(db, ny.Id, pdf);
         return new Resultat(ny, false);
     }
 }

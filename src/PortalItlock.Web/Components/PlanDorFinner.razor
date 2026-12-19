@@ -12,7 +12,7 @@
     <div class="pdf-hode">
         <div>
             <h2 id="pdf-tittel">Finn dører på tegningen</h2>
-            <small>Velg PDF-en tegningen er laget fra. Portalen leser dørmerke (Dør ID og mål), høyre/venstre og rommet døren går til.</small>
+            <small>@(_fraLagret ? "Lest fra PDF-en tegningen ble lastet opp med: dørmerke (Dør ID og mål), høyre/venstre og rommet døren går til." : "Velg PDF-en tegningen er laget fra. Portalen leser dørmerke (Dør ID og mål), høyre/venstre og rommet døren går til. Den lagres, så neste gang holder det å trykke «Finn dører».")</small>
         </div>
         <button type="button" class="pdf-lukk" aria-label="Lukk" @onclick="@(() => OnLukk.InvokeAsync())"><Icon Name="x" /></button>
     </div>
@@ -143,6 +143,69 @@
     private string? _feil;
     private const long Maks = 60 * 1024 * 1024;
 
+    // Har tegningen PDF-en sin lagret (lastet opp etter at «Finn dører» kom), leses den med en gang.
+    protected override async Task OnInitializedAsync()
+    {
+        var pdf = await Db.PlantegningPdfer.AsNoTracking().Where(p => p.PlantegningId == Plantegning.Id).Select(p => p.Data).FirstOrDefaultAsync();
+        if (pdf is null)
+        {
+            return;
+        }
+        _fraLagret = true;
+        _leser = true;
+        try
+        {
+            await LesAsync(pdf);
+        }
+        catch (Exception ex)
+        {
+            _feil = $"Klarte ikke å lese PDF-en: {ex.Message}";
+        }
+        finally
+        {
+            _leser = false;
+        }
+    }
+
+    private bool _fraLagret;
+
+    private async Task LesAsync(byte[] data)
+    {
+        _maler = (await Db.DorIdMaler.Where(m => m.ProsjektId == Plantegning.ProsjektId).ToListAsync())
+            .GroupBy(m => DorTypeSkjemaLeser.Norm(m.Kode)).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var koder = _maler.Values.Select(m => m.Kode).ToList();
+        var funnet = await Task.Run(() => PlanDorLeser.Les(PdfPlan.LesSide(data), koder));
+        if (funnet.Count == 0)
+        {
+            _feil = "Fant ingen dører på tegningen. Er det en PDF rett fra tegneprogrammet (ikke skannet), med dørmerker som «ID21» og dørbuer?";
+            return;
+        }
+
+        var brukteNr = (await Db.Dorer.Where(d => d.ProsjektId == Plantegning.ProsjektId).Select(d => d.Dornummer).ToListAsync())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var lopenr = 1;
+        string NyttNr(string? romnr)
+        {
+            if (!string.IsNullOrWhiteSpace(romnr))
+            {
+                var kandidat = romnr.Trim();
+                for (var i = 2; brukteNr.Contains(kandidat); i++) kandidat = $"{romnr.Trim()}-{i}";
+                brukteNr.Add(kandidat);
+                return kandidat;
+            }
+            string nr;
+            do { nr = $"D-{lopenr++:000}"; } while (brukteNr.Contains(nr));
+            brukteNr.Add(nr);
+            return nr;
+        }
+
+        _rader = funnet.Select(f =>
+        {
+            var finnes = DorerPaTegningen.Any(d => d.PosX is double x && d.PosY is double y && Math.Abs(x - f.PosX) < 1.5 && Math.Abs(y - f.PosY) < 1.5);
+            return new Rad(f) { Finnes = finnes, Valgt = f.HarMerke && !finnes, Dornummer = NyttNr(f.RomNr) };
+        }).ToList();
+    }
+
     private async Task LesFil(InputFileChangeEventArgs e)
     {
         _feil = null;
@@ -157,39 +220,12 @@
             using var ms = new MemoryStream();
             await e.File.OpenReadStream(Maks).CopyToAsync(ms);
             var data = ms.ToArray();
-            _maler = (await Db.DorIdMaler.Where(m => m.ProsjektId == Plantegning.ProsjektId).ToListAsync())
-                .GroupBy(m => DorTypeSkjemaLeser.Norm(m.Kode)).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-            var koder = _maler.Values.Select(m => m.Kode).ToList();
-            var funnet = await Task.Run(() => PlanDorLeser.Les(PdfPlan.LesSide(data), koder));
-            if (funnet.Count == 0)
+            await LesAsync(data);
+            if (_rader is not null)
             {
-                _feil = "Fant ingen dører på tegningen. Er det en PDF rett fra tegneprogrammet (ikke skannet), med dørmerker som «ID21» og dørbuer?";
-                return;
+                // Ta vare på PDF-en, så neste gang holder det å trykke «Finn dører».
+                await PlantegningOpplasting.LagrePdfAsync(Db, Plantegning.Id, data);
             }
-
-            var brukteNr = (await Db.Dorer.Where(d => d.ProsjektId == Plantegning.ProsjektId).Select(d => d.Dornummer).ToListAsync())
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var lopenr = 1;
-            string NyttNr(string? romnr)
-            {
-                if (!string.IsNullOrWhiteSpace(romnr))
-                {
-                    var kandidat = romnr.Trim();
-                    for (var i = 2; brukteNr.Contains(kandidat); i++) kandidat = $"{romnr.Trim()}-{i}";
-                    brukteNr.Add(kandidat);
-                    return kandidat;
-                }
-                string nr;
-                do { nr = $"D-{lopenr++:000}"; } while (brukteNr.Contains(nr));
-                brukteNr.Add(nr);
-                return nr;
-            }
-
-            _rader = funnet.Select(f =>
-            {
-                var finnes = DorerPaTegningen.Any(d => d.PosX is double x && d.PosY is double y && Math.Abs(x - f.PosX) < 1.5 && Math.Abs(y - f.PosY) < 1.5);
-                return new Rad(f) { Finnes = finnes, Valgt = f.HarMerke && !finnes, Dornummer = NyttNr(f.RomNr) };
-            }).ToList();
         }
         catch (Exception ex)
         {

@@ -259,6 +259,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ComponentFdvDokument> ComponentFdvDokumenter => Set<ComponentFdvDokument>();
     public DbSet<ComponentMontasjebladDokument> ComponentMontasjebladDokumenter => Set<ComponentMontasjebladDokument>();
     public DbSet<ComponentDatabladDokument> ComponentDatabladDokumenter => Set<ComponentDatabladDokument>();
+    public DbSet<PlantegningPdf> PlantegningPdfer => Set<PlantegningPdf>();
 
     // Plantegningsfilen (PlantegningFil) deler rad med plantegningen og er
     // påkrevd - EF krever at den også er lastet når en plantegning slettes
@@ -988,6 +989,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<Plantegning>().Navigation(p => p.Fil).IsRequired();
         modelBuilder.Entity<PlantegningFil>().ToTable("Plantegninger");
         modelBuilder.Entity<Plantegning>().ToTable("Plantegninger");
+        modelBuilder.Entity<PlantegningPdf>().HasKey(p => p.PlantegningId);
+        modelBuilder.Entity<PlantegningPdf>()
+            .HasOne<Plantegning>()
+            .WithOne()
+            .HasForeignKey<PlantegningPdf>(p => p.PlantegningId)
+            .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ProsjektRevisjon>()
             .HasOne(r => r.Prosjekt)
             .WithMany()

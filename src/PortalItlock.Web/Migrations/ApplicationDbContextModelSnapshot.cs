@@ -6038,6 +6038,20 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("Plantegninger", (string)null);
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.PlantegningPdf", b =>
+                {
+                    b.Property<int>("PlantegningId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("PlantegningId");
+
+                    b.ToTable("PlantegningPdfer");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.PlantegningRevisjon", b =>
                 {
                     b.Property<int>("Id")
@@ -11048,6 +11062,15 @@ namespace PortalItlock.Web.Migrations
                     b.HasOne("PortalItlock.Web.Models.Plantegning", null)
                         .WithOne("Fil")
                         .HasForeignKey("PortalItlock.Web.Models.PlantegningFil", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.PlantegningPdf", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Plantegning", null)
+                        .WithOne()
+                        .HasForeignKey("PortalItlock.Web.Models.PlantegningPdf", "PlantegningId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
