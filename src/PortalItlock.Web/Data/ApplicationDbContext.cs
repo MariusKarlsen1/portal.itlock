@@ -689,9 +689,16 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     // E-postvarsler: arbeidsordre som får ny ansvarlig montør, og nye
     // forespørsler. Id-ene er ikke satt før lagring, så entitetene huskes og
     // leses etterpå. Mange ordre i én lagring (import) gir ingen varsler.
+    // Settes av DemodataService, så demodata aldri sender e-post eller varsler.
+    public bool UtenVarsler { get; set; }
+
     private List<(string Nokkel, object Entitet, int? BrukerId)> FinnVarsler()
     {
         var liste = new List<(string, object, int?)>();
+        if (UtenVarsler)
+        {
+            return liste;
+        }
         foreach (var e in ChangeTracker.Entries<Arbeidsordre>())
         {
             var montor = e.Entity.AnsvarligMontorId;

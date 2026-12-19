@@ -1447,6 +1447,39 @@ else
                     }
                 </section>
 
+            <section class="pod-card">
+                <h3 class="pod-h3">Demodata</h3>
+                <p class="pod-tom-tekst">Fyller organisasjonen med oppdiktede kunder, prosjekter med dører, tilbud i alle statuser, arbeidsordre fra ny til fakturert, timer, lager og bestillinger. Til demo og salg. Ingen e-post sendes, og ingenting går til Tripletex eller PowerOffice. Alt merkes «Demodata» og kan slettes igjen.</p>
+                @if (_demoBekreft is null)
+                {
+                    <div class="pod-knapperad">
+                        @if (_harDemodata)
+                        {
+                            <button type="button" class="pod-btn-ghost" disabled="@_demoJobber" @onclick="@(() => _demoBekreft = "slett")"><Icon Name="trash" /> Slett demodata</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="pod-btn-primary" disabled="@_demoJobber" @onclick="@(() => _demoBekreft = "fyll")"><Icon Name="plus" /> Fyll med demodata</button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="pod-bekreft">
+                        <b>@(_demoBekreft == "fyll" ? $"Fylle {_tenant.Navn} med demodata?" : $"Slette demodataene i {_tenant.Navn}?")</b>
+                        <span>@(_demoBekreft == "fyll" ? "Rundt 16 kunder, 28 prosjekter, 25 tilbud og 30 arbeidsordre legges til. Det som finnes fra før endres ikke." : "Bare det som er merket «Demodata» slettes. Annet i organisasjonen røres ikke.")</span>
+                        <div class="pod-knapperad">
+                            <button type="button" class="@(_demoBekreft == "fyll" ? "pod-btn-primary" : "pod-btn-slett")" disabled="@_demoJobber" @onclick="KjorDemodata">@(_demoJobber ? "Jobber..." : _demoBekreft == "fyll" ? "Fyll med demodata" : "Slett demodata")</button>
+                            <button type="button" class="pod-btn-ghost" disabled="@_demoJobber" @onclick="@(() => _demoBekreft = null)">Avbryt</button>
+                        </div>
+                    </div>
+                }
+                @if (!string.IsNullOrEmpty(_demoMelding))
+                {
+                    <p class="@(_demoFeil ? "pod-feilmelding" : "pod-tom-tekst")">@_demoMelding</p>
+                }
+            </section>
+
             @if (!_tenant.ErStandard)
             {
                 <section class="pod-card pod-faresone">
@@ -1550,6 +1583,11 @@ else
     [CascadingParameter] private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
 
     private Tenant? _tenant;
+    private bool _harDemodata;
+    private bool _demoJobber;
+    private bool _demoFeil;
+    private string? _demoBekreft;
+    private string? _demoMelding;
     private string _fane = "oversikt";
     private List<Bruker> _brukere = [];
     private List<TenantLisens> _lisenser = [];
@@ -1639,8 +1677,53 @@ else
         var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(_tenant.ConnectionString).Options;
         await using var db = new ApplicationDbContext(options);
         _brukere = await db.Brukere.Where(b => b.SlettetDato == null).OrderBy(b => !b.Aktiv).ThenBy(b => b.Navn).ToListAsync();
+        _harDemodata = await new DemodataService(db).HarDemodataAsync();
         _invitert = (await db.BrukerPasswordResetTokener.AsNoTracking().Where(t => !t.Brukt).Select(t => new { t.BrukerId, t.OpprettetDato }).ToListAsync())
             .GroupBy(t => t.BrukerId).ToDictionary(g => g.Key, g => g.Max(t => t.OpprettetDato));
+    }
+
+    // Fyller eller sletter demodata i organisasjonens egen database (DemodataService).
+    private async Task KjorDemodata()
+    {
+        if (_tenant is null || _demoBekreft is null)
+        {
+            return;
+        }
+
+        _demoJobber = true;
+        _demoMelding = null;
+        _demoFeil = false;
+        StateHasChanged();
+        try
+        {
+            var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(_tenant.ConnectionString).Options;
+            await using var db = new ApplicationDbContext(options);
+            var svc = new DemodataService(db);
+            if (_demoBekreft == "fyll")
+            {
+                var r = await svc.FyllAsync();
+                _demoMelding = $"Lagt til {r.Kunder} kunder, {r.Prosjekter} prosjekter, {r.Tilbud} tilbud, {r.Arbeidsordre} arbeidsordre, {r.Timer} timeføringer og {r.Bestillinger} bestillinger.";
+                await AbonnementSvc.LoggAsync(_tenant.Id, "Demodata lagt til", "plus", _plattformBruker);
+            }
+            else
+            {
+                await svc.SlettAsync();
+                _demoMelding = "Demodataene er slettet.";
+                await AbonnementSvc.LoggAsync(_tenant.Id, "Demodata slettet", "trash", _plattformBruker);
+            }
+        }
+        catch (Exception ex)
+        {
+            _demoFeil = true;
+            _demoMelding = $"Det gikk ikke: {ex.Message}";
+        }
+        finally
+        {
+            _demoJobber = false;
+            _demoBekreft = null;
+        }
+
+        await LastBrukereAsync();
     }
 
     // ---------- Abonnement, fakturaer, notater og status ----------
