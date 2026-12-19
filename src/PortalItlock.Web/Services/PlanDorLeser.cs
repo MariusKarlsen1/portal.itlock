@@ -43,6 +43,12 @@ public static partial class PlanDorLeser
     [GeneratedRegex(@"^([A-ZÆØÅ]{1,3}[-.]?\d{2,4}[A-Z]?|\d{3,4}|\d{1,2}\.\d{2,3})$")]
     private static partial Regex NummerRegex();
 
+    [GeneratedRegex(@"^\d{2,4}[A-Z]?$")]
+    private static partial Regex RomTallRegex();
+
+    // Tusentall som går opp i 50 (2400, 5000) er nesten alltid mål eller typebetegnelser, ikke dørnummer.
+    private static bool ErRundtMaal(string t) => t.Length == 4 && int.TryParse(t, out var n) && n >= 1000 && n % 50 == 0;
+
     private static bool ErArealEnhet(string t) => t is "m²" or "m2" or "m2." or "m²." or "SQM" or "sqm" or "M2";
 
     private static (int B, int H)? Maal(string t)
@@ -224,14 +230,20 @@ public static partial class PlanDorLeser
             var erAreal = (t.EndsWith("m²") || t.EndsWith("m2")) && ArealRegex().IsMatch(t);
             if (!erAreal && ArealRegex().IsMatch(t))
             {
-                erAreal = side.Ord.Any(x => ErArealEnhet(x.Tekst.Trim()) && P.Avst(x.Midt, o.Midt) < o.Storrelse * 4);
+                // enheten står på samme linje, rett etter tallet («8,2 m²»)
+                erAreal = side.Ord.Any(x => ErArealEnhet(x.Tekst.Trim()) && Math.Abs(x.Midt.Y - o.Midt.Y) < o.Storrelse * 0.6 && Math.Abs(x.Midt.X - o.Midt.X) < o.Storrelse * 4);
             }
             if (!erAreal || t.Contains('x')) continue;
             var radius = o.Storrelse * 6;
             var naer = side.Ord.Where(x => x != o && !brukt.Contains(x) && P.Avst(x.Midt, o.Midt) < radius).OrderBy(x => P.Avst(x.Midt, o.Midt)).ToList();
             var navn = naer.FirstOrDefault(x => NavnRegex().IsMatch(x.Tekst) && !HarTall().IsMatch(x.Tekst) && x.Tekst is not ("m²" or "m2") && !KodeRegex().IsMatch(x.Tekst));
+            // Romnummer: «U101», «2.104» eller bare tall («300») - men ikke et areal (tall med m² ved siden).
+            bool ErArealTall(Ord x) => side.Ord.Any(y => ErArealEnhet(y.Tekst.Trim()) && Math.Abs(y.Midt.Y - x.Midt.Y) < x.Storrelse * 0.6 && Math.Abs(y.Midt.X - x.Midt.X) < x.Storrelse * 4);
+            // Rent tall må stå i selve romstempelet: rett over/under arealet, ikke et mål et stykke unna.
+            bool IStempel(Ord x) => Math.Abs(x.Midt.X - o.Midt.X) < o.Storrelse * 3 && Math.Abs(x.Midt.Y - o.Midt.Y) < o.Storrelse * 4;
             var nr = naer.FirstOrDefault(x => HarTall().IsMatch(x.Tekst) && x.Tekst.Any(char.IsLetter) && !KodeRegex().IsMatch(x.Tekst) && Maal(x.Tekst) is null && !ArealRegex().IsMatch(x.Tekst)
-                && !x.Tekst.Trim().EndsWith("mm", StringComparison.OrdinalIgnoreCase) && x.Tekst.Trim() is not ("A0" or "A1" or "A2" or "A3" or "A4"));
+                && !x.Tekst.Trim().EndsWith("mm", StringComparison.OrdinalIgnoreCase) && x.Tekst.Trim() is not ("A0" or "A1" or "A2" or "A3" or "A4"))
+                ?? naer.FirstOrDefault(x => RomTallRegex().IsMatch(x.Tekst.Trim()) && IStempel(x) && !ErArealTall(x) && !ErRundtMaal(x.Tekst.Trim()));
             if (navn is null && nr is null) continue;
             var nrTekst = nr?.Tekst;
             if (nrTekst is not null && nrTekst.Contains('/')) nrTekst = nrTekst[(nrTekst.LastIndexOf('/') + 1)..];
@@ -286,20 +298,26 @@ public static partial class PlanDorLeser
         }
 
         // Dørbuer uten merke (foreslås, men er ikke huket av)
+        // Mål ved døra («9x21») uten dørmerke gir bredde og høyde.
+        var bruktMaal = new HashSet<Ord>(merker.SelectMany(m => maalOrd.Where(x => P.Avst(x.Midt, m.Midt) < Math.Max(m.Storrelse, x.Storrelse) * 5)));
         foreach (var b in buer.Where(b => !brukteBuer.Contains(b) && AapenEnde(b, side) is not null))
         {
             var usikkert = new List<string> { "uten dørmerke" };
             var (pos, slag, romPunkt, toFloyet) = Analyser(b, side, buer, brukteBuer, usikkert);
+            var maalVed = maalOrd.Where(x => !bruktMaal.Contains(x) && P.Avst(x.Midt, pos) < b.Radius * 1.3).OrderBy(x => P.Avst(x.Midt, pos)).FirstOrDefault();
+            if (maalVed is not null) bruktMaal.Add(maalVed);
+            var mv = maalVed is null ? null : Maal(maalVed.Tekst.Trim());
             var r = NaermesteRom(romPunkt, rom, usikkert, b.Radius) ?? RomFraTekst(side, romPunkt, b.Radius, usikkert);
-            ut.Add(new FunnetDor(pos.X / side.Bredde * 100, pos.Y / side.Hoyde * 100, null, null, null, slag, r?.Navn, r?.Nr, toFloyet, false, true, usikkert));
+            ut.Add(new FunnetDor(pos.X / side.Bredde * 100, pos.Y / side.Hoyde * 100, null, mv?.B, mv?.H, slag, r?.Navn, r?.Nr, toFloyet, false, true, usikkert));
             naerhet.Add(b.Radius);
         }
 
         // Dørnummer skrevet ved døra (ofte i egen farge): nærmeste nummer innen
         // halvannen dørbredde, hvert nummer brukes bare én gang.
         var opptatt = new HashSet<Ord>([.. merker, .. maalOrd]);
-        var nummerOrd = side.Ord.Where(o => !opptatt.Contains(o) && NummerRegex().IsMatch(o.Tekst.Trim()) && !KodeRegex().IsMatch(o.Tekst.Trim())
-            && !side.Ord.Any(x => ErArealEnhet(x.Tekst.Trim()) && P.Avst(x.Midt, o.Midt) < o.Storrelse * 4)).ToList();
+        var nummerOrd = side.Ord.Where(o => !opptatt.Contains(o) && NummerRegex().IsMatch(o.Tekst.Trim()) && !KodeRegex().IsMatch(o.Tekst.Trim()) && !ErRundtMaal(o.Tekst.Trim())
+            && !rom.Any(r => r.Nr == o.Tekst.Trim() && P.Avst(r.Midt, o.Midt) < o.Storrelse * 6)
+            && !side.Ord.Any(x => ErArealEnhet(x.Tekst.Trim()) && Math.Abs(x.Midt.Y - o.Midt.Y) < o.Storrelse * 0.6 && Math.Abs(x.Midt.X - o.Midt.X) < o.Storrelse * 4)).ToList();
         var nummer = new string?[ut.Count];
         var parNr = ut.SelectMany((d, i) => nummerOrd.Select(o => (i, o, avst: P.Avst(o.Midt, new P(d.PosX / 100 * side.Bredde, d.PosY / 100 * side.Hoyde)))))
             .Where(x => x.avst < naerhet[x.i] * 1.6).OrderBy(x => x.avst).ToList();
