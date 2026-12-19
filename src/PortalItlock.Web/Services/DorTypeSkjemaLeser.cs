@@ -10,10 +10,12 @@ namespace PortalItlock.Web.Services;
 public static partial class DorTypeSkjemaLeser
 {
     public sealed record Kolonne(string Kode, string? Slag, int Antall, string? Apningstype, int? Bredde, int? Hoyde, bool ToFloyet,
-        string? Brann, string? Lyd, string? UVerdi, string? Funksjon, string? Terskel, string? Glass, decimal? Glassareal, string? Dorblad, string? Anmerkning);
+        string? Brann, string? Lyd, string? UVerdi, string? Funksjon, string? Terskel, string? Glass, decimal? Glassareal, string? Dorblad, string? Anmerkning,
+        List<string>? Dornumre = null, string? Farge = null);
 
     public sealed record DorType(string Kode, int AntallH, int AntallV, int AntallUten, string? Apningstype, int? Bredde, int? Hoyde, bool ToFloyet,
-        string? Brann, string? Lyd, string? UVerdi, string? Funksjon, string? Terskel, string? Glass, decimal? Glassareal, string? Dorblad, List<string> Anmerkninger)
+        string? Brann, string? Lyd, string? UVerdi, string? Funksjon, string? Terskel, string? Glass, decimal? Glassareal, string? Dorblad, List<string> Anmerkninger,
+        List<string>? Dornumre = null, string? Farge = null)
     {
         public int Antall => AntallH + AntallV + AntallUten;
         public bool FriBredde860 => Anmerkninger.Any(a => a.Contains("fri bredde", StringComparison.OrdinalIgnoreCase));
@@ -78,6 +80,7 @@ public static partial class DorTypeSkjemaLeser
         {
             var ord = side.Ord;
             var idRader = new List<(PdfTekst.Ord Etikett, List<PdfTekst.Ord> Koder)>();
+            var forFor = ut.Count;
             foreach (var w in ord.Where(o => o.Tekst == "ID"))
             {
                 var koder = ord.Where(v => Math.Abs(v.MidtY - w.MidtY) < 2 && v.X0 > w.X1 + 5 && KodeRegex().IsMatch(v.Tekst))
@@ -164,6 +167,102 @@ public static partial class DorTypeSkjemaLeser
                         Verdi("Dørblad"), Verdi("Anmerkning")));
                 }
             }
+            // Ingen ArchiCAD-tabell på siden: prøv Revit-oppsettet med ett kort per Dør ID.
+            if (ut.Count == forFor)
+            {
+                ut.AddRange(LesKort(side));
+            }
+        }
+        return ut;
+    }
+
+    // Revit-oppsett («Innerdørskjema»): ett kort per Dør ID med stor overskrift (ID01) og
+    // etikettene Antall:, Bredde:, Høyde:, Lydklasse:, Brannklasse:, Farge:, Terskel:, Slagretning:
+    // (Høyre: 1Stk. Venstre: 1Stk.), Glass:, Dørnummer (018,175) og Merknader:. Verdien står til høyre for etiketten.
+    private static readonly string[] KortEtiketter =
+        ["Antall:", "Bredde:", "Høyde:", "Lydklasse:", "Brannklasse:", "Farge:", "Terskel:", "Vrider/Håndtak:", "Låskasse:",
+         "Beslag:", "Slagretning:", "Glass:", "Dørnummer", "Dørnummer:", "Merknader:", "Merknad:"];
+
+    [GeneratedRegex(@"(Høyre|Venstre)\s*:?\s*(\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex KortSlagRegex();
+
+    public static List<Kolonne> LesKort(PdfTekst.Side side)
+    {
+        var ut = new List<Kolonne>();
+        var ord = side.Ord;
+        if (ord.Count == 0)
+        {
+            return ut;
+        }
+        var medianH = Median(ord.Select(o => o.Y1 - o.Y0).ToList());
+        var koder = ord.Where(o => KodeRegex().IsMatch(o.Tekst) && o.Y1 - o.Y0 >= medianH * 1.8).ToList();
+        if (koder.Count == 0)
+        {
+            return ut;
+        }
+        var bredder = koder.SelectMany(a => koder.Where(b => Math.Abs(b.MidtY - a.MidtY) < 5 && b.X0 > a.X0 + 50).Select(b => b.X0 - a.X0)).ToList();
+        var hoyder = koder.SelectMany(a => koder.Where(b => Math.Abs(b.X0 - a.X0) < 50 && b.Y0 > a.Y0 + 50).Select(b => b.Y0 - a.Y0)).ToList();
+        var stdB = bredder.Count > 0 ? bredder.Min() : 520;
+        var stdH = hoyder.Count > 0 ? hoyder.Min() : 470;
+
+        foreach (var k in koder)
+        {
+            var hoyre = koder.Where(b => Math.Abs(b.MidtY - k.MidtY) < 5 && b.X0 > k.X0 + 50).Select(b => b.X0 - 10).DefaultIfEmpty(k.X0 + stdB - 10).Min();
+            var bunn = koder.Where(b => Math.Abs(b.X0 - k.X0) < 50 && b.Y0 > k.Y0 + 50).Select(b => b.Y0 - 5).DefaultIfEmpty(k.Y0 + stdH - 5).Min();
+            var venstre = k.X0 - 15;
+            var kort = ord.Where(o => o.X0 >= venstre && o.X0 < hoyre && o.Y0 >= k.Y1 - 2 && o.Y1 <= bunn).ToList();
+
+            string? Felt(string etikett)
+            {
+                var e = kort.Where(o => o.Tekst.Equals(etikett, StringComparison.OrdinalIgnoreCase)).OrderBy(o => o.Y0).FirstOrDefault();
+                if (e is null) return null;
+                var tol = Math.Max(4, (e.Y1 - e.Y0) * 0.7);
+                var neste = kort.Where(o => o.X0 > e.X1 + 1 && Math.Abs(o.MidtY - e.MidtY) < tol && KortEtiketter.All(x => !x.Equals(o.Tekst, StringComparison.OrdinalIgnoreCase)))
+                    .OrderBy(o => o.X0).Select(o => o.Tekst).ToList();
+                var t = string.Join(' ', neste).Trim();
+                return t.Length == 0 || t is "-" or "–" ? null : t;
+            }
+            // Slagretning har «Høyre:»/«Venstre:» som ser ut som etiketter, så de leses for seg.
+            string? SlagFelt()
+            {
+                var e = kort.Where(o => o.Tekst.Equals("Slagretning:", StringComparison.OrdinalIgnoreCase)).OrderBy(o => o.Y0).FirstOrDefault();
+                if (e is null) return null;
+                var tol = Math.Max(4, (e.Y1 - e.Y0) * 0.7);
+                return string.Join(' ', kort.Where(o => o.X0 > e.X1 + 1 && Math.Abs(o.MidtY - e.MidtY) < tol).OrderBy(o => o.X0).Select(o => o.Tekst));
+            }
+
+            if (Felt("Antall:") is null && Felt("Bredde:") is null && Felt("Slagretning:") is null && SlagFelt() is null)
+            {
+                continue;
+            }
+            // «2090mm» skal bli 2090 (Tall() leser tusenskille med mellomrom og ville gitt 209).
+            static int? Heltall(string? s) => Regex.Match(s ?? "", @"\d+") is { Success: true } m && int.TryParse(m.Value, out var n) ? n : null;
+            var antall = Heltall(Felt("Antall:")) ?? 1;
+            var b = Heltall(Felt("Bredde:"));
+            var h = Heltall(Felt("Høyde:"));
+            var nr = (Felt("Dørnummer") ?? Felt("Dørnummer:") ?? "")
+                .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(n => n.Any(char.IsDigit)).ToList();
+            List<(string? S, int N)> slag = KortSlagRegex().Matches(SlagFelt() ?? "")
+                .Select(m => ((string?)(m.Groups[1].Value.StartsWith("H", StringComparison.OrdinalIgnoreCase) ? "H" : "V"), int.Parse(m.Groups[2].Value)))
+                .Where(x => x.Item2 > 0).ToList();
+            var merknad = Felt("Merknader:") ?? Felt("Merknad:");
+            var funksjon = string.Join("; ", new[] { Felt("Låskasse:"), Felt("Vrider/Håndtak:"), Felt("Beslag:") }.Where(v => v is not null));
+            List<(string? S, int N)> deler = slag.Count > 0 ? slag : [(null, antall)];
+            var forste = true;
+            foreach (var (s, n) in deler)
+            {
+                ut.Add(new Kolonne(k.Tekst, s, n, null, b, h, false,
+                    Felt("Brannklasse:"), Felt("Lydklasse:"), null, funksjon.Length == 0 ? null : funksjon, Felt("Terskel:"), Felt("Glass:"), null, null,
+                    forste ? merknad : null, forste ? nr : null, Felt("Farge:")));
+                forste = false;
+            }
+            // Antall uten slagretning (f.eks. «Antall: 3stk», men bare 2 med slag): resten uten slag.
+            var medSlag = slag.Sum(x => x.N);
+            if (slag.Count > 0 && antall > medSlag)
+            {
+                ut.Add(new Kolonne(k.Tekst, null, antall - medSlag, null, b, h, false, null, null, null, null, null, null, null, null, null));
+            }
         }
         return ut;
     }
@@ -188,7 +287,9 @@ public static partial class DorTypeSkjemaLeser
                 g.Any(k => k.ToFloyet),
                 Forste(k => k.Brann), Forste(k => k.Lyd), Forste(k => k.UVerdi), Alle(k => k.Funksjon), Forste(k => k.Terskel),
                 Forste(k => k.Glass), g.Select(k => k.Glassareal).FirstOrDefault(v => v is > 0), Forste(k => k.Dorblad),
-                g.Select(k => k.Anmerkning).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!.Trim()).Distinct().ToList());
+                g.Select(k => k.Anmerkning).Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!.Trim()).Distinct().ToList(),
+                g.SelectMany(k => k.Dornumre ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                Forste(k => k.Farge));
         })
         .OrderBy(t => t.Kode, NaturligSammenligner.Instans)
         .ToList();

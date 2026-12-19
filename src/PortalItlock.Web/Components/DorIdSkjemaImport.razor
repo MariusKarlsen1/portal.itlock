@@ -37,7 +37,7 @@
             {
                 <p class="dsi-feil"><Icon Name="alert-triangle" />@_feil</p>
             }
-            <p class="dsi-hint">Skjemaet må ha tabellen med radene ID, Slagretning, Antall, Størrelse (B= / H=), Brannkrav, Funksjon og Anmerkning – slik ArchiCAD lager dørskjema.</p>
+            <p class="dsi-hint">Leser dørskjema fra ArchiCAD (tabell med radene ID, Slagretning, Antall, Størrelse, Brannkrav og Anmerkning) og fra Revit (ett kort per Dør ID med Antall, Bredde, Høyde, Lydklasse, Brannklasse, Slagretning og Dørnummer). Står dørnumrene i skjemaet, kobles dørene i prosjektet til Dør ID-en og fylles ut.</p>
         </div>
     }
     else
@@ -65,7 +65,7 @@
                         var finnes = Finnes(t.Kode);
                         <tr class="@(_valgt.Contains(t.Kode) ? "" : "av")">
                             <td><input type="checkbox" checked="@_valgt.Contains(t.Kode)" @onchange="@(() => { if (!_valgt.Remove(type.Kode)) _valgt.Add(type.Kode); })" /></td>
-                            <td class="dsi-kode">@t.Kode</td>
+                            <td class="dsi-kode">@t.Kode@if (t.Dornumre is { Count: > 0 } dn) {<small class="dsi-nr">Dør @string.Join(", ", dn)</small>}</td>
                             <td>@(DorTypeSkjemaLeser.Konstruksjon(t.Kode) ?? "–")@if (t.ToFloyet) {<small> · 2-fløyet</small>}@if (!string.IsNullOrWhiteSpace(t.Apningstype) && t.Apningstype != "Sidehengslet") {<small> · @t.Apningstype</small>}</td>
                             <td class="dsi-tall">@(t.Bredde?.ToString() ?? "–") × @(t.Hoyde?.ToString() ?? "–")</td>
                             <td class="dsi-tall"><b>@t.Antall</b><small>@SlagTekst(t)</small></td>
@@ -161,7 +161,7 @@
                 var funnet = await Task.Run(() => DorTypeSkjemaLeser.LesKolonner(PdfTekst.LesOrd(data)));
                 if (funnet.Count == 0)
                 {
-                    _feil = $"Fant ingen dørtypetabell i {fil.Name}. Er det et dørskjema med radene ID, Slagretning og Antall?";
+                    _feil = $"Fant ingen dørtyper i {fil.Name}. Er det et dørskjema fra ArchiCAD eller Revit?";
                     continue;
                 }
                 kolonner.AddRange(funnet);
@@ -208,6 +208,8 @@
         if (!string.IsNullOrWhiteSpace(t.Glass) || t.Glassareal is > 0) l.Add($"Glass: {t.Glass ?? "ja"}{(t.Glassareal is > 0 ? $" ({t.Glassareal:0.000} m²)" : "")}");
         if (!string.IsNullOrWhiteSpace(t.UVerdi)) l.Add($"U-verdi: {t.UVerdi}");
         if (!string.IsNullOrWhiteSpace(t.Dorblad)) l.Add($"Dørblad: {t.Dorblad}");
+        if (t.Dornumre is { Count: > 0 }) l.Add($"Dørnummer: {string.Join(", ", t.Dornumre)}");
+        if (!string.IsNullOrWhiteSpace(t.Farge)) l.Add($"Farge: {t.Farge}");
         foreach (var a in t.Anmerkninger) l.Add($"• {a}");
         l.Add($"Kilde: {string.Join(", ", _kilder.GetValueOrDefault(t.Kode) ?? [.. _filer])}");
         return string.Join("\n", l);
@@ -234,8 +236,9 @@
         try
         {
             var maler = await Db.DorIdMaler.Where(m => m.ProsjektId == ProsjektId).ToListAsync();
-            var dorer = await Db.Dorer.Where(d => d.ProsjektId == ProsjektId && d.DorIdMalId != null).ToListAsync();
-            int opprettet = 0, oppdatert = 0, dorerOppdatert = 0;
+            var alleDorer = await Db.Dorer.Where(d => d.ProsjektId == ProsjektId).ToListAsync();
+            var dorer = alleDorer.Where(d => d.DorIdMalId != null).ToList();
+            int opprettet = 0, oppdatert = 0, dorerOppdatert = 0, koblet = 0;
             foreach (var t in _typer.Where(t => _valgt.Contains(t.Kode)))
             {
                 var mal = maler.FirstOrDefault(m => DorTypeSkjemaLeser.Norm(m.Kode) == DorTypeSkjemaLeser.Norm(t.Kode));
@@ -268,9 +271,21 @@
                 mal.Merknad = SettInnBlokk(mal.Merknad, Merknadsblokk(t));
                 // Dørene som allerede har denne Dør ID-en (f.eks. lest fra plantegningen) får den nye infoen.
                 // Felt som er endret på selve døren blir stående (DorIdSynk).
+                if (!string.IsNullOrWhiteSpace(t.Farge) && string.IsNullOrWhiteSpace(mal.FargeKarm)) mal.FargeKarm = t.Farge;
                 if (mal.Id != 0)
                 {
                     dorerOppdatert += DorIdSynk.Oppdater(mal, forrige, dorer);
+                }
+                // Dørnumrene i skjemaet (Revit: «Dørnummer 018,175»): dørene uten Dør ID kobles og fylles ut.
+                foreach (var nr in t.Dornumre ?? [])
+                {
+                    foreach (var d in alleDorer.Where(d => d.DorIdMalId is null && d.DorIdMal is null && DorNummer.Likt(d.Dornummer, nr)))
+                    {
+                        d.DorIdMal = mal;
+                        DorIdSynk.Kopier(mal, d);
+                        d.OppdatertDato = DateTime.Now;
+                        koblet++;
+                    }
                 }
             }
             await Db.SaveChangesAsync();
@@ -282,6 +297,10 @@
             else if (opprettet != 0)
             {
                 melding = $"Opprettet {opprettet} Dør ID fra dørskjemaet.";
+            }
+            if (koblet > 0)
+            {
+                melding += $" {koblet} {(koblet == 1 ? "dør" : "dører")} ble koblet til Dør ID via dørnummeret og fylt ut.";
             }
             if (dorerOppdatert > 0)
             {

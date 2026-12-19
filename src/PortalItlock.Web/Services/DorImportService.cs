@@ -40,8 +40,43 @@ public record DorImportResultat(List<DorImportRad> Rader, string? Feil);
 // forhåndsvisning før de opprettes/oppdateres i prosjektet (se DorImportModal.razor).
 public class DorImportService(HttpClient http, IConfiguration config)
 {
+    // Én rad per dørnummer i skjemaet (f.eks. «Dørnummer 018,175» på kortet for ID01).
+    // Slagretning settes bare når alle dørene av typen slår samme vei.
+    public static List<DorImportRad> FraDorskjema(byte[] data)
+    {
+        List<DorTypeSkjemaLeser.DorType> typer;
+        try
+        {
+            typer = DorTypeSkjemaLeser.SlaSammen(DorTypeSkjemaLeser.LesKolonner(PdfTekst.LesOrd(data)));
+        }
+        catch
+        {
+            return [];
+        }
+        var rader = new List<DorImportRad>();
+        foreach (var t in typer.Where(t => t.Dornumre is { Count: > 0 }))
+        {
+            var slag = t.AntallH > 0 && t.AntallV == 0 ? "H" : t.AntallV > 0 && t.AntallH == 0 ? "V" : null;
+            var konstruksjon = DorTypeSkjemaLeser.Konstruksjon(t.Kode);
+            var merknad = t.Anmerkninger.Count > 0 ? string.Join("; ", t.Anmerkninger) : null;
+            foreach (var nr in t.Dornumre!)
+            {
+                rader.Add(new DorImportRad(nr, t.Kode, null, null, null, konstruksjon, t.Bredde, t.Hoyde, slag, t.Brann, t.Lyd, null,
+                    t.FriBredde860 ? true : null, null, t.Farge, konstruksjon, null, null, null, t.Terskel, null, null, null,
+                    string.IsNullOrWhiteSpace(t.Glass) ? null : true, merknad));
+            }
+        }
+        return rader;
+    }
+
     public async Task<DorImportResultat> TolkFilAsync(byte[] data, string filnavn, CancellationToken ct = default)
     {
+        // Dørskjema fra Revit/ArchiCAD med dørnumre per Dør ID leses direkte, uten AI.
+        if (Path.GetExtension(filnavn).Equals(".pdf", StringComparison.OrdinalIgnoreCase) && FraDorskjema(data) is { Count: > 0 } direkte)
+        {
+            return new DorImportResultat(direkte, null);
+        }
+
         var apiKey = config["Anthropic:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
         {
