@@ -1,0 +1,116 @@
+@page "/demodata"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject ITenantContext TenantContext
+
+@* Fyll en demo-organisasjon med eksempeldata, rett fra organisasjonen selv (uten plattformen).
+   Bare for admin, og bare når organisasjonen heter noe med «demo», så ekte kunder aldri får det. *@
+
+<PageTitle>Demodata - Full Kontroll</PageTitle>
+
+<a class="back-link" href="/oppsettmodul"><Icon Name="arrow-left" />Til Oppsett og maler</a>
+
+<div class="side-header">
+    <span class="side-header-ikon"><Icon Name="sparkle" /></span>
+    <div>
+        <h1>Demodata</h1>
+        <p class="section-hint">Fyll organisasjonen med kunder, prosjekter, tilbud, arbeidsordre, timer og lager for å vise portalen.</p>
+    </div>
+</div>
+
+@if (!ErDemo)
+{
+    <p class="dd-tekst">Demodata kan bare brukes i demo-organisasjoner.</p>
+}
+else
+{
+    <section class="dd-kort">
+        <p class="dd-tekst">
+            Lager rundt 16 kunder, 11 prosjekter med dører, 22 tilbud, 30 arbeidsordre i alle statuser, timer og lager med bestillinger.
+            Ingen e-post eller varsler sendes, og ingenting sendes til regnskapssystemet. Alt kan slettes igjen.
+        </p>
+        @if (_harDemodata is null)
+        {
+            <p class="dd-tekst">Sjekker ...</p>
+        }
+        else if (_bekreft is null)
+        {
+            @if (_harDemodata == true)
+            {
+                <button type="button" class="dd-kn slett" @onclick="@(() => _bekreft = "slett")"><Icon Name="trash" />Slett demodata</button>
+            }
+            else
+            {
+                <button type="button" class="dd-kn p" @onclick="@(() => _bekreft = "fyll")"><Icon Name="plus" />Fyll med demodata</button>
+            }
+        }
+        else
+        {
+            <p class="dd-tekst"><b>@(_bekreft == "fyll" ? $"Fylle {TenantContext.Current?.Navn} med demodata?" : $"Slette all demodata i {TenantContext.Current?.Navn}?")</b></p>
+            <div class="dd-rad">
+                <button type="button" class="dd-kn @(_bekreft == "fyll" ? "p" : "slett")" disabled="@_jobber" @onclick="Kjor">@(_jobber ? "Jobber ..." : _bekreft == "fyll" ? "Fyll med demodata" : "Slett demodata")</button>
+                <button type="button" class="dd-kn" disabled="@_jobber" @onclick="@(() => _bekreft = null)">Avbryt</button>
+            </div>
+        }
+        @if (_melding is not null)
+        {
+            <p class="dd-tekst @(_feil ? "feil" : "ok")">@_melding</p>
+        }
+    </section>
+}
+
+@code {
+    private bool? _harDemodata;
+    private string? _bekreft, _melding;
+    private bool _jobber, _feil;
+
+    public static bool ErDemoNavn(string? navn) => navn is not null && navn.Contains("demo", StringComparison.OrdinalIgnoreCase);
+
+    private bool ErDemo => ErDemoNavn(TenantContext.Current?.Navn);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (ErDemo)
+        {
+            _harDemodata = await new DemodataService(Db).HarDemodataAsync();
+        }
+    }
+
+    private async Task Kjor()
+    {
+        if (!ErDemo || _bekreft is null) return;
+        _jobber = true;
+        _melding = null;
+        _feil = false;
+        StateHasChanged();
+        try
+        {
+            var svc = new DemodataService(Db);
+            if (_bekreft == "fyll")
+            {
+                var r = await svc.FyllAsync();
+                _melding = $"Ferdig: {r.Kunder} kunder, {r.Prosjekter} prosjekter, {r.Tilbud} tilbud, {r.Arbeidsordre} arbeidsordre, {r.Timer} timeføringer og {r.Bestillinger} bestillinger.";
+            }
+            else
+            {
+                await svc.SlettAsync();
+                _melding = "Demodata er slettet.";
+            }
+            _harDemodata = await svc.HarDemodataAsync();
+        }
+        catch (Exception ex)
+        {
+            _feil = true;
+            _melding = $"Det gikk ikke: {ex.Message}";
+        }
+        finally
+        {
+            _jobber = false;
+            _bekreft = null;
+        }
+    }
+}
