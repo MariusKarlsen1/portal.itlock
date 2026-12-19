@@ -49,6 +49,28 @@ public static class DorIdSynk
         d.SynkBxH();
     }
 
+    // Fyller bare felt som er tomme på døren (døren er allerede koblet, men mangler info).
+    public static bool FyllTomme(DorIdMal m, Dor d)
+    {
+        var endret = false;
+        foreach (var felt in Felt)
+        {
+            var tom = felt == "floyer" ? !d.ToFloyet : Verdi(d, felt) is null;
+            if (tom && Verdier(m)[felt] is not null && !(felt == "floyer" && m.ToFloyet != true))
+            {
+                Sett(m, d, felt);
+                endret = true;
+            }
+        }
+
+        if (endret)
+        {
+            d.SynkBxH();
+        }
+
+        return endret;
+    }
+
     // Etter en endring på Dør ID-en: oppdater feltene på dørene som hadde den gamle verdien.
     public static int Oppdater(DorIdMal m, Dictionary<string, string?> forrige, IEnumerable<Dor> dorer)
     {

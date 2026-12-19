@@ -48,6 +48,10 @@
             {
                 <span class="pdf-svak">@_rader.Count(r => r.Finnes) står allerede på tegningen og er ikke huket av</span>
             }
+            @if (_rader.Any(r => r.Fylles))
+            {
+                <span class="pdf-svak"><b>@_rader.Count(r => r.Fylles) av dem får info fra Dør ID og tegningen</b></span>
+            }
         </div>
         <div class="pdf-forklaring">
             <span><i class="fra-tegning i-tekst"><Icon Name="link-ikon" /></i> Hentet fra tegningen</span>
@@ -97,6 +101,10 @@
                                 @if (r.Finnes)
                                 {
                                     <span class="pdf-pill finnes">Finnes</span>
+                                    @if (r.Fylles)
+                                    {
+                                        <span class="pdf-pill fylles">Fylles ut</span>
+                                    }
                                 }
                                 @foreach (var u in r.Dor.Usikkert)
                                 {
@@ -123,7 +131,8 @@
             }
             <span class="pdf-mellom"></span>
             <button type="button" class="pdf-kn" @onclick="@(() => { _rader = null; _feil = null; _likeNr = null; })">Velg annen fil</button>
-            <button type="button" class="pdf-kn p" disabled="@(valgte == 0 || _lagrer)" @onclick="@(() => Opprett(false))"><Icon Name="check" />Opprett @valgte @(valgte == 1 ? "dør" : "dører")</button>
+            @{ var fylles = _rader.Count(r => r.Fylles); }
+            <button type="button" class="pdf-kn p" disabled="@((valgte == 0 && fylles == 0) || _lagrer)" @onclick="@(() => Opprett(false))"><Icon Name="check" />@KnappTekst(valgte, fylles)</button>
         </div>
     }
 </div>
@@ -139,6 +148,10 @@
         public PlanDorLeser.FunnetDor Dor { get; } = dor;
         public bool Valgt { get; set; }
         public bool Finnes { get; set; }
+        // Døren som allerede står på tegningen her (null når den ikke finnes).
+        public Dor? Eksisterende { get; set; }
+        // Den eksisterende døren mangler Dør ID-kobling eller felt som kan fylles fra Dør ID og tegningen.
+        public bool Fylles { get; set; }
         public string Dornummer { get; set; } = "";
         public string? Slag { get; set; } = dor.Slag;
         public string? DorTil { get; set; } = dor.RomNavn;
@@ -252,11 +265,17 @@
         // Alle dører opprettes der de står, også uten dørmerke eller romnummer.
         _rader = funnet.Select(f =>
         {
-            var finnes = DorerPaTegningen.Any(d => d.PosX is double x && d.PosY is double y && Math.Abs(x - f.PosX) < 1.5 && Math.Abs(y - f.PosY) < 1.5);
+            var eks = DorerPaTegningen
+                .Where(d => d.PosX is double x && d.PosY is double y && Math.Abs(x - f.PosX) < 1.5 && Math.Abs(y - f.PosY) < 1.5)
+                .OrderBy(d => Math.Abs(d.PosX!.Value - f.PosX) + Math.Abs(d.PosY!.Value - f.PosY))
+                .FirstOrDefault();
+            var finnes = eks is not null;
             var nr = f.Nummer ?? NyttNr(f.RomNr);
             return new Rad(f)
             {
                 Finnes = finnes,
+                Eksisterende = eks,
+                Fylles = eks is not null && KanFylles(eks, f),
                 Valgt = !finnes,
                 Dornummer = nr,
                 NrFraTegning = f.Nummer,
@@ -265,6 +284,38 @@
             };
         }).ToList();
     }
+
+    private static string KnappTekst(int nye, int fylles) => (nye, fylles) switch
+    {
+        ( > 0, > 0) => $"Opprett {nye} og fyll ut {fylles}",
+        (0, > 0) => $"Fyll ut {fylles} {(fylles == 1 ? "dør" : "dører")}",
+        _ => $"Opprett {nye} {(nye == 1 ? "dør" : "dører")}"
+    };
+
+    // En dør som står på tegningen fylles ut når den har en Dør ID på tegningen som finnes i prosjektet
+    // (og døren ikke er koblet, eller mangler felt), eller mangler etasje, rom eller «dør til».
+    private bool KanFylles(Dor eks, PlanDorLeser.FunnetDor f)
+    {
+        if (f.DorIdKode is { } k && _maler.TryGetValue(DorTypeSkjemaLeser.Norm(k), out var mal))
+        {
+            if (eks.DorIdMalId is null)
+            {
+                return true;
+            }
+            if (eks.DorIdMalId == mal.Id && MangletFraMal(mal, eks))
+            {
+                return true;
+            }
+        }
+        return (string.IsNullOrWhiteSpace(eks.Romnr) && !string.IsNullOrWhiteSpace(f.RomNr))
+            || (string.IsNullOrWhiteSpace(eks.DorTil) && !string.IsNullOrWhiteSpace(f.RomNavn))
+            || (string.IsNullOrWhiteSpace(eks.Etasje) && !string.IsNullOrWhiteSpace(_etasjeForvalg))
+            || (string.IsNullOrWhiteSpace(eks.Slagretning) && !string.IsNullOrWhiteSpace(f.Slag));
+    }
+
+    private static bool MangletFraMal(DorIdMal mal, Dor d) =>
+        DorIdSynk.Felt.Any(felt => DorIdSynk.Verdier(mal)[felt] is not null
+            && (felt == "floyer" ? mal.ToFloyet == true && !d.ToFloyet : DorIdSynk.Verdi(d, felt) is null));
 
     private async Task LesFil(InputFileChangeEventArgs e)
     {
@@ -300,8 +351,13 @@
     // Like dørnumre gir et varsel som kan godtas med OK.
     private string? _likeNr;
 
+    // Antall eksisterende dører som ble fylt ut ved siste lagring (vises i meldingen etterpå).
+    private int _fylt;
+    [Parameter] public EventCallback<int> OnFylt { get; set; }
+
     private async Task Opprett(bool godtaLike)
     {
+        _fylt = 0;
         if (_rader is null || _lagrer)
         {
             return;
@@ -357,7 +413,42 @@
                 Db.Dorer.Add(dor);
                 nye.Add(dor);
             }
+
+            // Dører som allerede står på tegningen: koble til Dør ID-en og fyll ut det som mangler.
+            foreach (var r in _rader.Where(r => r.Fylles && r.Eksisterende is not null))
+            {
+                var d = await Db.Dorer.FirstOrDefaultAsync(x => x.Id == r.Eksisterende!.Id);
+                if (d is null)
+                {
+                    continue;
+                }
+                if (r.Dor.DorIdKode is { } k && _maler.TryGetValue(DorTypeSkjemaLeser.Norm(k), out var mal))
+                {
+                    if (d.DorIdMalId is null)
+                    {
+                        d.DorIdMal = mal;
+                        DorIdSynk.Kopier(mal, d);
+                    }
+                    else if (d.DorIdMalId == mal.Id)
+                    {
+                        DorIdSynk.FyllTomme(mal, d);
+                    }
+                }
+                if (d.Bredde is null && r.Dor.Bredde is { } b) d.Bredde = b;
+                if (d.Hoyde is null && r.Dor.Hoyde is { } h) d.Hoyde = h;
+                d.SynkBxH();
+                if (string.IsNullOrWhiteSpace(d.Slagretning) && !string.IsNullOrWhiteSpace(r.Slag)) d.Slagretning = r.Slag;
+                if (string.IsNullOrWhiteSpace(d.DorTil) && !string.IsNullOrWhiteSpace(r.DorTil)) d.DorTil = r.DorTil.Trim();
+                if (string.IsNullOrWhiteSpace(d.Romnr) && !string.IsNullOrWhiteSpace(r.Romnr)) d.Romnr = r.Romnr.Trim();
+                if (string.IsNullOrWhiteSpace(d.Etasje) && !string.IsNullOrWhiteSpace(r.Etasje)) d.Etasje = r.Etasje.Trim();
+                d.OppdatertDato = DateTime.Now;
+                _fylt++;
+            }
             await Db.SaveChangesAsync();
+            if (_fylt > 0)
+            {
+                await OnFylt.InvokeAsync(_fylt);
+            }
             await OnOpprettet.InvokeAsync(nye);
         }
         finally
