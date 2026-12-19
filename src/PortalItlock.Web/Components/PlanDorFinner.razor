@@ -43,18 +43,23 @@
     {
         var valgte = _rader.Count(r => r.Valgt);
         <div class="pdf-oppsum">
-            <span><b>@_rader.Count(r => r.Dor.HarMerke) dører med dørmerke</b>@if (_rader.Any(r => !r.Dor.HarMerke)) {<span class="pdf-svak"> · @_rader.Count(r => !r.Dor.HarMerke) dørbuer uten merke (ikke huket av)</span>}</span>
+            <span><b>@_rader.Count(r => r.Dor.HarMerke) dører med dørmerke</b>@if (_rader.Any(r => !r.Dor.HarMerke)) {<span class="pdf-svak"> · @_rader.Count(r => !r.Dor.HarMerke) dører uten dørmerke</span>}</span>
             @if (_rader.Any(r => r.Finnes))
             {
                 <span class="pdf-svak">@_rader.Count(r => r.Finnes) står allerede på tegningen og er ikke huket av</span>
             }
+        </div>
+        <div class="pdf-forklaring">
+            <span><span class="mrk auto">✓</span> Lest fra tegningen</span>
+            <span><span class="mrk forvalg">•</span> Forvalg, sjekk</span>
+            <span><span class="mrk mangler">*</span> Må fylles inn</span>
         </div>
         <div class="pdf-kropp pdf-tabkropp">
             <table class="pdf-tab">
                 <thead>
                     <tr>
                         <th><input type="checkbox" checked="@(_rader.All(r => r.Valgt))" @onchange="@(e => { foreach (var r in _rader) r.Valgt = e.Value is true; })" /></th>
-                        <th>Dørnr.</th><th>Dør ID</th><th>B × H</th><th>Slag</th><th>Dør til</th><th>Romnr.</th><th></th>
+                        <th>Dørnr.</th><th>Dør ID</th><th>B × H</th><th>Slag</th><th>Etasje</th><th>Dør til</th><th>Romnr.</th><th></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -63,7 +68,7 @@
                         var rad = r;
                         <tr class="@(r.Valgt ? "" : "av")">
                             <td><input type="checkbox" @bind="rad.Valgt" /></td>
-                            <td><input class="pdf-inp" @bind="rad.Dornummer" /></td>
+                            <td><span class="pdf-felt"><input class="pdf-inp" @bind="rad.Dornummer" />@Merke(rad.Dornummer, rad.NrFraTegning, rad.NrForvalg)</span></td>
                             <td>
                                 @if (r.Dor.DorIdKode is null)
                                 {
@@ -77,14 +82,17 @@
                             </td>
                             <td class="pdf-tall">@(r.Dor.Bredde is null ? "–" : $"{r.Dor.Bredde} × {r.Dor.Hoyde}")@if (r.Dor.ToFloyet) {<small> · 2-fløyet</small>}</td>
                             <td>
-                                <select class="pdf-inp pdf-slag" @bind="rad.Slag">
-                                    <option value="">–</option>
-                                    <option value="H">H</option>
-                                    <option value="V">V</option>
-                                </select>
+                                <span class="pdf-felt">
+                                    <select class="pdf-inp pdf-slag" @bind="rad.Slag">
+                                        <option value="">–</option>
+                                        <option value="H">H</option>
+                                        <option value="V">V</option>
+                                    </select>@Merke(rad.Slag, rad.Dor.Slag, null)
+                                </span>
                             </td>
-                            <td><input class="pdf-inp" @bind="rad.DorTil" /></td>
-                            <td><input class="pdf-inp" @bind="rad.Romnr" /></td>
+                            <td><span class="pdf-felt"><input class="pdf-inp pdf-kort" @bind="rad.Etasje" />@Merke(rad.Etasje, null, _etasjeForvalg)</span></td>
+                            <td><span class="pdf-felt"><input class="pdf-inp" @bind="rad.DorTil" />@Merke(rad.DorTil, rad.Dor.RomNavn, null)</span></td>
+                            <td><span class="pdf-felt"><input class="pdf-inp pdf-kort" @bind="rad.Romnr" />@Merke(rad.Romnr, rad.Dor.RomNr, null)</span></td>
                             <td>
                                 @if (r.Finnes)
                                 {
@@ -135,6 +143,40 @@
         public string? Slag { get; set; } = dor.Slag;
         public string? DorTil { get; set; } = dor.RomNavn;
         public string? Romnr { get; set; } = dor.RomNr;
+        public string? Etasje { get; set; }
+        public string? NrFraTegning { get; set; }
+        public string? NrForvalg { get; set; }
+    }
+
+    // Merke bak feltet: ✓ lest fra tegningen, • forvalg (sjekk), * tomt og må fylles inn.
+    // Endrer brukeren verdien, forsvinner merket.
+    private static RenderFragment Merke(string? verdi, string? fraTegning, string? forvalg) => b =>
+    {
+        var v = (verdi ?? "").Trim();
+        var (klasse, tegn, tittel) = v.Length == 0 ? ("mangler", "*", "Må fylles inn")
+            : fraTegning is not null && string.Equals(v, fraTegning.Trim(), StringComparison.OrdinalIgnoreCase) ? ("auto", "✓", "Lest fra tegningen")
+            : forvalg is not null && string.Equals(v, forvalg.Trim(), StringComparison.OrdinalIgnoreCase) ? ("forvalg", "•", "Forvalg, sjekk at det stemmer")
+            : (null, null, null);
+        if (klasse is null) return;
+        b.OpenElement(0, "span");
+        b.AddAttribute(1, "class", "mrk " + klasse);
+        b.AddAttribute(2, "title", tittel);
+        b.AddContent(3, tegn);
+        b.CloseElement();
+    };
+
+    private string? _etasjeForvalg;
+
+    // Etasje fra navnet på tegningen: «Plan 2. etg», «3. etasje», «Level 5», «U.etg».
+    private static string? EtasjeFraNavn(string? navn)
+    {
+        if (string.IsNullOrWhiteSpace(navn)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(navn, @"(\d{1,2})\s*\.?\s*(etg|etasje|et\b|et\.)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (m.Success) return m.Groups[1].Value;
+        m = System.Text.RegularExpressions.Regex.Match(navn, @"\b(level|plan|nivå|floor)\s*0?(\d{1,2})\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (m.Success) return m.Groups[2].Value;
+        if (System.Text.RegularExpressions.Regex.IsMatch(navn, @"\bu\s*\.?\s*(etg|etasje)\b|underetasje|kjeller", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return "U";
+        return null;
     }
 
     private List<Rad>? _rader;
@@ -199,10 +241,26 @@
             return nr;
         }
 
+        // Nummer skrevet ved døra på tegningen brukes først (og er da opptatt).
+        foreach (var f in funnet.Where(f => f.Nummer is not null))
+        {
+            brukteNr.Add(f.Nummer!);
+        }
+        _etasjeForvalg = EtasjeFraNavn(Plantegning.Navn) ?? EtasjeFraNavn(Plantegning.Filnavn);
+        // Alle dører opprettes der de står, også uten dørmerke eller romnummer.
         _rader = funnet.Select(f =>
         {
             var finnes = DorerPaTegningen.Any(d => d.PosX is double x && d.PosY is double y && Math.Abs(x - f.PosX) < 1.5 && Math.Abs(y - f.PosY) < 1.5);
-            return new Rad(f) { Finnes = finnes, Valgt = f.HarMerke && !finnes, Dornummer = NyttNr(f.RomNr) };
+            var nr = f.Nummer ?? NyttNr(f.RomNr);
+            return new Rad(f)
+            {
+                Finnes = finnes,
+                Valgt = !finnes,
+                Dornummer = nr,
+                NrFraTegning = f.Nummer,
+                NrForvalg = f.Nummer is null ? nr : null,
+                Etasje = _etasjeForvalg
+            };
         }).ToList();
     }
 
@@ -293,6 +351,7 @@
                 dor.Slagretning = string.IsNullOrWhiteSpace(r.Slag) ? dor.Slagretning : r.Slag;
                 dor.DorTil = string.IsNullOrWhiteSpace(r.DorTil) ? dor.DorTil : r.DorTil.Trim();
                 dor.Romnr = string.IsNullOrWhiteSpace(r.Romnr) ? dor.Romnr : r.Romnr.Trim();
+                dor.Etasje = string.IsNullOrWhiteSpace(r.Etasje) ? dor.Etasje : r.Etasje.Trim();
                 Db.Dorer.Add(dor);
                 nye.Add(dor);
             }

@@ -11,7 +11,7 @@ namespace PortalItlock.Web.Services;
 public static partial class PlanDorLeser
 {
     public sealed record FunnetDor(double PosX, double PosY, string? DorIdKode, int? Bredde, int? Hoyde, string? Slag,
-        string? RomNavn, string? RomNr, bool ToFloyet, bool HarMerke, bool HarBue, List<string> Usikkert);
+        string? RomNavn, string? RomNr, bool ToFloyet, bool HarMerke, bool HarBue, List<string> Usikkert, string? Nummer = null);
 
     public sealed record Bue(P Senter, double Radius, P A, P B);
     private sealed record Rom(P Midt, string? Navn, string? Nr);
@@ -38,6 +38,12 @@ public static partial class PlanDorLeser
 
     [GeneratedRegex(@"\d{2,}")]
     private static partial Regex HarTall();
+
+    // Dørnummer skrevet ved døra: «413», «D101», «A-12», «1.01», «2.104».
+    [GeneratedRegex(@"^([A-ZÆØÅ]{1,3}[-.]?\d{2,4}[A-Z]?|\d{3,4}|\d{1,2}\.\d{2,3})$")]
+    private static partial Regex NummerRegex();
+
+    private static bool ErArealEnhet(string t) => t is "m²" or "m2" or "m2." or "m²." or "SQM" or "sqm" or "M2";
 
     private static (int B, int H)? Maal(string t)
     {
@@ -218,13 +224,14 @@ public static partial class PlanDorLeser
             var erAreal = (t.EndsWith("m²") || t.EndsWith("m2")) && ArealRegex().IsMatch(t);
             if (!erAreal && ArealRegex().IsMatch(t))
             {
-                erAreal = side.Ord.Any(x => (x.Tekst is "m²" or "m2" or "m2." or "m²." ) && P.Avst(x.Midt, o.Midt) < o.Storrelse * 4);
+                erAreal = side.Ord.Any(x => ErArealEnhet(x.Tekst.Trim()) && P.Avst(x.Midt, o.Midt) < o.Storrelse * 4);
             }
             if (!erAreal || t.Contains('x')) continue;
             var radius = o.Storrelse * 6;
             var naer = side.Ord.Where(x => x != o && !brukt.Contains(x) && P.Avst(x.Midt, o.Midt) < radius).OrderBy(x => P.Avst(x.Midt, o.Midt)).ToList();
             var navn = naer.FirstOrDefault(x => NavnRegex().IsMatch(x.Tekst) && !HarTall().IsMatch(x.Tekst) && x.Tekst is not ("m²" or "m2") && !KodeRegex().IsMatch(x.Tekst));
-            var nr = naer.FirstOrDefault(x => HarTall().IsMatch(x.Tekst) && x.Tekst.Any(char.IsLetter) && !KodeRegex().IsMatch(x.Tekst) && Maal(x.Tekst) is null && !ArealRegex().IsMatch(x.Tekst));
+            var nr = naer.FirstOrDefault(x => HarTall().IsMatch(x.Tekst) && x.Tekst.Any(char.IsLetter) && !KodeRegex().IsMatch(x.Tekst) && Maal(x.Tekst) is null && !ArealRegex().IsMatch(x.Tekst)
+                && !x.Tekst.Trim().EndsWith("mm", StringComparison.OrdinalIgnoreCase) && x.Tekst.Trim() is not ("A0" or "A1" or "A2" or "A3" or "A4"));
             if (navn is null && nr is null) continue;
             var nrTekst = nr?.Tekst;
             if (nrTekst is not null && nrTekst.Contains('/')) nrTekst = nrTekst[(nrTekst.LastIndexOf('/') + 1)..];
@@ -244,6 +251,7 @@ public static partial class PlanDorLeser
         var rom = FinnRom(side, [.. merker, .. maalOrd]);
         var brukteBuer = new HashSet<Bue>();
         var ut = new List<FunnetDor>();
+        var naerhet = new List<double>();
 
         // Dørmerker med nærmeste bue
         var par = merker.SelectMany(m => buer.Select(b => (m, b, d: P.Avst(m.Midt, Aapning(b)))))
@@ -270,9 +278,11 @@ public static partial class PlanDorLeser
             var merkeMidt = DeltMaalOrd(side, m) is { } mo ? (m.Midt + mo.Midt) * 0.5 : m.Midt;
             var (pos, slag, romPunkt, toFloyet) = bue is null ? (merkeMidt, (string?)null, merkeMidt, false) : Analyser(bue, side, buer, brukteBuer, usikkert);
             if (bue is null) usikkert.Add("slag ikke tegnet");
-            var r = NaermesteRom(romPunkt, rom, usikkert);
+            var naer = bue?.Radius ?? m.Storrelse * 8;
+            var r = NaermesteRom(romPunkt, rom, usikkert, naer) ?? RomFraTekst(side, romPunkt, naer, usikkert);
             ut.Add(new FunnetDor(pos.X / side.Bredde * 100, pos.Y / side.Hoyde * 100, m.Tekst.Trim().ToUpperInvariant(),
                 maal?.B, maal?.H, slag, r?.Navn, r?.Nr, toFloyet, true, bue is not null, usikkert));
+            naerhet.Add(naer);
         }
 
         // Dørbuer uten merke (foreslås, men er ikke huket av)
@@ -280,9 +290,27 @@ public static partial class PlanDorLeser
         {
             var usikkert = new List<string> { "uten dørmerke" };
             var (pos, slag, romPunkt, toFloyet) = Analyser(b, side, buer, brukteBuer, usikkert);
-            var r = NaermesteRom(romPunkt, rom, usikkert);
+            var r = NaermesteRom(romPunkt, rom, usikkert, b.Radius) ?? RomFraTekst(side, romPunkt, b.Radius, usikkert);
             ut.Add(new FunnetDor(pos.X / side.Bredde * 100, pos.Y / side.Hoyde * 100, null, null, null, slag, r?.Navn, r?.Nr, toFloyet, false, true, usikkert));
+            naerhet.Add(b.Radius);
         }
+
+        // Dørnummer skrevet ved døra (ofte i egen farge): nærmeste nummer innen
+        // halvannen dørbredde, hvert nummer brukes bare én gang.
+        var opptatt = new HashSet<Ord>([.. merker, .. maalOrd]);
+        var nummerOrd = side.Ord.Where(o => !opptatt.Contains(o) && NummerRegex().IsMatch(o.Tekst.Trim()) && !KodeRegex().IsMatch(o.Tekst.Trim())
+            && !side.Ord.Any(x => ErArealEnhet(x.Tekst.Trim()) && P.Avst(x.Midt, o.Midt) < o.Storrelse * 4)).ToList();
+        var nummer = new string?[ut.Count];
+        var parNr = ut.SelectMany((d, i) => nummerOrd.Select(o => (i, o, avst: P.Avst(o.Midt, new P(d.PosX / 100 * side.Bredde, d.PosY / 100 * side.Hoyde)))))
+            .Where(x => x.avst < naerhet[x.i] * 1.6).OrderBy(x => x.avst).ToList();
+        var bruktNr = new HashSet<Ord>();
+        foreach (var (i, o, _) in parNr)
+        {
+            if (nummer[i] is not null || bruktNr.Contains(o)) continue;
+            nummer[i] = o.Tekst.Trim();
+            bruktNr.Add(o);
+        }
+        ut = ut.Select((d, i) => d with { Nummer = nummer[i] }).ToList();
         return ut.OrderBy(d => Math.Round(d.PosY / 5)).ThenBy(d => d.PosX).ToList();
     }
 
@@ -328,10 +356,43 @@ public static partial class PlanDorLeser
         return (midt, slag, midt + n * (bue.Radius * 0.6), false);
     }
 
-    private static Rom? NaermesteRom(P punkt, List<Rom> rom, List<string> usikkert)
+    // Romnavn uten romstempel (bare tekst i rommet): nærmeste ord i rommet døra slår
+    // inn i, med tekststørrelse som romnavn (ikke små møbeltekster). Ord på samme
+    // linje settes sammen («VENTILATION ROOM»).
+    private static Rom? RomFraTekst(Side side, P punkt, double naer, List<string> usikkert)
+    {
+        if (side.Ord.Count == 0) return null;
+        var storrelser = side.Ord.Select(o => o.Storrelse).OrderBy(s => s).ToList();
+        var stor = storrelser[(int)(storrelser.Count * 0.6)];
+        var kandidat = side.Ord
+            .Where(o => o.Storrelse >= stor && NavnRegex().IsMatch(o.Tekst.Trim()) && !HarTall().IsMatch(o.Tekst) && !KodeRegex().IsMatch(o.Tekst.Trim())
+                && o.Tekst.Trim().Length >= 2 && !ErArealEnhet(o.Tekst.Trim()) && P.Avst(o.Midt, punkt) < naer * 3)
+            .OrderBy(o => P.Avst(o.Midt, punkt)).FirstOrDefault();
+        if (kandidat is null) return null;
+        var linje = side.Ord.Where(o => Math.Abs(o.Midt.Y - kandidat.Midt.Y) < kandidat.Storrelse * 0.6
+                && Math.Abs(o.Storrelse - kandidat.Storrelse) < kandidat.Storrelse * 0.3
+                && Math.Abs(o.Midt.X - kandidat.Midt.X) < kandidat.Storrelse * 12
+                && P.Avst(o.Midt, punkt) < naer * 3
+                && NavnRegex().IsMatch(o.Tekst.Trim()) && !HarTall().IsMatch(o.Tekst))
+            .OrderBy(o => o.Midt.X).ToList();
+        // bare sammenhengende ord rundt kandidaten
+        var i = linje.IndexOf(kandidat);
+        int fra = i, til = i;
+        while (fra > 0 && linje[fra].Midt.X - linje[fra - 1].Midt.X < kandidat.Storrelse * 7) fra--;
+        while (til < linje.Count - 1 && linje[til + 1].Midt.X - linje[til].Midt.X < kandidat.Storrelse * 7) til++;
+        var ord = linje.Skip(fra).Take(til - fra + 1).ToList();
+        if (ord.Count > 3) ord = [kandidat];
+        var navn = string.Join(" ", ord.Select(o => o.Tekst.Trim()));
+        usikkert.Add("romnavn gjettet");
+        return new Rom(kandidat.Midt, navn, null);
+    }
+
+    private static Rom? NaermesteRom(P punkt, List<Rom> rom, List<string> usikkert, double naer = double.MaxValue)
     {
         if (rom.Count == 0) return null;
         var sortert = rom.OrderBy(r => P.Avst(r.Midt, punkt)).ToList();
+        // Romstempelet ligger i et annet rom langt unna: la tekst i rommet avgjøre.
+        if (P.Avst(sortert[0].Midt, punkt) > naer * 8) return null;
         if (sortert.Count > 1 && P.Avst(sortert[1].Midt, punkt) < P.Avst(sortert[0].Midt, punkt) * 1.2)
         {
             usikkert.Add("rom usikkert");
