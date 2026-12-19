@@ -214,6 +214,43 @@ public class PlukkBestillingTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ImportmalenGjenkjennesAvImportenOgKanSkrivesUt()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var excel = VareimportMal.Excel();
+        var (kolonner, rader) = new PrisimportService(_db).LesFil(new MemoryStream(excel));
+        var valgt = PrisimportService.AutoMatchKolonner(kolonner);
+        int Kol(string overskrift) => kolonner.Single(k => k.Overskrift == overskrift).Indeks;
+        Assert.Equal(Kol("Artikkelnr"), valgt.Produktkode);
+        Assert.Equal(Kol("Varenavn"), valgt.Navn);
+        Assert.Equal(Kol("Varenavn 2"), valgt.Navn2);
+        Assert.Equal(Kol("Beskrivelse"), valgt.Beskrivelse);
+        Assert.Equal(Kol("GTIN"), valgt.Gtin);
+        Assert.Equal(Kol("Varegruppe"), valgt.Varegruppe);
+        Assert.Equal(Kol("Overflate"), valgt.Overflate);
+        Assert.Equal(Kol("Konsept"), valgt.Konsept);
+        Assert.Equal(Kol("Enhet"), valgt.Enhet);
+        Assert.Equal(Kol("Nettopris"), valgt.PrisNetto);
+        Assert.Equal(Kol("Veiledende pris"), valgt.PrisVeiledende);
+        Assert.Equal(Kol("Rabattgruppe"), valgt.Rabattgruppe);
+        Assert.Equal(Kol("Komponenttype"), valgt.Komponenttype);
+        Assert.Equal(Kol("Produktgruppe"), valgt.Produktgruppe);
+        Assert.Equal(Kol("Lagervare (J/N)"), valgt.Lager);
+        Assert.Equal(Kol("Inaktiv (A/I)"), valgt.Inaktiv);
+        Assert.Single(rader);
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"/>");
+        var pdf = await new VareimportMal(_db, new FastTenant(), new PdfLogo(new TestMiljo(webRoot))).PdfAsync();
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdf, 0, 4));
+        if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
+        {
+            using var side = File.Create(Path.Combine(ut, "importmal.png"));
+            PDFtoImage.Conversion.SavePng(side, pdf, page: 0);
+        }
+    }
+
     private sealed class FastTenant : ITenantContext
     {
         public Tenant? Current => null;

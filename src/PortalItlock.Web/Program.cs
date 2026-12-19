@@ -117,6 +117,7 @@ builder.Services.AddScoped<TimeoversiktService>();
 builder.Services.AddScoped<FdvPdfService>();
 builder.Services.AddScoped<DorBeslagslistePdfService>();
 builder.Services.AddScoped<DorskjemaPdfService>();
+builder.Services.AddScoped<VareimportMal>();
 builder.Services.AddScoped<PlukklistePdfService>();
 builder.Services.AddScoped<TicketRapportPdfService>();
 builder.Services.AddScoped<ProduktsammendragPdfService>();
@@ -1666,6 +1667,15 @@ app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetr
     context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
+
+// Mal for vareimport: PDF til utskrift og Excel-fil å fylle ut (Varer → Importer varer).
+app.MapGet("/komponenter/importmal.pdf", async (VareimportMal mal) =>
+    Results.File(await mal.PdfAsync(), "application/pdf"))
+    .RequireAuthorization(ModulTildeling.KomponentPrisPolicy);
+
+app.MapGet("/komponenter/importmal.xlsx", () =>
+    Results.File(VareimportMal.Excel(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Mal for vareimport.xlsx"))
+    .RequireAuthorization(ModulTildeling.KomponentPrisPolicy);
 
 // Dørskjema: én dør per side, for hele prosjektet (valgfritt byggetrinn) eller én dør.
 static IResult DorskjemaFil(HttpContext context, byte[] pdf, string navn)
