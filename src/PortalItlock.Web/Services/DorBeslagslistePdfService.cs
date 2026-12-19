@@ -59,8 +59,8 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
             return Tabell(prosjekt, dorer, org, valgteByggetrinn);
         }
 
-        // B1 (liste-pdf-forslag.html): dørkortene som i tilbuds-PDF-en (lysegrå topp, uten
-        // status). Er det plass til flere dører på en side står de etter hverandre; et dørkort
+        // F5 (beslagsliste-farge-forslag.html): hvite dørkort med strek i organisasjonens farge
+        // ved dørnummeret, «Info om døren» og «Dørbeslag» med kort fargestrek under. Er det plass til flere dører på en side står de etter hverandre; et dørkort
         // som ikke får plass flyttes til neste side i stedet for å deles.
         var document = Document.Create(doc =>
         {
@@ -82,8 +82,7 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
                     {
                         var dor = dorer[i];
                         col.Item().PaddingTop(i == 0 ? 0 : 16).PreventPageBreak().Column(inner =>
-                            DorPdfSeksjoner.RenderDorSide(inner, dor, visPris: false, hentUtpris: _ => 0m,
-                                hodeBak: ListePdfStil.LysGra, hodeTekst: ListePdfStil.Ink, visStatus: false, fullLevering: true));
+                            DorPdfSeksjoner.RenderDorKortF5(inner, dor, org.Aksent));
                     }
                 });
 

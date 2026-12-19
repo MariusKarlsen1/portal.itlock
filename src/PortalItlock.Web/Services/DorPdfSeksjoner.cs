@@ -241,4 +241,180 @@ public static class DorPdfSeksjoner
     }
 
     private static string FormatKr(decimal value) => value.ToString("N2", Kultur) + " kr";
+
+    // ---------- Beslagsliste F5 (beslagsliste-farge-forslag.html) ----------
+    // Hvitt dørkort med tynn ramme. Øverst bare dørnummer og «dør til», med en loddrett strek i
+    // organisasjonens farge til venstre. Så «Info om døren» og «Dørbeslag», hver med en kort strek
+    // i fargen under overskriften (H4). Tynne linjer, ingen grå flater; LD-varer grå med merke.
+    // Merknad vises bare når den er fylt ut. Brukes bare av beslagslisten, ikke av tilbudet.
+    private static readonly Color F5Ramme = Color.FromHex("#E1E5EB");
+    private static readonly Color F5Linje = Color.FromHex("#ECECEA");
+    private static readonly Color F5Mut = Color.FromHex("#6B7385");
+    private static readonly Color F5Lys = Color.FromHex("#9AA0A6");
+
+    public static void RenderDorKortF5(ColumnDescriptor col, Dor dor, Color aksent)
+    {
+        var komponenter = dor.Komponenter.Where(k => k.Component is not null).OrderBy(k => k.Component!.Type?.Navn).ThenBy(k => k.Component!.Navn).ToList();
+
+        col.Item().Border(0.75f).BorderColor(F5Ramme).CornerRadius(6).Column(kort =>
+        {
+            // Hode: strek i fargen + dørnummer og dør til.
+            kort.Item().BorderBottom(0.75f).BorderColor(F5Ramme).Row(row =>
+            {
+                row.ConstantItem(3.5f).CornerRadiusTopLeft(5).Background(aksent);
+                row.RelativeItem().PaddingVertical(9).PaddingHorizontal(11).Text(t =>
+                {
+                    t.Span(dor.Dornummer).FontSize(14).Bold().FontColor(ListePdfStil.Ink);
+                    if (!string.IsNullOrWhiteSpace(dor.DorTil))
+                    {
+                        t.Span("   " + dor.DorTil).FontSize(9.5f).FontColor(F5Mut);
+                    }
+                });
+            });
+
+            kort.Item().PaddingHorizontal(12).PaddingTop(10).PaddingBottom(12).Column(inner =>
+            {
+                F5Overskrift(inner, "Info om døren", aksent);
+                F5Info(inner, dor);
+
+                inner.Item().PaddingTop(12);
+                F5Overskrift(inner, "Dørbeslag", aksent);
+                F5Beslag(inner, komponenter);
+
+                if (!string.IsNullOrWhiteSpace(dor.Notater))
+                {
+                    inner.Item().PaddingTop(10).Border(0.75f).BorderColor(F5Ramme).CornerRadius(5).PaddingVertical(7).PaddingHorizontal(9).Column(m =>
+                    {
+                        m.Item().Text("MERKNAD").FontSize(6.6f).SemiBold().FontColor(F5Lys).LetterSpacing(0.06f);
+                        m.Item().PaddingTop(2).Text(dor.Notater).FontSize(9);
+                    });
+                }
+            });
+        });
+    }
+
+    private static void F5Overskrift(ColumnDescriptor col, string tittel, Color aksent)
+    {
+        col.Item().Text(tittel).FontSize(9).Bold().FontColor(ListePdfStil.Ink);
+        col.Item().PaddingTop(3).PaddingBottom(6).Width(20).Height(2).CornerRadius(1).Background(aksent);
+    }
+
+    private static void F5Info(ColumnDescriptor col, Dor dor)
+    {
+        var funksjoner = string.Join(", ", dor.Funksjoner.IFastRekkefolge()
+            .Select(f => string.IsNullOrWhiteSpace(f.Forkortelse) ? f.Navn : $"{f.Forkortelse} {f.Navn}"));
+
+        var felter = new List<(string Etikett, string? Verdi)>
+        {
+            ("Dør ID", dor.DorIdMal?.Kode?.Trim()),
+            ("Dør til", dor.DorTil),
+            ("Rom nr.", dor.Romnr),
+            ("Etasje", dor.Etasje),
+            ("Sone", dor.Sone),
+            ("Dørkonstruksjon", string.IsNullOrWhiteSpace(dor.Dortype) ? null : dor.Dortype + (dor.ToFloyet ? " · 2-fløyet" : " · 1-fløyet")),
+        };
+        if (dor.Dortype == "Aluminium" && !string.IsNullOrWhiteSpace(dor.AluProfil))
+        {
+            felter.Add(("Profil", dor.AluProfil.Trim()));
+        }
+        felter.Add(("Bredde × høyde (mm)", dor.MalTekst));
+        felter.Add(("Slagretning", dor.Slagretning));
+        felter.Add(("Fri bredde 0,86", dor.FriBredde086 is null ? null : (dor.FriBredde086.Value ? "Ja" : "Nei")));
+        felter.Add(("Brann", dor.Brann));
+        felter.Add(("Lyd", dor.Lyd));
+        felter.Add(("Dørfunksjoner", string.IsNullOrWhiteSpace(funksjoner) ? null : funksjoner));
+
+        col.Item().Table(table =>
+        {
+            table.ColumnsDefinition(c =>
+            {
+                c.RelativeColumn();
+                c.RelativeColumn();
+                c.RelativeColumn();
+                c.RelativeColumn();
+            });
+
+            foreach (var (etikett, verdi) in felter)
+            {
+                table.Cell().PaddingVertical(3).PaddingRight(8).Column(fc =>
+                {
+                    fc.Item().Text(etikett.ToUpperInvariant()).FontSize(6.4f).SemiBold().FontColor(F5Lys).LetterSpacing(0.06f);
+                    fc.Item().PaddingTop(1).Text(string.IsNullOrWhiteSpace(verdi) ? "–" : verdi).FontSize(9.2f).SemiBold();
+                });
+            }
+        });
+    }
+
+    private static void F5Beslag(ColumnDescriptor col, List<DorKomponent> komponenter)
+    {
+        if (komponenter.Count == 0)
+        {
+            col.Item().Text("Ingen beslag registrert på denne døren.").FontSize(9).FontColor(F5Mut);
+            return;
+        }
+
+        var visOverflate = komponenter.Any(k => !string.IsNullOrWhiteSpace(k.Component!.Overflate));
+
+        col.Item().Table(table =>
+        {
+            table.ColumnsDefinition(c =>
+            {
+                c.RelativeColumn(2.2f);
+                c.RelativeColumn(3.6f);
+                if (visOverflate)
+                {
+                    c.RelativeColumn(1.2f);
+                }
+                c.RelativeColumn(0.9f);
+                c.RelativeColumn(0.9f);
+                c.RelativeColumn(1.3f);
+            });
+
+            table.Header(h =>
+            {
+                ListePdfStil.HodeTynn(h.Cell(), "Beslagstype");
+                ListePdfStil.HodeTynn(h.Cell(), "Beskrivelse");
+                if (visOverflate)
+                {
+                    ListePdfStil.HodeTynn(h.Cell(), "Overflate");
+                }
+                ListePdfStil.HodeTynn(h.Cell(), "Enhet");
+                ListePdfStil.HodeTynn(h.Cell(), "Antall", hoyre: true);
+                ListePdfStil.HodeTynn(h.Cell(), "Levering");
+            });
+
+            foreach (var k in komponenter)
+            {
+                var ld = k.LevertAv == LevertAv.Ld;
+                var tekst = ld ? F5Lys : ListePdfStil.Ink;
+                IContainer Rad() => table.Cell().BorderBottom(0.5f).BorderColor(F5Linje).PaddingVertical(4.5f).PaddingHorizontal(5);
+
+                Rad().Text(k.Component!.Type?.Navn ?? "").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
+                var besk = Rad().Text(k.Component.Navn).FontSize(8.5f).FontColor(tekst);
+                if (!ld)
+                {
+                    besk.SemiBold();
+                }
+                if (visOverflate)
+                {
+                    Rad().Text(k.Component.Overflate ?? "").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
+                }
+                Rad().Text(k.Enhet ?? k.Component.Enhet ?? "Stk").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
+                var antall = Rad().AlignRight().Text(k.Antall.ToString()).FontSize(8.5f).FontColor(tekst);
+                if (!ld)
+                {
+                    antall.Bold();
+                }
+                if (k.LevertAv == LevertAv.F)
+                {
+                    Rad().Text("Fra oss").FontSize(8.5f).FontColor(F5Mut);
+                }
+                else
+                {
+                    Rad().AlignLeft().Border(0.6f).BorderColor(F5Ramme).CornerRadius(3).PaddingHorizontal(4).PaddingVertical(0.5f)
+                        .Text(k.LevertAv.ToString().ToUpperInvariant()).FontSize(7.5f).Bold().FontColor(F5Mut);
+                }
+            }
+        });
+    }
 }
