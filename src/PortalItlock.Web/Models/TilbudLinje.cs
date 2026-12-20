@@ -25,6 +25,10 @@ public class TilbudLinje
     public int Rekkefolge { get; set; }
     public bool ErGruppering { get; set; }
 
+    // Hentet med «Synk varer» fra dørene: true. Lagt til for hånd: false.
+    // null = linjer fra før dette ble lagret (vet ikke), da spør Synk før de fjernes.
+    public bool? FraDorer { get; set; } = false;
+
     // Opsjonstilbud per dør: døren linjen (eller dør-overskriften) hører til.
     public int? DorId { get; set; }
     public string? Beskrivelse { get; set; }

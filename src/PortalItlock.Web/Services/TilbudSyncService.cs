@@ -90,7 +90,8 @@ public class TilbudSyncService(ApplicationDbContext db)
                         ? component.PrisVeiledende.Value
                         : BeregnUtpris(innpris, tilbud.PrisType, tilbud.Prosentsats),
                     LevertAv = levertAv,
-                    Rekkefolge = tilbud.Linjer.Count
+                    Rekkefolge = tilbud.Linjer.Count,
+                    FraDorer = true
                 });
             }
         }

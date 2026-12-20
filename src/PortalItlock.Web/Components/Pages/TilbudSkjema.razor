@@ -1044,6 +1044,14 @@ else if (_tilbud is not null)
         {
             <p class="save-success">@_syncMessage</p>
         }
+        @if (_ikkePaDorene.Count > 0)
+        {
+            <div class="sv-spor">
+                <span>Disse varene står ikke lenger på dørene i tilbudet: <b>@string.Join(", ", _ikkePaDorene.Select(l => l.Navn))</b>. Fjerne dem fra tilbudet?</span>
+                <button type="button" class="cancel-button" @onclick="BeholdIkkePaDorene">Behold</button>
+                <button type="button" class="add-button" @onclick="FjernIkkePaDorene">Fjern</button>
+            </div>
+        }
         @* Samme oppsett som ordrelinjene på arbeidsordre: søk, fritekst og knapp på én rad. *@
         <div class="sv-legg">
         <div class="component-search">
@@ -3026,11 +3034,19 @@ else if (_tilbud is not null)
         // eller bare på dører utenfor tilbudet) tas av tilbudet.
         var fIder = gruppert.Select(g => g.ComponentId).ToHashSet();
         var bareAndre = alleBrukt.Where(dk => !fIder.Contains(dk.ComponentId)).Select(dk => dk.ComponentId).ToHashSet();
-        foreach (var gammel in _tilbud!.Linjer.Where(l => l.ComponentId is int cid && bareAndre.Contains(cid)).ToList())
+        // Varer som er tatt bort fra dørene (dør slettet, beslag fjernet eller dør tatt ut av tilbudet):
+        // linjer som kom fra Synk fjernes. Linjer fra før vi visste hvor de kom fra, spørres det om.
+        // Plukkede linjer røres ikke.
+        bool KanFjernes(TilbudLinje l) => l.ComponentId is int cid && !fIder.Contains(cid) && !l.ErGruppering && l.DorId is null
+            && l.PrisType is null && !l.Plukket && l.AntallPlukket == 0;
+        var fjernet = 0;
+        foreach (var gammel in _tilbud!.Linjer.Where(l => KanFjernes(l) && (l.FraDorer == true || (l.ComponentId is int c && bareAndre.Contains(c) && l.FraDorer != false))).ToList())
         {
             _tilbud.Linjer.Remove(gammel);
             Db.TilbudLinjer.Remove(gammel);
+            fjernet++;
         }
+        _ikkePaDorene = _tilbud.Linjer.Where(l => KanFjernes(l) && l.FraDorer is null).ToList();
 
         foreach (var g in gruppert)
         {
@@ -3051,7 +3067,8 @@ else if (_tilbud is not null)
                     MontasjeMinutter = EffektivMontasjeMinutter(g.Component),
                     LevertAv = g.LevertAv,
                     RabattProsent = await HentKundeRabattProsent(g.Component),
-                    Rekkefolge = NesteVareRekkefolge()
+                    Rekkefolge = NesteVareRekkefolge(),
+                    FraDorer = true
                 };
                 OppdaterLinjePris(linje);
                 _tilbud.Linjer.Add(linje);
@@ -3059,6 +3076,7 @@ else if (_tilbud is not null)
             }
             else
             {
+                linje.FraDorer = true;
                 linje.Antall = g.Antall;
                 linje.Innpris = innpris;
                 linje.PrisVeiledende = MedOkning(g.Component.PrisVeiledende);
@@ -3079,9 +3097,40 @@ else if (_tilbud is not null)
         await Db.SaveChangesAsync();
         await OppdaterHendelser();
         await LastEgneDorer();
-        _syncMessage = dorFilter is null
+        _syncMessage = (dorFilter is null
             ? $"{gruppert.Count} {(gruppert.Count == 1 ? "varetype" : "varetyper")} synkronisert fra prosjektets dører."
-            : $"{gruppert.Count} {(gruppert.Count == 1 ? "varetype" : "varetyper")} synkronisert fra {dorFilter.Count} valgte dører.";
+            : $"{gruppert.Count} {(gruppert.Count == 1 ? "varetype" : "varetyper")} synkronisert fra {dorFilter.Count} valgte dører.")
+            + (fjernet > 0 ? $" {fjernet} {(fjernet == 1 ? "vare" : "varer")} som ikke lenger står på dørene, ble fjernet." : "");
+    }
+
+    // Linjer fra før Synk husket hvor de kom fra, og som ikke lenger står på dørene.
+    private List<TilbudLinje> _ikkePaDorene = [];
+
+    private async Task FjernIkkePaDorene()
+    {
+        foreach (var l in _ikkePaDorene)
+        {
+            _tilbud!.Linjer.Remove(l);
+            Db.TilbudLinjer.Remove(l);
+        }
+        var n = _ikkePaDorene.Count;
+        _ikkePaDorene = [];
+        OppdaterMontasjekostAutomatisk();
+        Db.TilbudHendelser.Add(NyHendelse($"{n} {(n == 1 ? "vare" : "varer")} som ikke lenger står på dørene, ble fjernet"));
+        await Db.SaveChangesAsync();
+        await OppdaterHendelser();
+        _syncMessage = $"{n} {(n == 1 ? "vare" : "varer")} fjernet fra tilbudet.";
+    }
+
+    // Beholdes de, regnes de som lagt til for hånd og spørres ikke om igjen.
+    private async Task BeholdIkkePaDorene()
+    {
+        foreach (var l in _ikkePaDorene)
+        {
+            l.FraDorer = false;
+        }
+        _ikkePaDorene = [];
+        await Db.SaveChangesAsync();
     }
 
     // Dørene «Synk» skal hente fra. Har tilbudet ikke dørvalg, men et annet tilbud

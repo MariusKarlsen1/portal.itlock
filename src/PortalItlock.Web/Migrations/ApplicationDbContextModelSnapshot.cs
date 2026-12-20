@@ -8993,6 +8993,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<bool>("ErGruppering")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("FraDorer")
+                        .HasColumnType("INTEGER");
+
                     b.Property<decimal>("Innpris")
                         .HasColumnType("TEXT");
 
