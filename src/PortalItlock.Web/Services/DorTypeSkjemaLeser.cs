@@ -31,7 +31,7 @@ public static partial class DorTypeSkjemaLeser
     [GeneratedRegex(@"^[A-ZÆØÅ]{1,4}[-_]?\d[\wÆØÅæøå-]*$")]
     private static partial Regex KodeRegex();
 
-    [GeneratedRegex(@"\d{1,3}(?:[    ]\d{3})*")]
+    [GeneratedRegex(@"\d{4,}|\d{1,3}(?:[    ]\d{3})*")]
     private static partial Regex TallRegex();
 
     [GeneratedRegex(@"^\s*([HV])\b", RegexOptions.IgnoreCase)]
@@ -68,6 +68,40 @@ public static partial class DorTypeSkjemaLeser
     {
         var m = TallRegex().Match(s ?? "");
         return m.Success && int.TryParse(Regex.Replace(m.Value, @"\D", ""), out var n) ? n : null;
+    }
+
+    [GeneratedRegex(@"(?<!\d)(?:\d{4}|\d{1,2}[\s.,'’]\d{3}|\d{3})(?!\d)")]
+    private static partial Regex MaalRegex();
+
+    // Bredde/høyde i mm. Tegningen kan ha andre tall på samme linje («1 1 090»), og noen
+    // PDF-er deler tallet opp («1 1 90»). Finnes ikke et troverdig dørmål, står feltet
+    // tomt i stedet for å bli 1.
+    public static int? Maal(string? s)
+    {
+        s ??= "";
+        foreach (Match m in MaalRegex().Matches(s))
+        {
+            if (int.Parse(Regex.Replace(m.Value, @"\D", "")) is var n and >= 300 and <= 9999)
+            {
+                return n;
+            }
+        }
+        var samlet = Regex.Replace(s, @"\s|mm", "");
+        return Regex.IsMatch(samlet, @"^\d{3,4}$") && int.Parse(samlet) is var k and >= 300 ? k : null;
+    }
+
+    // «- -» er et tomt felt, «EI-30-S -» er EI-30-S, og «Sidehengslet Sidehengslet» er ett ord.
+    public static string? Rens(string? s)
+    {
+        var ord = (s ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        bool Strek(string o) => o.All(c => c is '-' or '–' or '—');
+        while (ord.Count > 0 && Strek(ord[0])) ord.RemoveAt(0);
+        while (ord.Count > 0 && Strek(ord[^1])) ord.RemoveAt(ord.Count - 1);
+        if (ord.Count > 1 && ord.Count % 2 == 0 && ord.Take(ord.Count / 2).SequenceEqual(ord.Skip(ord.Count / 2)))
+        {
+            ord = ord.Take(ord.Count / 2).ToList();
+        }
+        return ord.Count == 0 ? null : string.Join(' ', ord);
     }
 
     private static List<int> AlleTall(string s) =>
@@ -148,14 +182,14 @@ public static partial class DorTypeSkjemaLeser
                     }
 
                     string? Tekst(string e) => rad.TryGetValue(e, out var v) && v.Count > 0 ? string.Join(' ', v).Trim() : null;
-                    string? Verdi(string e) { var t = Tekst(e); return string.IsNullOrWhiteSpace(t) || t == "-" ? null : t; }
+                    string? Verdi(string e) => Rens(Tekst(e));
 
                     var kode = koder[i].Tekst;
                     var slagTekst = Tekst("Slagretning") ?? "";
                     var slagM = SlagRegex().Match(slagTekst);
                     var antall = Tall(Tekst("Antall")) ?? Tall(Regex.Match(slagTekst, @"\((\d+)\)").Groups[1].Value) ?? 1;
-                    var b = Tall(Tekst("B="));
-                    var h = Tall(Tekst("H="));
+                    var b = Maal(Tekst("B="));
+                    var h = Maal(Tekst("H="));
                     var apning = Verdi("Åpningstype");
                     var talliBilde = AlleTall(string.Join(' ', (rad.GetValueOrDefault(Sett) ?? []).Concat(rad.GetValueOrDefault("B=") ?? []))).Where(n => n >= 250).ToList();
                     var toFloyet = (apning?.Contains("dobbel", StringComparison.OrdinalIgnoreCase) ?? false)
