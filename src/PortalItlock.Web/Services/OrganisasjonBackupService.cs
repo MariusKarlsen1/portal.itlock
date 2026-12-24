@@ -19,7 +19,10 @@ namespace PortalItlock.Web.Services;
 // 3. Den komprimeres (gzip) og krypteres (AES-256-GCM, se BackupKryptering).
 // 4. Den lastes opp til lagringen (Azure eller mappe på serveren).
 //
-// Kopiene ryddes etter alder: 14 daglige, 8 ukentlige og 12 månedlige.
+// Er ingenting endret siden forrige kopi, brukes den samme filen om igjen.
+//
+// Kopiene ryddes etter alder, se Beholdes: færre når de ligger på serveren,
+// for der deler de disk med databasene og koster penger hver måned.
 // Manuelle kopier og kopier tatt før en gjenoppretting beholdes i 60 dager.
 public class OrganisasjonBackupService(
     PlatformDbContext db,
@@ -28,6 +31,13 @@ public class OrganisasjonBackupService(
     ILogger<OrganisasjonBackupService> logger)
 {
     private static readonly SemaphoreSlim Las = new(1, 1);
+
+    // Hvor mange kopier som beholdes av hver type.
+    public static (int Daglige, int Ukentlige, int Manedlige) Beholdes(BackupLagringType lagring) =>
+        lagring == BackupLagringType.Azure ? (14, 8, 12) : (7, 4, 3);
+
+    // Kopier av organisasjoner som er slettet, fjernes etter så mange dager.
+    public const int SlettetOrganisasjonDager = 90;
 
     private string DataMappe => PlatformConnectionStringHelper.FinnDataMappe(config.GetConnectionString("DefaultConnection")!);
 
@@ -143,6 +153,23 @@ public class OrganisasjonBackupService(
                 backup.Feil = $"Kontrollen fant feil i kopien: {kontroll}";
             }
 
+            await using (var fil = File.OpenRead(kopi))
+            {
+                backup.KildeSha256 = Convert.ToHexString(await SHA256.HashDataAsync(fil, ct));
+            }
+
+            // Uendret siden forrige kopi: pek på den filen i stedet for å lagre en til.
+            if (backup.Kontrollert && await UendretKopiAsync(backup, lagring, ct) is { } lik)
+            {
+                backup.Sti = lik.Sti;
+                backup.Storrelse = lik.Storrelse;
+                backup.Sha256 = lik.Sha256;
+                db.TenantBackuper.Add(backup);
+                await db.SaveChangesAsync(ct);
+                await RyddAsync(tenant?.Id, ct);
+                return backup;
+            }
+
             // 3. Komprimer og krypter
             await using (var inn = File.OpenRead(kopi))
             await using (var ut = File.Create(kryptert))
@@ -180,6 +207,17 @@ public class OrganisasjonBackupService(
         }
 
         return backup;
+    }
+
+    // Siste kopi med nøyaktig samme innhold, hvis filen fortsatt ligger der og er hel.
+    private async Task<TenantBackup?> UendretKopiAsync(TenantBackup ny, IBackupLagring lagring, CancellationToken ct)
+    {
+        var lik = await db.TenantBackuper.AsNoTracking()
+            .Where(b => b.TenantId == ny.TenantId && b.ErPlattform == ny.ErPlattform && b.Feil == null
+                && b.Lagring == ny.Lagring && b.Storrelse > 0 && b.Sha256 != null && b.KildeSha256 == ny.KildeSha256)
+            .OrderByDescending(b => b.Tidspunkt)
+            .FirstOrDefaultAsync(ct);
+        return lik is not null && await lagring.ErHelAsync(lik.Sti, lik.Sha256!, ct) ? lik : null;
     }
 
     private static async Task KomprimerOgKrypterAsync(Stream inn, Stream ut, byte[] nokkel, CancellationToken ct)
@@ -243,19 +281,45 @@ public class OrganisasjonBackupService(
         void Behold(BackupType type, int antall) =>
             slett.AddRange(alle.Where(b => b.Type == type && b.Feil == null).Skip(antall));
 
-        Behold(BackupType.Daglig, 14);
-        Behold(BackupType.Ukentlig, 8);
-        Behold(BackupType.Manedlig, 12);
+        var (daglige, ukentlige, manedlige) = Beholdes(Lagring.Type);
+        Behold(BackupType.Daglig, daglige);
+        Behold(BackupType.Ukentlig, ukentlige);
+        Behold(BackupType.Manedlig, manedlige);
         var grense = DateTime.Now.AddDays(-60);
         slett.AddRange(alle.Where(b => b.Type is BackupType.Manuell or BackupType.ForGjenoppretting && b.Tidspunkt < grense));
         // Mislykkede forsøk har ingen fil; behold dem en uke så de synes.
         slett.AddRange(alle.Where(b => b.Feil != null && b.Tidspunkt < DateTime.Now.AddDays(-7)));
 
-        foreach (var b in slett.Distinct())
+        await SlettKopierAsync(slett.Distinct().ToList(), ct);
+    }
+
+    // Kopier som er igjen etter organisasjoner som er slettet.
+    public async Task RyddSlettedeOrganisasjonerAsync(CancellationToken ct = default)
+    {
+        var grense = DateTime.Now.AddDays(-SlettetOrganisasjonDager);
+        await SlettKopierAsync(await db.TenantBackuper
+            .Where(b => b.TenantId == null && !b.ErPlattform && b.Tidspunkt < grense)
+            .ToListAsync(ct), ct);
+    }
+
+    private async Task SlettKopierAsync(List<TenantBackup> slett, CancellationToken ct)
+    {
+        var ider = slett.Select(b => b.Id).ToHashSet();
+        var stier = slett.Select(b => b.Sti).Distinct().ToList();
+        // Flere kopier kan peke på samme fil; den slettes først med den siste.
+        var iBruk = (await db.TenantBackuper.AsNoTracking()
+                .Where(b => stier.Contains(b.Sti))
+                .Select(b => new { b.Id, b.Sti })
+                .ToListAsync(ct))
+            .Where(b => !ider.Contains(b.Id))
+            .Select(b => b.Sti)
+            .ToHashSet();
+
+        foreach (var b in slett)
         {
             try
             {
-                if (b.Storrelse > 0)
+                if (b.Storrelse > 0 && !iBruk.Contains(b.Sti))
                 {
                     await LagringFor(b).SlettAsync(b.Sti, ct);
                 }
@@ -462,6 +526,8 @@ public class OrganisasjonBackupBackgroundService(IServiceScopeFactory scopeFacto
                 .Select(b => b.Feil).ToList();
             return iDagsForsok.Any(f => f == null) || iDagsForsok.Count >= 3;
         }
+
+        await backup.RyddSlettedeOrganisasjonerAsync(ct);
 
         if (!HarIDag(null))
         {

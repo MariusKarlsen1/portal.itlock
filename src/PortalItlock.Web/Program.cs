@@ -200,11 +200,6 @@ if (Funksjonsbrytere.Tickets)
 {
     builder.Services.AddHostedService<TicketEskaleringBackgroundService>();
 }
-builder.Services.AddHttpClient<DatabaseBackupService>(client =>
-{
-    client.BaseAddress = new Uri("https://api.github.com/");
-});
-builder.Services.AddHostedService<DatabaseBackupBackgroundService>();
 builder.Services.AddHostedService<BlobKolonneOmorganisering>();
 // Flytter filene på varene ut av databasen og over på disk (KomponentFilLager).
 builder.Services.AddHostedService<KomponentFilFlytting>();
@@ -411,8 +406,8 @@ using (var seedScope = app.Services.CreateScope())
     // WAL lar lesere fortsette uforstyrret mens noe skrives, i stedet for at
     // skriving låser hele filen - se CODE_REVIEW.md 2026-10-08, funn A3.
     // Idempotent: SQLite lagrer journalmodus i selve fila, så dette er kun en
-    // no-op etter første oppstart. DatabaseBackupService checkpointer før
-    // kopiering, så backup forblir komplett.
+    // no-op etter første oppstart. Backup tas med VACUUM INTO, som
+    // også får med det som ligger i WAL-fila.
     platformDb.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
 
     // Steg 1 av flerkunde-oppsettet: sørger for at itlock AS finnes som

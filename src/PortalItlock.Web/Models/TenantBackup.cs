@@ -22,6 +22,8 @@ public class TenantBackup
     public BackupLagringType Lagring { get; set; }
     public required string Sti { get; set; }
     public string? Sha256 { get; set; }
+    // Sjekksum av databasen før komprimering. Lik forrige kopi = ingenting er endret.
+    public string? KildeSha256 { get; set; }
 
     // Kopien er åpnet og kontrollert (PRAGMA integrity_check) etter at den ble tatt.
     public bool Kontrollert { get; set; }

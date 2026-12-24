@@ -606,6 +606,9 @@ namespace PortalItlock.Web.Migrations.Platform
                     b.Property<string>("Feil")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("KildeSha256")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("Kontrollert")
                         .HasColumnType("INTEGER");
 

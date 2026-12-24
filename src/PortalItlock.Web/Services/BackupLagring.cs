@@ -12,6 +12,8 @@ public interface IBackupLagring
     Task LagreAsync(string sti, string kildefil, CancellationToken ct = default);
     Task HentAsync(string sti, string malfil, CancellationToken ct = default);
     Task SlettAsync(string sti, CancellationToken ct = default);
+    // Om filen ligger der og har riktig sjekksum.
+    Task<bool> ErHelAsync(string sti, string sha256, CancellationToken ct = default);
 }
 
 public sealed class LokalBackupLagring(string mappe) : IBackupLagring
@@ -44,6 +46,18 @@ public sealed class LokalBackupLagring(string mappe) : IBackupLagring
         }
 
         return Task.CompletedTask;
+    }
+
+    public async Task<bool> ErHelAsync(string sti, string sha256, CancellationToken ct = default)
+    {
+        var fil = Full(sti);
+        if (!File.Exists(fil))
+        {
+            return false;
+        }
+
+        await using var inn = File.OpenRead(fil);
+        return Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(inn, ct)) == sha256;
     }
 }
 
@@ -98,4 +112,7 @@ public sealed class AzureBackupLagring(HttpClient http, string containerSasUrl) 
             throw new InvalidOperationException($"Azure svarte {(int)resp.StatusCode} ved sletting.");
         }
     }
+
+    // Å laste ned for å kontrollere koster mer enn å lagre en ny kopi.
+    public Task<bool> ErHelAsync(string sti, string sha256, CancellationToken ct = default) => Task.FromResult(false);
 }

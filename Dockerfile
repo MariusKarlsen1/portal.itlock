@@ -13,4 +13,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=build /app/publish .
 ENV ASPNETCORE_ENVIRONMENT=Production
+# Færre minneområder i glibc, så minne fra bilder og PDF-er gis tilbake.
+ENV MALLOC_ARENA_MAX=2
 ENTRYPOINT ["dotnet", "PortalItlock.Web.dll"]
