@@ -19,6 +19,9 @@ public class ProsjektRevisjon
     /// JSON (List&lt;RevDor&gt;) når versjonen er låst. Null = åpen.
     public string? Innhold { get; set; }
 
+    /// JSON (RevGrunnlag): tegningene og Dør ID-ene da versjonen ble låst. Null i åpen og i eldre versjoner.
+    public string? Grunnlag { get; set; }
+
     /// Versjonen montørene jobber etter. Nøyaktig én per prosjekt.
     public bool ForMontorer { get; set; }
 

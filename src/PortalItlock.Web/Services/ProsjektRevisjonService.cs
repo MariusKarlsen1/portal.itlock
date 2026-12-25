@@ -93,6 +93,10 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
         return json is null ? await DagensAsync(prosjektId) : Les(json);
     }
 
+    /// En låst versjon slik den var, med tegninger, beslag og Dør ID-er. Bare til visning.
+    public async Task<RevVisning> VisningAsync(int prosjektId, int nr) =>
+        await ProsjektRevisjonGrunnlag.VisningAsync(db, prosjektId, nr, await InnholdAsync(prosjektId, nr));
+
     public async Task<List<RevDor>> DagensAsync(int prosjektId) => Sorter((await db.Dorer.AsNoTracking()
             .Where(d => d.ProsjektId == prosjektId)
             .Include(d => d.Funksjoner)
@@ -229,13 +233,23 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
 
     // ---------- Ny revisjon ----------
 
+    /// Siden kan huske dører som er endret et annet sted (en kollega eller en annen fane). Da ville
+    /// gamle verdier sett like ut som målet og ikke blitt satt tilbake. Derfor leses alt ferskt.
+    /// Den som kaller, må hente sine egne data på nytt etterpå.
+    private async Task LesFerskAsync()
+    {
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+    }
+
     public sealed record NyResultat(int Nr, List<string> Beholdt);
 
     /// Låser den åpne versjonen og starter en ny. Uten fraNr starter den som en kopi av
-    /// den åpne; med fraNr settes dørene tilbake slik de var i den versjonen først.
+    /// den åpne; med fraNr settes dørene, tegningene og Dør ID-ene tilbake slik de var der først.
     /// Beholdt = dører som ikke var med i fraNr, men som har historikk og derfor står igjen.
     public async Task<NyResultat> NyAsync(int prosjektId, string? notat, string? lagetAv, int? fraNr = null)
     {
+        await LesFerskAsync();
         await using var tx = await db.Database.BeginTransactionAsync();
         var rader = await db.ProsjektRevisjoner.Where(r => r.ProsjektId == prosjektId).OrderBy(r => r.Nr).ToListAsync();
         if (rader.Count == 0)
@@ -247,6 +261,7 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
         }
         var aapen = rader[^1];
         aapen.Innhold = JsonSerializer.Serialize(await DagensAsync(prosjektId));
+        aapen.Grunnlag = await ProsjektRevisjonGrunnlag.DagensJsonAsync(db, prosjektId);
         var ny = new ProsjektRevisjon { ProsjektId = prosjektId, Nr = aapen.Nr + 1, Notat = string.IsNullOrWhiteSpace(notat) ? null : notat.Trim(), LagetAv = lagetAv };
         db.ProsjektRevisjoner.Add(ny);
         await db.SaveChangesAsync();
@@ -254,7 +269,9 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
         List<string> beholdt = [];
         if (fraNr is int nr && nr != aapen.Nr && rader.FirstOrDefault(r => r.Nr == nr)?.Innhold is { } json)
         {
-            var maal = Les(json);
+            // Tegningene og Dør ID-ene først, så dørene kan kobles til dem igjen.
+            var nyId = await ProsjektRevisjonGrunnlag.GjenopprettAsync(db, prosjektId, await ProsjektRevisjonGrunnlag.HentAsync(db, prosjektId, nr));
+            var maal = Les(json).Select(d => d.DorIdMalId is int m && nyId.TryGetValue(m, out var n) ? d with { DorIdMalId = n } : d).ToList();
             var ider = maal.Select(d => d.Id).ToHashSet();
             foreach (var id in await db.Dorer.Where(d => d.ProsjektId == prosjektId).Select(d => d.Id).ToListAsync())
             {
@@ -309,6 +326,7 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
     /// Feil = hvorfor det ikke gikk. Forrige brukes til «Gjør om» (SettDorAsync).
     public async Task<(string? Feil, RevDor? Forrige)> AngreAsync(int prosjektId, int fraNr, int dorId, int? componentId, string? felt)
     {
+        await LesFerskAsync();
         var gammel = (await InnholdAsync(prosjektId, fraNr)).FirstOrDefault(d => d.Id == dorId);
         var naa = (await DagensAsync(prosjektId)).FirstOrDefault(d => d.Id == dorId);
         var maal = gammel;

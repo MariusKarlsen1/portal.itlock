@@ -1,22 +1,17 @@
-@using System.Globalization
 @using Microsoft.EntityFrameworkCore
 @using PortalItlock.Web.Data
 @using PortalItlock.Web.Models
 @using PortalItlock.Web.Services
 @inject ApplicationDbContext Db
-@inject ProsjektRevisjonService Revisjoner
 
-@* En tidligere versjon av prosjektet: dørene, beslagene og tilbudene slik de var.
-   Versjonen endres aldri. Endrer man noe, lages en ny revisjon som bygger på den. *@
+@* En tidligere versjon av prosjektet, slik den var: dørene med beslag, plantegningene,
+   Dør ID-ene og tilbudene. Alt er låst. Forskjeller vises bare i sammenligningen på
+   fanen Revisjoner. *@
 <div class="rs">
-    @if (!_lastet)
-    {
-        <p class="rs-m">Laster …</p>
-    }
-    else if (Fane == "tilbud")
+    @if (Fane == "tilbud")
     {
         <section class="rs-k">
-            <h3>Tilbud laget fra @ProsjektRevisjon.NavnFor(Nr)</h3>
+            <h3>Tilbud laget fra @ProsjektRevisjon.NavnFor(Versjon.Nr)</h3>
             @if (_pdfer.Count == 0)
             {
                 <p class="rs-tom">Det er ikke laget tilbud fra denne versjonen.</p>
@@ -27,129 +22,162 @@
             }
         </section>
     }
-    else if (Fane == "beslagsliste")
+    else if (Fane is "beslagsliste" or "fdv")
     {
+        var fdv = Fane == "fdv";
         <section class="rs-k">
-            <h3>Beslag i @ProsjektRevisjon.NavnFor(Nr)</h3>
+            <h3>@(fdv ? "Varer med FDV" : "Beslag") i @ProsjektRevisjon.NavnFor(Versjon.Nr)</h3>
             <div class="rs-rull"><table>
-                <thead><tr><th>Vare</th><th>Leveres av</th><th class="n">Antall</th></tr></thead>
+                <thead><tr><th>Vare</th><th>Leveres av</th><th class="n">Dører</th><th class="n">Antall</th>@if (fdv) {<th class="n">FDV</th>}</tr></thead>
                 <tbody>
-                    @foreach (var g in _dorer.SelectMany(d => d.Varer).Where(v => !v.ErOpsjon).GroupBy(v => (v.ComponentId, v.LevertAv)).OrderBy(g => g.First().Type).ThenBy(g => g.First().Navn))
+                    @foreach (var g in Versjon.Dorer.SelectMany(d => d.Komponenter).Where(v => !v.ErOpsjon).GroupBy(v => (v.ComponentId, v.LevertAv)).OrderBy(g => g.First().Component!.Type?.Navn).ThenBy(g => g.First().Component!.Navn))
                     {
-                        <tr><td><b>@g.First().Navn</b><small>@g.First().Type</small></td><td>@g.Key.LevertAv.Visningsnavn()</td><td class="n">@g.Sum(v => v.Antall) @g.First().Enhet</td></tr>
+                        var vare = g.First().Component!;
+                        <tr>
+                            <td><span class="rs-vare"><VareBilde Component="vare" /><span><b>@vare.Navn</b><small>@vare.Type?.Navn</small></span></span></td>
+                            <td>@g.Key.LevertAv.Visningsnavn()</td><td class="n">@g.Count()</td><td class="n">@g.Sum(v => v.Antall) @(g.First().Enhet ?? vare.Enhet)</td>
+                            @if (fdv) {<td class="n">@if (vare.FdvFilnavn is not null) {<a class="rs-kn s" href="@($"/komponent/{vare.Id}/fdv")" target="_blank">Åpne</a>} else {<span class="rs-m">Mangler</span>}</td>}
+                        </tr>
                     }
                 </tbody>
             </table></div>
+            @if (Versjon.Dorer.All(d => d.Komponenter.Count == 0)) {<p class="rs-tom">Ingen beslag på dørene i denne versjonen.</p>}
+        </section>
+    }
+    else if (Fane == "dorid")
+    {
+        <section class="rs-k">
+            <h3>Dør ID i @ProsjektRevisjon.NavnFor(Versjon.Nr)</h3>
+            @if (Versjon.DorIder is null)
+            {
+                <p class="rs-tom">Dør ID-ene ble ikke lagret da denne versjonen ble låst. Mål, brann og lyd fra Dør ID-ene står på dørene.</p>
+            }
+            else if (Versjon.DorIder.Count == 0)
+            {
+                <p class="rs-tom">Ingen Dør ID i denne versjonen.</p>
+            }
+            else
+            {
+                <div class="rs-rull"><table>
+                    <thead><tr><th>Dør ID</th><th>Dørkonstruksjon</th><th>Fløyer</th><th class="n">Bredde mm</th><th class="n">Høyde mm</th><th>Brann</th><th>Lyd</th><th>Terskel</th><th>Merknad</th><th class="n">Brukes på</th></tr></thead>
+                    <tbody>
+                        @foreach (var m in Versjon.DorIder)
+                        {
+                            <tr><td><b>@m.Kode</b></td><td>@T(m.Dorkonstruksjon)</td><td>@(m.ToFloyet switch { true => "2-fløyet", false => "1-fløyet", _ => "–" })</td><td class="n">@T(m.Bredde?.ToString())</td><td class="n">@T(m.Hoyde?.ToString())</td><td>@T(m.Brann)</td><td>@T(m.Lyd)</td><td>@T(m.Terskel)</td><td>@T(m.Merknad)</td><td class="n">@(Versjon.Dorer.Count(d => d.DorIdMalId == m.Id) is var n && n == 1 ? "1 dør" : $"{n} dører")</td></tr>
+                        }
+                    </tbody>
+                </table></div>
+            }
+        </section>
+    }
+    else if (Fane == "lasplan")
+    {
+        <section class="rs-k">
+            <h3>Låsplan</h3>
+            <p class="rs-tom">Låsplanen er felles for alle versjonene. <a href="@($"/prosjekt/{ProsjektId}/lasplan/pdf")" target="_blank">Åpne låsplanen som PDF</a></p>
         </section>
     }
     else
     {
-        <div class="rs-topp">
-            <input type="search" placeholder="Søk dør, rom eller beslag" aria-label="Søk dør, rom eller beslag" @bind="_sok" @bind:event="oninput" />
-            <span class="rs-m">@_dorer.Count dører</span>
-            @if (OnEndre.HasDelegate)
-            {
-                <button type="button" class="rs-kn p rs-sp" @onclick="@(() => Endre(RevHandling.NyDor, null))"><Icon Name="plus" />Legg til dør</button>
-            }
-        </div>
-        @foreach (var d in _dorer.Where(Treff))
+        @if (Fane is "plantegninger" or "status")
         {
-            var rader = _rader.GetValueOrDefault(d.Id) ?? [];
-            <section class="rs-k" @key="d.Id">
-                <h3>
-                    @d.Dornummer <span class="rs-m">@string.Join(" · ", new[] { d.Rom, d.Etasje, d.Mal, d.Slagretning, d.Brann }.Where(s => !string.IsNullOrWhiteSpace(s)))</span>
-                    @if (rader.Any(r => r.Dor == RevType.Ny)) {<span class="rs-lapp g">Ny dør</span>}
-                    @foreach (var f in rader.Where(r => r.Felt is not null && r.Type == RevType.Endret))
-                    {
-                        <span class="rs-lapp gul">@f.Navn var @f.FraTekst</span>
-                    }
-                    @if (OnEndre.HasDelegate)
-                    {
-                        <span class="rs-sp rs-knapper">
-                            <button type="button" class="rs-kn s" aria-label="Legg til beslag på dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.ApneDor, d))"><Icon Name="plus" />Legg til beslag</button>
-                            <button type="button" class="rs-kn s" aria-label="Endre dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.ApneDor, d))"><Icon Name="edit" />Endre</button>
-                            <button type="button" class="rs-ik" title="Fjern døren" aria-label="Fjern dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.FjernDor, d))"><Icon Name="trash" /></button>
-                        </span>
-                    }
-                </h3>
-                @if (d.Varer.Count == 0)
-                {
-                    <p class="rs-tom">Ingen beslag på døren.</p>
-                }
-                else
-                {
-                    <div class="rs-rull"><table>
-                        <thead><tr><th>Beslag</th><th></th><th>Leveres av</th><th class="n">Antall</th>@if (OnEndre.HasDelegate) {<th></th>}</tr></thead>
-                        <tbody>
-                            @foreach (var v in d.Varer)
-                            {
-                                var x = rader.FirstOrDefault(r => r.ComponentId == v.ComponentId && r.Dor == RevType.Lik);
-                                <tr>
-                                    <td><b>@v.Navn</b><small>@v.Type</small></td>
-                                    <td>@if (v.ErOpsjon) {<span class="rs-lapp">Opsjon</span>} @if (x?.Type == RevType.Ny) {<span class="rs-lapp g">Ny</span>} else if (x?.Type == RevType.Endret && x.Fra != x.Til) {<span class="rs-lapp gul">Var @x.Fra</span>}</td>
-                                    <td>@v.LevertAv.Visningsnavn()</td>
-                                    <td class="n">@v.Antall @v.Enhet</td>
-                                    @if (OnEndre.HasDelegate)
+            @if (Versjon.Tegninger.Count == 0)
+            {
+                if (Fane == "plantegninger") {<p class="list-empty">Ingen plantegninger i denne versjonen.</p>}
+            }
+            else
+            {
+                var valgt = Versjon.Tegninger.FirstOrDefault(t => t.Tegning.Id == _tegningId) ?? Versjon.Tegninger.OrderByDescending(t => PaaTegning(t.Tegning.Id).Count()).First();
+                <section class="rs-k">
+                    <h3>
+                        <Icon Name="map" />
+                        @if (Versjon.Tegninger.Count > 1)
+                        {
+                            <select aria-label="Velg tegning" value="@valgt.Tegning.Id" @onchange="@(e => _tegningId = int.Parse((string)e.Value!))">
+                                @foreach (var gruppe in Versjon.Tegninger.GroupBy(t => t.Tegning.Byggetrinn ?? ""))
+                                {
+                                    @foreach (var t in gruppe)
                                     {
-                                        <td class="rs-fj"><button type="button" class="rs-ik" title="Fjern beslaget" aria-label="Fjern @v.Navn fra dør @d.Dornummer" @onclick="@(() => Endre(RevHandling.FjernVare, d, v))"><Icon Name="trash" /></button></td>
+                                        <option value="@t.Tegning.Id">@(gruppe.Key == "" ? "" : gruppe.Key + " · ")@t.Tegning.Navn</option>
                                     }
-                                </tr>
-                            }
-                        </tbody>
-                    </table></div>
-                }
-            </section>
+                                }
+                            </select>
+                        }
+                        else
+                        {
+                            <span>@valgt.Tegning.Navn</span>
+                        }
+                        <span class="rs-m">@(valgt.Tegning.Revisjon > 0 ? $"Rev. {valgt.Tegning.Revisjon} · " : "")@(PaaTegning(valgt.Tegning.Id).Count() is var ant && ant == 1 ? "1 dør" : $"{ant} dører")</span>
+                    </h3>
+                    @if (valgt.Url is null)
+                    {
+                        <p class="rs-tom">Tegningen er slettet, og filen finnes ikke lenger.</p>
+                    }
+                    else
+                    {
+                        <div class="rs-plan" data-hjulzoom @key="valgt.Url">
+                            <div class="rs-flate" data-hjulzoom-flate>
+                                <img src="@valgt.Url" alt="@valgt.Tegning.Navn" />
+                                @foreach (var d in PaaTegning(valgt.Tegning.Id))
+                                {
+                                    var dor = d;
+                                    <button type="button" class="rs-pin" title="@($"{d.Dornummer} {d.DorTil}")" style="@RevisjonDor.Plass(d)" @onclick="@(() => _dor = dor)"><i></i><span>@d.Dornummer</span></button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </section>
+            }
+        }
+        @if (Fane != "plantegninger")
+        {
+            @if (Versjon.Dorer.Count == 0)
+            {
+                <p class="list-empty">Ingen dører i denne versjonen.</p>
+            }
+            else
+            {
+                <DorListe @key="Versjon" ProsjektId="ProsjektId" Dorer="Versjon.Dorer" Valgte="_valgte" ValgtDorId="_dor?.Id" OnVelgDor="@(d => _dor = d)" />
+            }
         }
     }
 </div>
 
+@if (_dor is not null)
+{
+    <RevisjonDor Dor="_dor" Versjon="Versjon" OnBytt="@(d => _dor = d)" OnLukk="@(() => _dor = null)" />
+}
+
 @code {
     [Parameter, EditorRequired] public int ProsjektId { get; set; }
-    [Parameter, EditorRequired] public int Nr { get; set; }
+    [Parameter, EditorRequired] public RevVisning Versjon { get; set; } = default!;
     [Parameter] public string Fane { get; set; } = "dorer";
     [Parameter] public string? KundeNavn { get; set; }
-    /// Brukeren vil endre noe. Den som eier siden spør om ny revisjon, og gjør endringen der.
-    [Parameter] public EventCallback<RevEndring> OnEndre { get; set; }
-
-    public enum RevHandling { NyDor, ApneDor, FjernDor, FjernVare }
-    public sealed record RevEndring(RevHandling Handling, int? DorId = null, int? ComponentId = null, string Tekst = "");
-
-    private Task Endre(RevHandling handling, RevDor? d, RevVare? v = null) => OnEndre.InvokeAsync(new RevEndring(handling, d?.Id, v?.ComponentId, handling switch
-    {
-        RevHandling.FjernDor => $"Dør {d!.Dornummer} fjernes i den nye revisjonen.",
-        RevHandling.FjernVare => $"{v!.Navn} fjernes fra dør {d!.Dornummer} i den nye revisjonen.",
-        _ => ""
-    }));
 
     private sealed record Pdf(int Id, string Navn, string Mottaker, DateTime Dato);
 
-    private bool _lastet;
-    private int? _nr;
-    private string _sok = "";
-    private List<RevDor> _dorer = [];
-    private Dictionary<int, List<RevRad>> _rader = [];
+    private RevVisning? _lastet;
+    private int? _tegningId;
+    private Dor? _dor;
+    private readonly HashSet<int> _valgte = [];
     private List<Pdf> _pdfer = [];
+
+    private static string T(string? s) => string.IsNullOrWhiteSpace(s) ? "–" : s;
+    private IEnumerable<Dor> PaaTegning(int id) => Versjon.Dorer.Where(d => d.PlantegningId == id && d.PosX.HasValue && d.PosY.HasValue);
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_nr == Nr)
+        if (ReferenceEquals(_lastet, Versjon))
         {
             return;
         }
-        _nr = Nr;
-        _lastet = false;
-        _dorer = await Revisjoner.InnholdAsync(ProsjektId, Nr);
-        // Det som er endret siden versjonen før merkes.
-        _rader = Nr == 0 ? [] : ProsjektRevisjonService.Sammenlign(await Revisjoner.InnholdAsync(ProsjektId, Nr - 1), _dorer, new Dictionary<int, decimal>())
-            .GroupBy(r => r.DorId).ToDictionary(g => g.Key, g => g.ToList());
+        _lastet = Versjon;
+        (_dor, _tegningId) = (null, null);
+        _valgte.Clear();
         var tilbud = Db.Tilbud.Where(t => t.ProsjektId == ProsjektId).Select(t => t.Id);
         _pdfer = (await Db.LagredePdfer.AsNoTracking()
-                .Where(p => (p.EntityType == "Tilbud" || p.EntityType == OrdrebekreftelsePdfService.EntityType) && tilbud.Contains(p.EntityId) && (p.RevisjonNr ?? 0) == Nr)
+                .Where(p => (p.EntityType == "Tilbud" || p.EntityType == OrdrebekreftelsePdfService.EntityType) && tilbud.Contains(p.EntityId) && (p.RevisjonNr ?? 0) == Versjon.Nr)
                 .OrderByDescending(p => p.OpprettetDato).Select(p => new { p.Id, p.Navn, p.Mottaker, p.OpprettetDato }).ToListAsync())
             .Select(p => new Pdf(p.Id, p.Navn, p.Mottaker ?? KundeNavn ?? "Kunden", p.OpprettetDato)).ToList();
-        _lastet = true;
     }
-
-    private bool Treff(RevDor d) => string.IsNullOrWhiteSpace(_sok)
-        || $"{d.Dornummer} {d.Romnr} {d.DorTil} {d.Etasje} {string.Join(' ', d.Varer.Select(v => v.Navn))}".Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase);
 }

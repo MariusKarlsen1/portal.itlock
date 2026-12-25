@@ -1402,6 +1402,15 @@ app.MapGet("/plantegningrevisjon/{id:int}", async (int id, ApplicationDbContext 
         : Results.File(rev.Data, FilSikkerhet.TryggContentType(rev.ContentType));
 }).RequireAuthorization();
 
+// En slettet plantegning som fortsatt vises i en låst revisjon av prosjektet.
+app.MapGet("/plantegningarkiv/{id:int}", async (int id, ApplicationDbContext db) =>
+{
+    var arkiv = await db.PlantegningArkiv.FindAsync(id);
+    return arkiv is null
+        ? Results.NotFound()
+        : Results.File(arkiv.Data, FilSikkerhet.TryggContentType(arkiv.ContentType));
+}).RequireAuthorization();
+
 app.MapGet("/prosjektvedlegg/{id:int}", async (int id, ApplicationDbContext db) =>
 {
     var vedlegg = await db.ProsjektVedlegg.FindAsync(id);

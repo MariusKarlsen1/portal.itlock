@@ -5992,6 +5992,40 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("Plantegninger", (string)null);
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.PlantegningArkiv", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<string>("Filnavn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PlantegningId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ProsjektId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Revisjon")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProsjektId");
+
+                    b.ToTable("PlantegningArkiv");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.PlantegningBrann", b =>
                 {
                     b.Property<int>("Id")
@@ -6788,6 +6822,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<bool>("ForMontorer")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Grunnlag")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Innhold")
                         .HasColumnType("TEXT");
@@ -11042,6 +11079,17 @@ namespace PortalItlock.Web.Migrations
                 {
                     b.HasOne("PortalItlock.Web.Models.Prosjekt", "Prosjekt")
                         .WithMany("Plantegninger")
+                        .HasForeignKey("ProsjektId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Prosjekt");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.PlantegningArkiv", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Prosjekt", "Prosjekt")
+                        .WithMany()
                         .HasForeignKey("ProsjektId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

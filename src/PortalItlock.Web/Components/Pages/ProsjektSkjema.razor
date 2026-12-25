@@ -113,7 +113,7 @@ else
                 </div>
             }
         </div>
-        @if (Id.HasValue && !_erMobilvisning && KanRedigereProsjekt)
+        @if (Id.HasValue && !_erMobilvisning && KanRedigereProsjekt && _visRevisjonNr is null)
         {
             @* "Ny"-menyen er bare snarveier til fanene der tingene lages. *@
             <div class="ph-handlinger">
@@ -186,9 +186,9 @@ else
            egen fane - den åpnes med «Rediger»-knappen øverst. *@
         <nav class="prosjekt-tabs">
             <button type="button" class="@TabClass("status")" @onclick="@(() => _activeTab = "status")"><Icon Name="home" />Oversikt</button>
-            <button type="button" class="@TabClass("dorer")" @onclick="@(() => _activeTab = "dorer")">Dører<span class="tab-antall">@_dorer.Count</span></button>
-            <button type="button" class="@TabClass("plantegninger")" @onclick="@(() => _activeTab = "plantegninger")">Plantegninger<span class="tab-antall">@_plantegninger.Count</span></button>
-            <button type="button" class="@TabClass("dorid") mobil-admin-fane" @onclick="@(() => _activeTab = "dorid")">Dør ID<span class="tab-antall">@_dorIdMaler.Count</span></button>
+            <button type="button" class="@TabClass("dorer")" @onclick="@(() => _activeTab = "dorer")">Dører<span class="tab-antall">@(_visRevisjon?.Dorer.Count ?? _dorer.Count)</span></button>
+            <button type="button" class="@TabClass("plantegninger")" @onclick="@(() => _activeTab = "plantegninger")">Plantegninger<span class="tab-antall">@(_visRevisjon?.Tegninger.Count ?? _plantegninger.Count)</span></button>
+            <button type="button" class="@TabClass("dorid") mobil-admin-fane" @onclick="@(() => _activeTab = "dorid")">Dør ID<span class="tab-antall">@(_visRevisjon is null ? _dorIdMaler.Count : _visRevisjon.DorIder?.Count ?? 0)</span></button>
             @if (!SkjulteFaner.Contains("tilbud"))
             {
                 <button type="button" class="@TabClass("tilbud") mobil-admin-fane" @onclick="@(() => _activeTab = "tilbud")">Tilbud<span class="tab-antall @(_tilbud.Any(t => t.Status == EndringsmeldingStatus.Godkjent) ? "tab-antall-ok" : "")">@_tilbud.Count</span></button>
@@ -226,10 +226,6 @@ else
             <div class="tb-modal" role="dialog" aria-modal="true" aria-label="Ny revisjon" @onclick:stopPropagation="true">
                 <h3>Ønsker du en ny revisjon?</h3>
                 <p class="tbk-hjelp">@ProsjektRevisjon.NavnFor(SisteRevisjon + 1) bygger videre på @ProsjektRevisjon.NavnFor(sporNr). Alle de andre versjonene blir liggende som de er.</p>
-                @if (!string.IsNullOrEmpty(_revEndring?.Tekst))
-                {
-                    <p class="tbk-hjelp"><b>@_revEndring.Tekst</b></p>
-                }
                 <div class="tb-modal-knapper">
                     <button type="button" class="tb-kn" disabled="@_lagerRevisjon" @onclick="LukkSporRevisjon">Nei</button>
                     <button type="button" class="tb-kn tb-kn-p" disabled="@_lagerRevisjon" @onclick="LagRevisjonFraLaast">@(_lagerRevisjon ? "Lager …" : $"Ja, lag {ProsjektRevisjon.NavnFor(SisteRevisjon + 1)}")</button>
@@ -251,19 +247,29 @@ else
         {
             <RevisjonerPanel ProsjektId="Id.Value" Versjoner="_revisjoner" VisNr="VistRevisjon" KanRedigere="KanRedigereProsjekt"
                              BrukerId="_naverendeBrukerId" BrukerNavn="@_naverendeBruker?.Navn" Opprettet="_form.OpprettetDato" KundeNavn="@KundeNavn"
-                             OnVis="VisRevisjon" OnTilbud="@(() => { _visRevisjonNr = null; _activeTab = "tilbud"; })" OnEndret="RevisjonEndret" />
+                             OnVis="VisRevisjon" OnApne="ApneRevisjon" OnTilbud="@(() => { (_visRevisjonNr, _visRevisjon) = (null, null); _activeTab = "tilbud"; })" OnEndret="RevisjonEndret" />
         }
     }
     else if (Id.HasValue && _visRevisjonNr is int vistNr && RevisjonsFaner.Contains(_activeTab))
     {
-        @if (_activeTab is "status" or "dorer" or "montering" or "beslagsliste" or "tilbud")
+        <div class="pk-laast" role="status">
+            <Icon Name="lock" />
+            <span><b>@ProsjektRevisjon.NavnFor(vistNr)</b> er låst</span>
+            <span class="pk-laast-kn">
+                @if (KanRedigereProsjekt)
+                {
+                    <button type="button" class="ph-knapp ph-knapp-liten ph-knapp-primar" @onclick="@(() => _sporRevisjon = true)"><Icon Name="plus" />Ny revisjon fra denne</button>
+                }
+                <button type="button" class="ph-knapp ph-knapp-liten" @onclick="@(() => ApneRevisjon(SisteRevisjon))">Gå til @ProsjektRevisjon.NavnFor(SisteRevisjon)</button>
+            </span>
+        </div>
+        @if (_visRevisjon is not null)
         {
-            <RevisjonVisning ProsjektId="Id.Value" Nr="vistNr" Fane="@_activeTab" KundeNavn="@KundeNavn"
-                             OnEndre="@(KanRedigereProsjekt ? EventCallback.Factory.Create<RevisjonVisning.RevEndring>(this, SporNyRevisjon) : default)" />
+            <RevisjonVisning ProsjektId="Id.Value" Versjon="_visRevisjon" Fane="@_activeTab" KundeNavn="@KundeNavn" />
         }
         else
         {
-            <p class="list-empty">Denne fanen viser alltid den nyeste versjonen. Åpne @ProsjektRevisjon.NavnFor(SisteRevisjon) på fanen Revisjoner for å se den.</p>
+            <p class="list-empty">Laster …</p>
         }
     }
     else if (!Id.HasValue || _activeTab == "oversikt")
@@ -3559,14 +3565,7 @@ else
 
     // Vil man endre noe i en tidligere versjon, spør vi om en ny revisjon som starter derfra.
     private bool _sporRevisjon, _lagerRevisjon;
-    private RevisjonVisning.RevEndring? _revEndring;
     private string? _revBeskjed;
-
-    private void SporNyRevisjon(RevisjonVisning.RevEndring endring)
-    {
-        _revEndring = endring;
-        _sporRevisjon = true;
-    }
 
     private void LukkSporRevisjon()
     {
@@ -3588,15 +3587,14 @@ else
         {
             var res = await Revisjoner.NyAsync(Id!.Value, null, _naverendeBruker?.Navn, fra);
             await RevisjonEndret();
-            _visRevisjonNr = null;
+            (_visRevisjonNr, _visRevisjon) = (null, null);
             _revBeskjed = res.Beholdt.Count > 0 ? $"Dør {string.Join(", ", res.Beholdt)} har bilder eller annen historikk og er tatt med videre." : null;
-            await UtforRevEndring();
         }
         catch (DbUpdateException)
         {
             Db.ChangeTracker.Clear();
             await RevisjonEndret();
-            _visRevisjonNr = null;
+            (_visRevisjonNr, _visRevisjon) = (null, null);
             _revBeskjed = "Det ble ikke laget en ny revisjon. Noen andre kan ha endret prosjektet samtidig. Prøv igjen.";
         }
         finally
@@ -3606,46 +3604,53 @@ else
         }
     }
 
-    // Gjør det brukeren ville gjøre, nå i den nye revisjonen.
-    private async Task UtforRevEndring()
-    {
-        var dorId = _revEndring?.DorId;
-        switch (_revEndring?.Handling)
-        {
-            case RevisjonVisning.RevHandling.NyDor:
-                _activeTab = "dorer";
-                await LeggTilDor();
-                break;
-            case RevisjonVisning.RevHandling.ApneDor when _dorer.FirstOrDefault(d => d.Id == dorId) is { } dor:
-                TilDor(dor);
-                break;
-            case RevisjonVisning.RevHandling.FjernDor when dorId is int id:
-                if (await Revisjoner.SettDorAsync(Id!.Value, id, null) is { } navn)
-                {
-                    _revBeskjed = $"Dør {navn} har bilder eller annen historikk og kan ikke fjernes.";
-                }
-                await RevisjonEndret();
-                break;
-            case RevisjonVisning.RevHandling.FjernVare when dorId is int id
-                && (await Revisjoner.DagensAsync(Id!.Value)).FirstOrDefault(d => d.Id == id) is { } naa:
-                await Revisjoner.SettDorAsync(Id.Value, id, naa with { Varer = naa.Varer.Where(v => v.ComponentId != _revEndring.ComponentId).ToList() });
-                await RevisjonEndret();
-                break;
-        }
-        _revEndring = null;
-    }
+    // Den låste versjonen som vises, eller null i den åpne.
+    private RevVisning? _visRevisjon;
 
-    private void VisRevisjon(int nr)
+    private async Task VisRevisjon(int nr)
     {
         _revBeskjed = null;
         _selectedDoor = null;
+        _visRevisjon = null;
         _visRevisjonNr = nr == SisteRevisjon ? null : nr;
+        if (_visRevisjonNr is not null)
+        {
+            var visning = await Revisjoner.VisningAsync(Id!.Value, nr);
+            if (_visRevisjonNr == nr)
+            {
+                _visRevisjon = visning;
+            }
+        }
     }
+
+    // Åpnet fra listen eller stripen: rett til dørene i versjonen.
+    private async Task ApneRevisjon(int nr)
+    {
+        if (_activeTab == "revisjoner")
+        {
+            _activeTab = "dorer";
+        }
+        await VisRevisjon(nr);
+    }
+
+    private bool _lasterPaaNytt;
 
     private async Task RevisjonEndret()
     {
-        await LastRevisjoner();
-        await OnDorerImportert();
+        // Dørene, tegningene og Dør ID-ene kan være byttet ut, så hele prosjektet hentes på nytt.
+        // Fanen og versjonen man ser på beholdes.
+        await Db.SaveChangesAsync();
+        Db.ChangeTracker.Clear();
+        _hasLoaded = false;
+        _lasterPaaNytt = true;
+        try
+        {
+            await OnParametersSetAsync();
+        }
+        finally
+        {
+            _lasterPaaNytt = false;
+        }
     }
 
     // «Ny» / «Endret» på dørene som er annerledes enn i forrige versjon.
@@ -3876,14 +3881,20 @@ else
         _ingenTilgang = false;
         // ?fane=... (f.eks. fra produktsammendraget) åpner en bestemt fane.
         // «modell» (3D) er fjernet - gamle lenker dit havner på Oversikt.
-        _activeTab = string.IsNullOrWhiteSpace(StartFane) || SkjulteFaner.Contains(StartFane) || StartFane == "modell" ? "status" : StartFane;
+        if (!_lasterPaaNytt)
+        {
+            _activeTab = string.IsNullOrWhiteSpace(StartFane) || SkjulteFaner.Contains(StartFane) || StartFane == "modell" ? "status" : StartFane;
+        }
         if (InnebygdFane is not null)
         {
             _activeTab = InnebygdFane;
         }
         _selectedDoor = null;
-        _revKlar = false;
-        _visRevisjonNr = null;
+        if (!_lasterPaaNytt)
+        {
+            _revKlar = false;
+            (_visRevisjonNr, _visRevisjon) = (null, null);
+        }
 
         // AsNoTracking: disse tre er rene oppslagslister (nedtrekksmenyer for
         // kunde/bruker/forsidemal) - verifisert at ingen av dem noensinne
@@ -4497,12 +4508,9 @@ else
             return;
         }
 
-        // Filen ligger i samme rad (PlantegningFil) og må lastes for at EF skal slette raden.
-        await Db.Entry(p).Reference(x => x.Fil).LoadAsync();
-        Db.Plantegninger.Remove(p);
         _menyTegningId = null;
         _bekreftSlettTegningId = null;
-        await Db.SaveChangesAsync();
+        await PortalItlock.Web.Services.ProsjektRevisjonGrunnlag.SlettTegningAsync(Db, p);
         await ReloadPlantegninger();
     }
 
