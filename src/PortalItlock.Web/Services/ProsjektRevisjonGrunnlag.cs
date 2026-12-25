@@ -12,12 +12,6 @@ public sealed record RevTegning(int Id, string Navn, string? Byggetrinn, int Rev
 /// låst før Dør ID-ene ble tatt vare på.
 public sealed record RevGrunnlag(List<RevTegning> Tegninger, List<DorIdMal>? DorIder);
 
-/// Tegningen med adressen til riktig bilde. Url null = filen finnes ikke lenger.
-public sealed record RevTegningBilde(RevTegning Tegning, string? Url);
-
-/// Alt en låst versjon viser. Dørene er løse kopier som aldri lagres.
-public sealed record RevVisning(int Nr, List<Dor> Dorer, List<RevTegningBilde> Tegninger, List<DorIdMal>? DorIder);
-
 /// Tegningene og Dør ID-ene i revisjonene av et prosjekt.
 public static class ProsjektRevisjonGrunnlag
 {
@@ -43,59 +37,6 @@ public static class ProsjektRevisjonGrunnlag
             .Select(r => new { r.PlantegningId, r.Revisjon }).ToListAsync();
         return new RevGrunnlag(tegninger.Select(p => new RevTegning(p.Id, p.Navn, p.Byggetrinn,
             byttet.Where(r => r.PlantegningId == p.Id).Select(r => (int?)r.Revisjon).Min() ?? p.Revisjon)).ToList(), null);
-    }
-
-    public static async Task<RevVisning> VisningAsync(ApplicationDbContext db, int prosjektId, int nr, List<RevDor> dorer)
-    {
-        var grunnlag = await HentAsync(db, prosjektId, nr);
-        var ider = grunnlag.Tegninger.Select(t => t.Id).ToList();
-        var naa = await db.Plantegninger.AsNoTracking().Where(p => ider.Contains(p.Id)).Select(p => new { p.Id, p.Revisjon }).ToDictionaryAsync(p => p.Id, p => p.Revisjon);
-        var eldre = await db.PlantegningRevisjoner.AsNoTracking().Where(r => ider.Contains(r.PlantegningId)).Select(r => new { r.Id, r.PlantegningId, r.Revisjon }).ToListAsync();
-        var arkiv = await db.PlantegningArkiv.AsNoTracking().Where(a => a.ProsjektId == prosjektId).Select(a => new { a.Id, a.PlantegningId, a.Revisjon }).ToListAsync();
-        var tegninger = grunnlag.Tegninger.Select(t => new RevTegningBilde(t,
-            naa.TryGetValue(t.Id, out var r) && r == t.Revisjon ? $"/plantegningbilde/{t.Id}?r={r}"
-            : eldre.FirstOrDefault(e => e.PlantegningId == t.Id && e.Revisjon == t.Revisjon) is { } e ? $"/plantegningrevisjon/{e.Id}"
-            : arkiv.FirstOrDefault(a => a.PlantegningId == t.Id && a.Revisjon == t.Revisjon) is { } a ? $"/plantegningarkiv/{a.Id}" : null)).ToList();
-
-        // Varene hentes for bilde og type, men navnet er det versjonen husker.
-        var vareIder = dorer.SelectMany(d => d.Varer).Select(v => v.ComponentId).Distinct().ToList();
-        var varer = await db.Components.AsNoTracking().Include(c => c.Type).Where(c => vareIder.Contains(c.Id)).ToDictionaryAsync(c => c.Id);
-        // Montasjen er felles for alle versjonene, så fremdriften er den som gjelder nå.
-        var status = await db.Dorer.AsNoTracking().Where(d => d.ProsjektId == prosjektId).Select(d => new { d.Id, d.Status, d.MontertDato }).ToDictionaryAsync(d => d.Id);
-        var montert = (await db.DorKomponenter.AsNoTracking().Where(k => k.Dor!.ProsjektId == prosjektId && k.Montert).Select(k => new { k.DorId, k.ComponentId }).ToListAsync())
-            .Select(k => (k.DorId, k.ComponentId)).ToHashSet();
-        var ferdig = new List<Dor>();
-        foreach (var d in dorer)
-        {
-            var tegning = grunnlag.Tegninger.FirstOrDefault(t => t.Id == d.PlantegningId);
-            ferdig.Add(new Dor
-            {
-                Id = d.Id, ProsjektId = prosjektId, Dornummer = d.Dornummer, Romnr = d.Romnr, DorTil = d.DorTil, Etasje = d.Etasje, Sone = d.Sone,
-                Dortype = d.Dortype, AluProfil = d.AluProfil, ToFloyet = d.ToFloyet, BxH = d.BxH, Slagretning = d.Slagretning, Notater = d.Notater,
-                MontorInfo = d.MontorInfo, Brann = d.Brann, Lyd = d.Lyd, Energi = d.Energi, FriBredde086 = d.FriBredde086, Bredde = d.Bredde, Hoyde = d.Hoyde,
-                DorIdMalId = d.DorIdMalId, DorIdMal = grunnlag.DorIder?.FirstOrDefault(m => m.Id == d.DorIdMalId), IfcGuid = d.IfcGuid,
-                PlantegningId = tegning?.Id, PosX = tegning is null ? null : d.PosX, PosY = tegning is null ? null : d.PosY,
-                Plantegning = tegning is null ? null : new Plantegning { Id = tegning.Id, Navn = tegning.Navn, Byggetrinn = tegning.Byggetrinn, Filnavn = "", ContentType = "", Data = [] },
-                PakkeId = d.PakkeId, PakkeKomponentIder = d.PakkeKomponentIder, PakkeFunksjonIder = d.PakkeFunksjonIder, OpsjonFunksjonIder = d.OpsjonFunksjonIder,
-                Status = status.GetValueOrDefault(d.Id)?.Status ?? MontasjeStatus.IkkeStartet, MontertDato = status.GetValueOrDefault(d.Id)?.MontertDato,
-                Funksjoner = d.Funksjoner.Select(f => new DorFunksjon { Id = f.Id, Navn = f.Navn }).ToList(),
-                Komponenter = d.Varer.Select(v =>
-                {
-                    if (!varer.TryGetValue(v.ComponentId, out var vare))
-                    {
-                        // Varen er slettet siden. Navn og type er tatt vare på i versjonen.
-                        vare = varer[v.ComponentId] = new Component { Id = v.ComponentId, Navn = v.Navn, Type = new ComponentType { Navn = v.Type ?? "Annet" } };
-                    }
-                    vare.Navn = v.Navn;
-                    return new DorKomponent
-                    {
-                        DorId = d.Id, ComponentId = v.ComponentId, Component = vare, Antall = v.Antall, Enhet = v.Enhet, LevertAv = v.LevertAv,
-                        Plassering = v.Plassering, ErOpsjon = v.ErOpsjon, Montert = montert.Contains((d.Id, v.ComponentId))
-                    };
-                }).ToList()
-            });
-        }
-        return new RevVisning(nr, ferdig, tegninger, grunnlag.DorIder);
     }
 
     /// Sletter en tegning. Dørene mister plasseringen, men filene de låste versjonene viser, tas vare på.

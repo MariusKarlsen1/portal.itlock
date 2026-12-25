@@ -16,6 +16,7 @@
 @inject MobilVerktoylinjeService Verktoylinje
 @inject NavigationManager Nav
 
+<VersjonVakt VisStripe="true" />
 <PageTitle>@(_plantegning?.Navn ?? "Plantegning")</PageTitle>
 
 @if (_notFound)
@@ -28,7 +29,7 @@ else if (_plantegning is not null)
     {
         <a class="back-link" href="@TilbakeUrl">&larr; @(_erServiceavtale ? "Tilbake til serviceavtalen" : "Tilbake til prosjektet")</a>
 
-        <div class="plan-header">
+        <div class="plan-header @(Laast ? "versjon-laast" : "")">
             <div class="plan-header-tekst">
                 <div class="plan-header-tittel">
                     @{ var pos = _tegninger.FindIndex(t => t.Id == Id); }
@@ -246,21 +247,21 @@ else if (_plantegning is not null)
 
     @* Rammen fyller resten av vinduet (høyden settes av plantegning.js), og
        verktøylinjen ligger flytende øverst over tegningen. *@
-    <div class="plan-layout @(_erMobilvisning ? "" : "plan-full")">
+    <div class="plan-layout @(Laast ? "versjon-laast" : "") @(_erMobilvisning ? "" : "plan-full")">
       <div class="plan-ramme">
         @if (!_erMobilvisning)
         {
         <div class="plan-toolbar plan-toolbar-flytende">
             <div class="plan-toolbar-knapper">
-                <button type="button" class="@(_placingMode == PlacingMode.NyDor ? "edit-button-active" : "add-button add-button-primer")" @onclick="ToggleNyDor">
+                <button type="button" class="laas-skjul @(_placingMode == PlacingMode.NyDor ? "edit-button-active" : "add-button add-button-primer")" @onclick="ToggleNyDor">
                     @(_placingMode == PlacingMode.NyDor ? "Avbryt plassering" : "Ny dør her")
                 </button>
 
                 <button type="button" class="add-button kun-leder" @onclick="ApneDorVelger">Plasser dører</button>
 
-                <a class="add-button" href="@($"/plantegning/{Id}/utstyr")">Plassering utstyr og trekking</a>
+                <a class="laas-skjul add-button" href="@($"/plantegning/{Id}/utstyr")">Plassering utstyr og trekking</a>
 
-                <button type="button" class="@(_redigerPosisjon ? "edit-button-active" : "add-button")" @onclick="TogglePosisjonRediger">
+                <button type="button" class="laas-skjul @(_redigerPosisjon ? "edit-button-active" : "add-button")" @onclick="TogglePosisjonRediger">
                     @(_redigerPosisjon ? "Lås posisjoner" : "Rediger posisjoner")
                 </button>
 
@@ -348,7 +349,7 @@ else if (_plantegning is not null)
         {
             <p class="plan-modus-flytende">@(_placingMode != PlacingMode.Ingen ? "Klikk på tegningen der døren skal plasseres." : "Du kan nå dra dørene til ny posisjon.")</p>
         }
-        <p class="plan-hint-flytende">Rull med musehjulet for å zoome · hold inne venstre museknapp og dra for å flytte · høyreklikk for å legge til en dør</p>
+        <p class="plan-hint-flytende">Rull med musehjulet for å zoome · hold inne venstre museknapp og dra for å flytte@(Laast ? "" : " · høyreklikk for å legge til en dør")</p>
         }
         <div class="plan-canvas-wrap @(_erMobilvisning ? "mobil-plan-canvas-wrap" : "")" @ref="_canvasWrapRef">
             <div class="plan-canvas @(_redigerPosisjon ? "plan-canvas-rediger" : "")"
@@ -445,7 +446,7 @@ else if (_plantegning is not null)
     @if (!_erMobilvisning)
     {
         <PdfPreviewModal Url="@_pdfPreviewUrl" Tittel="Forhåndsvisning av dørplantegning" SaveMessage="@_pdfSavedMessage"
-                          OnSave="LagrePlantegningPdf" OnClose="@(() => _pdfPreviewUrl = null)" />
+                          OnSave="@(Laast ? default : EventCallback.Factory.Create(this, LagrePlantegningPdf))" OnClose="@(() => _pdfPreviewUrl = null)" />
     }
 
     @if (_visUtskrift && !_erMobilvisning)
@@ -591,6 +592,8 @@ else if (_plantegning is not null)
 @code {
     [Parameter] public int Id { get; set; }
 
+    private bool Laast => Db.LaastVersjon is not null;
+
     private enum PlacingMode { Ingen, NyDor, EksisterendeDor }
 
     private Plantegning? _plantegning;
@@ -635,7 +638,7 @@ else if (_plantegning is not null)
 
     private async Task LastOppNyRevisjon(Microsoft.AspNetCore.Components.Forms.InputFileChangeEventArgs e)
     {
-        if (!await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
+        if (Laast || !await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
         {
             return;
         }
@@ -654,7 +657,7 @@ else if (_plantegning is not null)
                 return;
             }
             await PlantegningOpplasting.NyRevisjonAsync(Db, _plantegning, e.File.Name, lest.ContentType, lest.Data, lest.Pdf);
-            _revisjoner = await Db.PlantegningRevisjoner.AsNoTracking()
+            _revisjoner = Laast ? [] : await Db.PlantegningRevisjoner.AsNoTracking()
                 .Where(r => r.PlantegningId == _plantegning.Id)
                 .OrderByDescending(r => r.Revisjon)
                 .Select(r => new RevisjonValg(r.Id, r.Revisjon, r.OpplastetDato, r.ErstattetDato))
@@ -837,7 +840,7 @@ else if (_plantegning is not null)
         _visUtskrift = false;
         _pdfSavedMessage = null;
         var q = _utskrift.TilQuery();
-        _pdfPreviewUrl = $"/plantegning/{Id}/pdf?{(q.Length > 0 ? q + "&" : "")}v={DateTime.UtcNow.Ticks}";
+        _pdfPreviewUrl = Db.MedVersjon($"/plantegning/{Id}/pdf?{(q.Length > 0 ? q + "&" : "")}v={DateTime.UtcNow.Ticks}");
     }
 
     private static void Veksle(HashSet<int> sett, int id)
@@ -879,7 +882,7 @@ else if (_plantegning is not null)
     private string _tegningSok = "";
     private int? _byttTilId;
 
-    private string TegningerUrl => _plantegning is null ? "/" : _erServiceavtale ? TilbakeUrl : $"/prosjekter/{_plantegning.ProsjektId}?fane=plantegninger";
+    private string TegningerUrl => _plantegning is null ? "/" : _erServiceavtale ? TilbakeUrl : Db.MedVersjon($"/prosjekter/{_plantegning.ProsjektId}?fane=plantegninger");
 
     private async Task LastTegninger()
     {
@@ -918,12 +921,12 @@ else if (_plantegning is not null)
             Db.ChangeTracker.Clear();
         }
         // Full lasting: tegning, dører, zoom og JS starter rent på den nye tegningen.
-        Nav.NavigateTo($"/plantegning/{id}", forceLoad: true);
+        Nav.NavigateTo(Db.MedVersjon($"/plantegning/{id}"), forceLoad: true);
     }
 
     // Plantegning på en serviceavtale: «Tilbake» går til avtalens «Dører og beslag».
     private bool _erServiceavtale;
-    private string TilbakeUrl => _plantegning is null ? "/" : _erServiceavtale ? $"/serviceavtaler/{_plantegning.ProsjektId}?fane=dorer" : $"/prosjekter/{_plantegning.ProsjektId}";
+    private string TilbakeUrl => _plantegning is null ? "/" : _erServiceavtale ? $"/serviceavtaler/{_plantegning.ProsjektId}?fane=dorer" : Db.MedVersjon($"/prosjekter/{_plantegning.ProsjektId}{(Laast ? "?fane=plantegninger" : "")}");
 
     private List<Dor> _uplasserteDorer => _alleProsjektDorer.Where(d => d.PlantegningId is null).ToList();
 
@@ -946,6 +949,7 @@ else if (_plantegning is not null)
         }
 
         _loadedId = Id;
+        await LaastVersjon.FraUrlAsync(Db, Nav.Uri, TilgangAuth);
         _notFound = false;
         _selectedDoor = null;
         _placingMode = PlacingMode.Ingen;
@@ -972,7 +976,7 @@ else if (_plantegning is not null)
         _visRevisjonId = null;
         _visBrann = false;
         await LastBrannInfo();
-        _revisjoner = await Db.PlantegningRevisjoner.AsNoTracking()
+        _revisjoner = Laast ? [] : await Db.PlantegningRevisjoner.AsNoTracking()
             .Where(r => r.PlantegningId == _plantegning.Id)
             .OrderByDescending(r => r.Revisjon)
             .Select(r => new RevisjonValg(r.Id, r.Revisjon, r.OpplastetDato, r.ErstattetDato))
@@ -1093,7 +1097,7 @@ else if (_plantegning is not null)
 
     private async Task LagreAlt()
     {
-        if (!await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
+        if (Laast || !await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
         {
             return;
         }
@@ -1125,7 +1129,7 @@ else if (_plantegning is not null)
     [JSInvokable]
     public async Task OnDoorMoved(int dorId, double x, double y)
     {
-        if (!await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
+        if (Laast || !await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
         {
             return;
         }
@@ -1177,7 +1181,7 @@ else if (_plantegning is not null)
     [JSInvokable]
     public async Task OnCanvasRightClicked(double x, double y)
     {
-        if (_plantegning is null)
+        if (_plantegning is null || Laast)
         {
             return;
         }
@@ -1242,7 +1246,7 @@ else if (_plantegning is not null)
 
     private async Task VelgDorFraListe(Dor d)
     {
-        if (!await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
+        if (Laast || !await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
         {
             return;
         }
@@ -1278,7 +1282,7 @@ else if (_plantegning is not null)
 
     private async Task OpprettNyDorFraVelger(bool godtaLikt)
     {
-        if (!await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
+        if (Laast || !await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
         {
             return;
         }
@@ -1328,7 +1332,7 @@ else if (_plantegning is not null)
 
     private async Task OnCanvasClick(MouseEventArgs e)
     {
-        if (!await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
+        if (Laast || !await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter"))
         {
             return;
         }

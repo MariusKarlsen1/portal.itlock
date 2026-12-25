@@ -787,6 +787,18 @@ app.Use(async (context, next) =>
     await next();
 });
 
+// ?versjon=prosjekt-nr: siden, tegningen eller PDF-en viser den låste versjonen av prosjektet.
+app.Use(async (context, next) =>
+{
+    if (HttpMethods.IsGet(context.Request.Method) && context.Request.Query.ContainsKey(LaastVersjon.Parameter)
+        && LaastVersjon.FraUrl(context.Request.QueryString.Value ?? "") is { } v
+        && (context.User.IsInRole(nameof(BrukerRolle.Admin)) || context.User.IsInRole(nameof(BrukerRolle.Prosjektleder))))
+    {
+        await LaastVersjon.AapneAsync(context.RequestServices.GetRequiredService<ApplicationDbContext>(), v.ProsjektId, v.Nr);
+    }
+    await next();
+});
+
 app.UseRateLimiter();
 
 app.MapRazorComponents<App>()
@@ -1365,11 +1377,21 @@ app.MapGet("/nokkelsystem/{id:int}/bilde", async (int id, ApplicationDbContext d
         : Results.File(system.BildeData, FilSikkerhet.TryggContentType(system.BildeContentType ?? "image/jpeg"));
 }).RequireAuthorization();
 
-app.MapGet("/plantegningbilde/{id:int}", async (int id, ApplicationDbContext db, HttpContext context) =>
+app.MapGet("/plantegningbilde/{id:int}", async (int id, int? r, ApplicationDbContext db, HttpContext context) =>
 {
     // ETag med revisjonen: samme tegning hentes fra hurtigbuffer, men etter at en
     // ny revisjon er lastet opp får nettleseren den nye filen med en gang.
     var rev = await db.Plantegninger.Where(p => p.Id == id).Select(p => (int?)p.Revisjon).FirstOrDefaultAsync();
+    if (r is int eldre && eldre != rev)
+    {
+        // En låst versjon av prosjektet viser tegningen slik den var, også når den er slettet siden.
+        var gammel = await db.PlantegningRevisjoner.AsNoTracking().Where(x => x.PlantegningId == id && x.Revisjon == eldre).Select(x => new { x.Data, x.ContentType }).FirstOrDefaultAsync()
+            ?? await db.PlantegningArkiv.AsNoTracking().Where(x => x.PlantegningId == id && x.Revisjon == eldre).Select(x => new { x.Data, x.ContentType }).FirstOrDefaultAsync();
+        if (gammel is not null)
+        {
+            return Results.File(gammel.Data, FilSikkerhet.TryggContentType(gammel.ContentType));
+        }
+    }
     if (rev is null)
     {
         return Results.NotFound();
@@ -1400,15 +1422,6 @@ app.MapGet("/plantegningrevisjon/{id:int}", async (int id, ApplicationDbContext 
     return rev is null
         ? Results.NotFound()
         : Results.File(rev.Data, FilSikkerhet.TryggContentType(rev.ContentType));
-}).RequireAuthorization();
-
-// En slettet plantegning som fortsatt vises i en låst revisjon av prosjektet.
-app.MapGet("/plantegningarkiv/{id:int}", async (int id, ApplicationDbContext db) =>
-{
-    var arkiv = await db.PlantegningArkiv.FindAsync(id);
-    return arkiv is null
-        ? Results.NotFound()
-        : Results.File(arkiv.Data, FilSikkerhet.TryggContentType(arkiv.ContentType));
 }).RequireAuthorization();
 
 app.MapGet("/prosjektvedlegg/{id:int}", async (int id, ApplicationDbContext db) =>

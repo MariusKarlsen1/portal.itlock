@@ -18,6 +18,37 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         _tjenester = tjenester;
     }
 
+    // ---- Låst versjon av et prosjekt (Services/LaastVersjon) ----
+    // Når en låst versjon vises, skal ingenting i portalen kunne endres derfra.
+    public (int ProsjektId, int Nr)? LaastVersjon { get; internal set; }
+    internal string? ApenKobling { get; set; }
+
+    /// Egen kontekst mot de ekte tabellene, også mens en låst versjon vises.
+    public ApplicationDbContext UtenVersjon() => new(new DbContextOptionsBuilder<ApplicationDbContext>()
+        .UseSqlite(LaastVersjon is null ? Database.GetConnectionString() : ApenKobling, o => o.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery))
+        .AddInterceptors(new SqliteUnicodeFunctionsInterceptor()).Options) { _innloggetBrukerId = InnloggetBrukerId };
+
+    // Brukerens egne valg og notater hører ikke til prosjektet og lagres som vanlig.
+    private void ForkastNaarLaast()
+    {
+        if (LaastVersjon is null)
+        {
+            return;
+        }
+        foreach (var e in ChangeTracker.Entries().Where(e => e.Entity is not (Bruker or Notat)).ToList())
+        {
+            if (e.State == EntityState.Added)
+            {
+                e.State = EntityState.Detached;
+            }
+            else if (e.State is EntityState.Modified or EntityState.Deleted)
+            {
+                e.CurrentValues.SetValues(e.OriginalValues);
+                e.State = EntityState.Unchanged;
+            }
+        }
+    }
+
     public int? InnloggetBrukerId => _innloggetBrukerId ??= FinnInnloggetBruker();
 
     private int? FinnInnloggetBruker()
@@ -330,6 +361,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        ForkastNaarLaast();
         LastFilerForSlettedePlantegninger();
         SettOpprettetAv();
         NummererAvvik();
@@ -366,6 +398,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        ForkastNaarLaast();
         LastFilerForSlettedePlantegninger();
         SettOpprettetAv();
         NummererAvvik();

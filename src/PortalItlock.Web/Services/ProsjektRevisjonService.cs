@@ -59,8 +59,14 @@ public enum RevType { Lik, Ny, Endret, Fjernet }
 public sealed record RevRad(int DorId, string Dornummer, string Rom, RevType Dor, string Navn, int? ComponentId, string? Felt,
     int Fra, int Til, string FraTekst, string TilTekst, RevType Type, decimal Kr, int Minutter);
 
-public class ProsjektRevisjonService(ApplicationDbContext db)
+public class ProsjektRevisjonService(ApplicationDbContext kontekst) : IDisposable
 {
+    // Versjonene leses og skrives alltid i de ekte tabellene, også når siden viser en låst versjon.
+    private ApplicationDbContext? _apen;
+    public ApplicationDbContext Apen => kontekst.LaastVersjon is null ? kontekst : _apen ??= kontekst.UtenVersjon();
+    private ApplicationDbContext db => Apen;
+    public void Dispose() => _apen?.Dispose();
+
     // ---------- Lesing ----------
 
     /// Versjonene, eldste først. Innhold er ikke lastet. Tom liste = bare Original.
@@ -93,10 +99,6 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
         return json is null ? await DagensAsync(prosjektId) : Les(json);
     }
 
-    /// En låst versjon slik den var, med tegninger, beslag og Dør ID-er. Bare til visning.
-    public async Task<RevVisning> VisningAsync(int prosjektId, int nr) =>
-        await ProsjektRevisjonGrunnlag.VisningAsync(db, prosjektId, nr, await InnholdAsync(prosjektId, nr));
-
     public async Task<List<RevDor>> DagensAsync(int prosjektId) => Sorter((await db.Dorer.AsNoTracking()
             .Where(d => d.ProsjektId == prosjektId)
             .Include(d => d.Funksjoner)
@@ -104,7 +106,7 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
             .AsSplitQuery().ToListAsync())
         .Select(Fra));
 
-    private static List<RevDor> Les(string json) => JsonSerializer.Deserialize<List<RevDor>>(json) ?? [];
+    internal static List<RevDor> Les(string json) => JsonSerializer.Deserialize<List<RevDor>>(json) ?? [];
 
     private static List<RevDor> Sorter(IEnumerable<RevDor> dorer) =>
         dorer.OrderBy(d => d.Dornummer.Length).ThenBy(d => d.Dornummer, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -366,6 +368,34 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
             : ($"Dør {sperret} har bilder, avvik eller annen historikk, og kan ikke fjernes her. Slett den fra dørlisten hvis den skal bort.", null);
     }
 
+    /// Feltene på døren, uten koblingene til tegning, Dør ID, beslag og funksjoner.
+    internal static void Kopier(RevDor maal, Dor dor)
+    {
+        dor.Dornummer = maal.Dornummer;
+        dor.Romnr = maal.Romnr;
+        dor.DorTil = maal.DorTil;
+        dor.Etasje = maal.Etasje;
+        dor.Sone = maal.Sone;
+        dor.Dortype = maal.Dortype;
+        dor.AluProfil = maal.AluProfil;
+        dor.ToFloyet = maal.ToFloyet;
+        dor.BxH = maal.BxH;
+        dor.Slagretning = maal.Slagretning;
+        dor.Notater = maal.Notater;
+        dor.MontorInfo = maal.MontorInfo;
+        dor.Brann = maal.Brann;
+        dor.Lyd = maal.Lyd;
+        dor.Energi = maal.Energi;
+        dor.FriBredde086 = maal.FriBredde086;
+        dor.Bredde = maal.Bredde;
+        dor.Hoyde = maal.Hoyde;
+        dor.IfcGuid = maal.IfcGuid;
+        dor.PakkeId = maal.PakkeId;
+        dor.PakkeKomponentIder = maal.PakkeKomponentIder;
+        dor.PakkeFunksjonIder = maal.PakkeFunksjonIder;
+        dor.OpsjonFunksjonIder = maal.OpsjonFunksjonIder;
+    }
+
     /// Setter døren slik den skal være. maal null = fjern døren. Returnerer dørnummeret
     /// når døren ikke kan fjernes fordi den har historikk.
     public async Task<string?> SettDorAsync(int prosjektId, int dorId, RevDor? maal)
@@ -392,29 +422,7 @@ public class ProsjektRevisjonService(ApplicationDbContext db)
             dor = new Dor { Id = dorId, ProsjektId = prosjektId, Dornummer = maal.Dornummer };
             db.Dorer.Add(dor);
         }
-        dor.Dornummer = maal.Dornummer;
-        dor.Romnr = maal.Romnr;
-        dor.DorTil = maal.DorTil;
-        dor.Etasje = maal.Etasje;
-        dor.Sone = maal.Sone;
-        dor.Dortype = maal.Dortype;
-        dor.AluProfil = maal.AluProfil;
-        dor.ToFloyet = maal.ToFloyet;
-        dor.BxH = maal.BxH;
-        dor.Slagretning = maal.Slagretning;
-        dor.Notater = maal.Notater;
-        dor.MontorInfo = maal.MontorInfo;
-        dor.Brann = maal.Brann;
-        dor.Lyd = maal.Lyd;
-        dor.Energi = maal.Energi;
-        dor.FriBredde086 = maal.FriBredde086;
-        dor.Bredde = maal.Bredde;
-        dor.Hoyde = maal.Hoyde;
-        dor.IfcGuid = maal.IfcGuid;
-        dor.PakkeId = maal.PakkeId;
-        dor.PakkeKomponentIder = maal.PakkeKomponentIder;
-        dor.PakkeFunksjonIder = maal.PakkeFunksjonIder;
-        dor.OpsjonFunksjonIder = maal.OpsjonFunksjonIder;
+        Kopier(maal, dor);
         // Kan ha blitt slettet siden versjonen ble låst.
         dor.DorIdMalId = maal.DorIdMalId is int mid && await db.DorIdMaler.AnyAsync(m => m.Id == mid) ? mid : null;
         if (maal.PlantegningId is int pid && await db.Plantegninger.AnyAsync(p => p.Id == pid))
