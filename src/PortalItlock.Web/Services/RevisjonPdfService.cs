@@ -48,44 +48,54 @@ public class RevisjonPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenan
                 {
                     table.ColumnsDefinition(c =>
                     {
+                        c.RelativeColumn(2.2f);
+                        c.RelativeColumn(1.6f);
                         c.RelativeColumn(3f);
                         c.RelativeColumn(3f);
-                        c.ConstantColumn(60);
-                        c.ConstantColumn(78);
+                        c.ConstantColumn(72);
                     });
                     table.Header(h =>
                     {
-                        ListePdfStil.HodeTekst(h.Cell(), navnA);
-                        ListePdfStil.HodeTekst(h.Cell(), navnB);
-                        ListePdfStil.HodeTekst(h.Cell(), "Endring");
+                        ListePdfStil.HodeTekst(h.Cell(), "Dør");
+                        ListePdfStil.HodeTekst(h.Cell(), "Hva");
+                        ListePdfStil.HodeTekst(h.Cell(), "Før");
+                        ListePdfStil.HodeTekst(h.Cell(), "Etter");
                         ListePdfStil.HodeTekst(h.Cell(), "Pris", hoyre: true);
                     });
                     foreach (var g in rader.GroupBy(r => r.DorId))
                     {
                         var d = g.First();
-                        table.Cell().ColumnSpan(4).PaddingTop(8).BorderBottom(0.75f).BorderColor(ListePdfStil.Ramme).PaddingVertical(3).PaddingHorizontal(6).Text(t =>
+                        var forste = true;
+                        foreach (var l in ProsjektRevisjonService.Linjer(g))
                         {
-                            t.Span($"Dør {d.Dornummer}").Bold();
-                            t.Span($"  {d.Rom}{(d.Dor == RevType.Ny ? "  ·  Ny dør" : d.Dor == RevType.Fjernet ? "  ·  Fjernet dør" : "")}").FontColor(ListePdfStil.Mut);
-                        });
-                        foreach (var r in g)
-                        {
-                            ListePdfStil.Rad(table.Cell(), false).Text(Side(r, r.Fra, r.FraTekst)).FontSize(8.5f);
-                            ListePdfStil.Rad(table.Cell(), false).Text(Side(r, r.Til, r.TilTekst)).FontSize(8.5f);
-                            ListePdfStil.Rad(table.Cell(), false).Text(r.Type switch { RevType.Ny => "Ny", RevType.Fjernet => "Fjernet", _ => "Endret" }).FontSize(8.5f);
-                            ListePdfStil.Rad(table.Cell(), false).AlignRight().Text(r.Kr == 0 ? "" : Kr(r.Kr)).FontSize(8.5f);
+                            ListePdfStil.Rad(table.Cell(), false).Text(t =>
+                            {
+                                t.DefaultTextStyle(x => x.FontSize(8.5f));
+                                if (forste)
+                                {
+                                    t.Span($"{d.Dornummer} {d.Rom}".Trim()).Bold();
+                                    t.Line("");
+                                    t.Span(d.Dor == RevType.Ny ? "Ny dør" : d.Dor == RevType.Fjernet ? "Fjernet dør" : "Endret").FontColor(ListePdfStil.Mut);
+                                }
+                            });
+                            forste = false;
+                            ListePdfStil.Rad(table.Cell(), false).Text(l.Hva).FontSize(8.5f);
+                            var foer = ListePdfStil.Rad(table.Cell(), false).Text(l.Foer.Length == 0 ? "–" : l.Foer).FontSize(8.5f);
+                            if (l.Foer.Length > 0 && l.Etter.Length == 0)
+                            {
+                                foer.Strikethrough();
+                            }
+                            ListePdfStil.Rad(table.Cell(), false).Text(l.Etter.Length == 0 ? "–" : l.Etter).FontSize(8.5f).Bold();
+                            ListePdfStil.Rad(table.Cell(), false).AlignRight().Text(l.Kr == 0 ? "–" : Kr(l.Kr)).FontSize(8.5f);
                         }
                     }
-                    ListePdfStil.SumRad(table.Cell().ColumnSpan(3)).Text("Sum varer eks. mva").Bold();
+                    ListePdfStil.SumRad(table.Cell().ColumnSpan(4)).Text("Sum varer eks. mva").Bold();
                     ListePdfStil.SumRad(table.Cell()).AlignRight().Text(Kr(rader.Sum(r => r.Kr))).Bold();
                 });
             });
             ListePdfStil.Bunn(page, org, "Endringsliste");
         })).GeneratePdf();
     }
-
-    private static string Side(RevRad r, int antall, string tekst) =>
-        tekst.Length == 0 ? "–" : r.Felt == "dør" ? tekst : r.Felt is not null ? $"{r.Navn}: {tekst}" : $"{antall} × {tekst}";
 
     private static string Kr(decimal v) => v == 0 ? "0 kr" : $"{(v > 0 ? "+" : "−")}{Math.Abs(v).ToString("N0", Nb)} kr";
 }

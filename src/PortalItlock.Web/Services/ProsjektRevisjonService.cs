@@ -57,7 +57,23 @@ public enum RevType { Lik, Ny, Endret, Fjernet }
 
 /// Én rad i sammenligningen: en vare (ComponentId) eller et felt på døren (Felt).
 public sealed record RevRad(int DorId, string Dornummer, string Rom, RevType Dor, string Navn, int? ComponentId, string? Felt,
-    int Fra, int Til, string FraTekst, string TilTekst, RevType Type, decimal Kr, int Minutter);
+    int Fra, int Til, string FraTekst, string TilTekst, RevType Type, decimal Kr, int Minutter)
+{
+    public string? VareType { get; init; }
+    public string? Enhet { get; init; }
+}
+
+/// Én linje i tabellen med Før og Etter. En vare som er byttet i en annen av samme type, står på én linje.
+public sealed record RevLinje(RevRad Fra, RevRad Til)
+{
+    public RevRad[] Rader => ReferenceEquals(Fra, Til) ? [Fra] : [Fra, Til];
+    public string Hva => Til.Felt == "dør" ? "Beslag" : Til.Felt ?? Til.VareType ?? "Vare";
+    public string Foer => Tekst(Fra, Fra.Fra, Fra.FraTekst);
+    public string Etter => Tekst(Til, Til.Til, Til.TilTekst);
+    public decimal Kr => Rader.Sum(r => r.Kr);
+    private static string Tekst(RevRad r, int antall, string tekst) =>
+        tekst.Length == 0 || r.Felt is not null ? tekst : $"{tekst}, {antall} {(string.IsNullOrWhiteSpace(r.Enhet) ? "stk" : r.Enhet.Trim().ToLowerInvariant())}";
+}
 
 public class ProsjektRevisjonService(ApplicationDbContext kontekst) : IDisposable
 {
@@ -204,7 +220,8 @@ public class ProsjektRevisjonService(ApplicationDbContext kontekst) : IDisposabl
                 var rt = f is null ? RevType.Ny : t is null ? RevType.Fjernet
                     : f.Antall != t.Antall || f.LevertAv != t.LevertAv || f.ErOpsjon != t.ErOpsjon ? RevType.Endret : RevType.Lik;
                 ut.Add(new RevRad(dor.Id, dor.Dornummer, dor.Rom, type, (t ?? f)!.Navn, id, null, f?.Antall ?? 0, t?.Antall ?? 0,
-                    f is null ? "" : VareTekst(f), t is null ? "" : VareTekst(t), rt, (diffT - diffF) * priser.GetValueOrDefault(id), (diffT - diffF) * (t ?? f)!.Minutter));
+                    f is null ? "" : VareTekst(f), t is null ? "" : VareTekst(t), rt, (diffT - diffF) * priser.GetValueOrDefault(id), (diffT - diffF) * (t ?? f)!.Minutter)
+                    { VareType = (t ?? f)!.Type, Enhet = (t ?? f)!.Enhet });
             }
             // En ny eller fjernet dør uten beslag skal også vises.
             if (type != RevType.Lik && ut.Count == antallFor)
@@ -213,6 +230,17 @@ public class ProsjektRevisjonService(ApplicationDbContext kontekst) : IDisposabl
             }
         }
         return ut;
+    }
+
+    /// Endringene på én dør som linjer. Er én vare tatt bort og én lagt til av samme type, er den byttet.
+    public static List<RevLinje> Linjer(IEnumerable<RevRad> dorensRader)
+    {
+        var rader = dorensRader.Where(r => r.Type != RevType.Lik).ToList();
+        var bytter = rader.Where(r => r.Dor == RevType.Lik && r.VareType is not null && r.Type is (RevType.Ny or RevType.Fjernet)).GroupBy(r => r.VareType!)
+            .Where(g => g.Count(r => r.Type == RevType.Ny) == 1 && g.Count(r => r.Type == RevType.Fjernet) == 1)
+            .Select(g => new RevLinje(g.First(r => r.Type == RevType.Fjernet), g.First(r => r.Type == RevType.Ny))).ToList();
+        return rader.Where(r => !bytter.Any(b => ReferenceEquals(b.Fra, r)))
+            .Select(r => bytter.FirstOrDefault(b => ReferenceEquals(b.Til, r)) ?? new RevLinje(r, r)).ToList();
     }
 
     /// Samlet per vare for hele prosjektet (bare varer vi leverer).

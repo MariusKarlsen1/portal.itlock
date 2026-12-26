@@ -254,4 +254,30 @@ public class ProsjektRevisjonTests : IDisposable
         public string ContentRootPath { get; set; } = rot;
         public string EnvironmentName { get; set; } = "Test";
     }
+
+    // Byttes en vare i en annen av samme type, vises det på én linje med Før og Etter.
+    [Fact]
+    public void Linjer_SamlerByttetVare_MenIkkeForskjelligeTyper()
+    {
+        static RevVare V(int id, string navn, string type) => new(id, navn, type, 1, "stk", LevertAv.F, null, false, 10);
+        RevDor Dor(string brann, params RevVare[] varer) => new() { Id = 1, Dornummer = "101", Brann = brann, Varer = [.. varer] };
+        var priser = new Dictionary<int, decimal> { [1] = 1000, [2] = 4100, [3] = 450, [4] = 1200 };
+
+        var rader = ProsjektRevisjonService.Sammenlign(
+            [Dor("EI30", V(1, "Låskasse A", "Låskasse"), V(3, "Lukker", "Dørlukker"))],
+            [Dor("EI60", V(2, "Låskasse B", "Låskasse"), V(4, "Leser", "Kortleser"))], priser);
+        var linjer = ProsjektRevisjonService.Linjer(rader);
+
+        Assert.Equal(4, linjer.Count);
+        var bytte = Assert.Single(linjer, l => l.Hva == "Låskasse");
+        Assert.Equal(("Låskasse A, 1 stk", "Låskasse B, 1 stk", 3100m, 2), (bytte.Foer, bytte.Etter, bytte.Kr, bytte.Rader.Length));
+        Assert.Contains(linjer, l => l is { Hva: "Brannklasse", Foer: "EI30", Etter: "EI60" });
+        Assert.Contains(linjer, l => l is { Hva: "Dørlukker", Etter: "", Kr: -450 });
+        Assert.Contains(linjer, l => l is { Hva: "Kortleser", Foer: "", Kr: 1200 });
+        Assert.Equal(rader.Sum(r => r.Kr), linjer.Sum(l => l.Kr));
+
+        // En helt ny dør har bare «Etter».
+        var ny = ProsjektRevisjonService.Linjer(ProsjektRevisjonService.Sammenlign([], [Dor("EI30", V(1, "Låskasse A", "Låskasse"))], priser));
+        Assert.Equal("", Assert.Single(ny).Foer);
+    }
 }
