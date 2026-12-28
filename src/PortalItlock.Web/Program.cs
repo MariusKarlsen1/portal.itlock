@@ -1687,6 +1687,19 @@ app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetr
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
 
+// Beslagslisten (tabell) som Excel-fil.
+app.MapGet("/prosjekt/{id:int}/beslagsliste/excel", async (int id, string? byggetrinn, ApplicationDbContext db, DorBeslagslistePdfService beslagslisteService) =>
+{
+    if (await beslagslisteService.ExcelAsync(id, byggetrinn) is not { } fil)
+    {
+        return Results.NotFound();
+    }
+
+    var navn = await db.Prosjekter.Where(p => p.Id == id).Select(p => p.Navn).FirstOrDefaultAsync();
+    var filnavn = string.Concat($"Beslagsliste - {navn} - {DateTime.Now:dd.MM.yyyy}.xlsx".Select(c => c < ' ' || "\\/:*?\"<>|".Contains(c) ? '-' : c));
+    return Results.File(fil, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filnavn);
+}).RequireAuthorization();
+
 // Mal for vareimport: PDF til utskrift og Excel-fil å fylle ut (Varer → Importer varer).
 app.MapGet("/komponenter/importmal.pdf", async (VareimportMal mal) =>
     Results.File(await mal.PdfAsync(), "application/pdf"))

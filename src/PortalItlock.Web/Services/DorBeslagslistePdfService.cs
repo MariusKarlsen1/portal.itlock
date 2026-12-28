@@ -1,3 +1,4 @@
+using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using PortalItlock.Web.Data;
 using PortalItlock.Web.Models;
@@ -39,17 +40,7 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
         }
 
         var valgteByggetrinn = ByggetrinnHelper.ParseFilter(byggetrinn);
-
-        var dorer = await db.Dorer
-            .Where(d => d.ProsjektId == prosjektId
-                && (valgteByggetrinn == null || (d.Plantegning != null && valgteByggetrinn.Contains(d.Plantegning.Byggetrinn))))
-            .Include(d => d.Komponenter.Where(k => !k.ErOpsjon)).ThenInclude(k => k.Component).ThenInclude(c => c!.Type)
-            .Include(d => d.Funksjoner)
-            .Include(d => d.DorIdMal)
-            .OrderBy(d => d.Dornummer)
-            .ToListAsync();
-
-        dorer = dorer.Where(d => d.Komponenter.Any(k => k.Component is not null)).ToList();
+        var dorer = await HentDorerAsync(prosjektId, valgteByggetrinn);
 
         // Mal L14: avsenderen (logo, farge, bunntekst) er organisasjonen som er logget inn.
         var org = RapportProfil.Fra(tenantContext.Current);
@@ -93,10 +84,112 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
         return document.GeneratePdf();
     }
 
+    private async Task<List<Dor>> HentDorerAsync(int prosjektId, List<string>? valgteByggetrinn)
+    {
+        var dorer = await db.Dorer
+            .Where(d => d.ProsjektId == prosjektId
+                && (valgteByggetrinn == null || (d.Plantegning != null && valgteByggetrinn.Contains(d.Plantegning.Byggetrinn))))
+            .Include(d => d.Komponenter.Where(k => !k.ErOpsjon)).ThenInclude(k => k.Component).ThenInclude(c => c!.Type)
+            .Include(d => d.Funksjoner)
+            .Include(d => d.DorIdMal)
+            .OrderBy(d => d.Dornummer)
+            .ToListAsync();
+
+        return dorer.Where(d => d.Komponenter.Any(k => k.Component is not null)).ToList();
+    }
+
+    private static readonly string[] DorKolonner = ["Dørnr", "Etg", "Dør til", "Dør ID", "Brann", "L/R", "B×H"];
+
+    private static string[] DorFelter(Dor d) =>
+        [d.Dornummer, d.Etasje ?? "", d.DorTil ?? "", d.DorIdMal?.Kode?.Trim() ?? "", d.Brann ?? "", d.Slagretning ?? "", d.MalTekst ?? ""];
+
+    // Overflaten står bak varenavnet når den ikke alt er en del av det.
+    private static string? OverflateFor(Component c)
+    {
+        var overflate = string.IsNullOrWhiteSpace(c.Beslagslistenavn) ? c.Overflate?.Trim() : null;
+        return string.IsNullOrEmpty(overflate) || c.NavnPaaBeslagsliste.Contains(overflate, StringComparison.OrdinalIgnoreCase) ? null : overflate;
+    }
+
+    // Tabellen som Excel-fil: samme rader og kolonner som PDF-en, med filter og låst topprad.
+    public async Task<byte[]?> ExcelAsync(int prosjektId, string? byggetrinn = null)
+    {
+        var prosjekt = await db.Prosjekter.FindAsync(prosjektId);
+        if (prosjekt is null)
+        {
+            return null;
+        }
+
+        var valgteByggetrinn = ByggetrinnHelper.ParseFilter(byggetrinn);
+        var (typer, rader) = TabellData(await HentDorerAsync(prosjektId, valgteByggetrinn));
+
+        using var bok = new XLWorkbook();
+        var ark = bok.AddWorksheet("Beslagsliste");
+        ark.Style.Font.FontName = "Arial";
+        ark.Style.Font.FontSize = 10;
+        ark.Cell(1, 1).SetValue($"Beslagsliste – {prosjekt.Navn}").Style.Font.SetBold().Font.SetFontSize(14);
+        ark.Cell(2, 1).SetValue(string.Join(" · ", new[]
+        {
+            $"P-{prosjekt.Id}",
+            valgteByggetrinn is not null ? $"Byggetrinn {string.Join(", ", valgteByggetrinn)}" : null,
+            rader.Count == 1 ? "1 dør" : $"{rader.Count} dører",
+            DateTime.Now.ToString("dd.MM.yyyy"),
+            "LD = levert av dørprodusent"
+        }.Where(s => s is not null))).Style.Font.SetFontColor(XLColor.FromHtml("#6B7385"));
+
+        const int hode = 4;
+        var titler = DorKolonner.Concat(typer).ToList();
+        var bredder = titler.Select(t => t.Length + 4).ToArray(); // plass til filterpilen
+        for (var k = 0; k < titler.Count; k++)
+        {
+            ark.Cell(hode, k + 1).SetValue(titler[k]);
+        }
+
+        for (var r = 0; r < rader.Count; r++)
+        {
+            var (d, celler) = rader[r];
+            var tekster = DorFelter(d).Concat(typer.Select(t => string.Join("\n", celler[t].Select(x =>
+                x.Komp.Component!.NavnPaaBeslagsliste + (x.Antall > 1 ? $" ×{x.Antall}" : "")
+                + (OverflateFor(x.Komp.Component) is { } o ? $" {o}" : "") + (x.Komp.LevertAv == LevertAv.Ld ? " (LD)" : ""))))).ToList();
+            for (var k = 0; k < tekster.Count; k++)
+            {
+                if (tekster[k].Length > 0)
+                {
+                    ark.Cell(hode + 1 + r, k + 1).SetValue(tekster[k]);
+                    bredder[k] = Math.Max(bredder[k], tekster[k].Split('\n').Max(l => l.Length) + 2);
+                }
+            }
+            ark.Row(hode + 1 + r).Height = 14.5 * Math.Max(1, tekster.Max(t => t.Split('\n').Sum(l => 1 + l.Length / 44)));
+        }
+
+        for (var k = 0; k < titler.Count; k++)
+        {
+            ark.Column(k + 1).Width = Math.Clamp(bredder[k], 7, 44);
+        }
+
+        var topprad = ark.Range(hode, 1, hode, titler.Count);
+        topprad.Style.Font.SetBold().Fill.SetBackgroundColor(XLColor.FromHtml("#E9ECF0"));
+        topprad.Style.Border.SetBottomBorder(XLBorderStyleValues.Thin);
+        var tabell = ark.Range(hode, 1, hode + Math.Max(rader.Count, 1), titler.Count);
+        tabell.Style.Alignment.SetVertical(XLAlignmentVerticalValues.Top).Alignment.SetWrapText();
+        tabell.Style.Border.SetInsideBorder(XLBorderStyleValues.Hair);
+        tabell.SetAutoFilter();
+        ark.Range(hode + 1, 1, hode + Math.Max(rader.Count, 1), 1).Style.Font.SetBold();
+        ark.SheetView.Freeze(hode, 1);
+
+        ark.PageSetup.PageOrientation = XLPageOrientation.Landscape;
+        ark.PageSetup.PaperSize = XLPaperSize.A3Paper;
+        ark.PageSetup.FitToPages(1, 0);
+        ark.PageSetup.SetRowsToRepeatAtTop(hode, hode);
+
+        using var ut = new MemoryStream();
+        bok.SaveAs(ut);
+        return ut.ToArray();
+    }
+
     // Tabell (beslagsliste-tabell-forslag2.html, nr 1): én rad per dør sortert på dørnummer,
     // etasje i egen kolonne og én kolonne per beslagstype som minst én dør har. Like varer på
     // samme dør slås sammen med ×antall. Det dørprodusenten leverer står grått med «LD».
-    private byte[] Tabell(Prosjekt prosjekt, List<Dor> dorer, RapportProfil org, List<string>? valgteByggetrinn)
+    private static (List<string> Typer, List<(Dor Dor, Dictionary<string, List<(DorKomponent Komp, int Antall)>> Celler)> Rader) TabellData(List<Dor> dorer)
     {
         var typer = dorer.SelectMany(d => d.Komponenter).Where(k => k.Component is not null)
             .Select(k => k.Type)
@@ -115,7 +208,12 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
                 .OrderBy(x => x.Komp.LevertAv == LevertAv.Ld ? 1 : 0).ThenBy(x => x.Komp.Component!.NavnPaaBeslagsliste)
                 .ToList())))
             .ToList();
+        return (typer, rader);
+    }
 
+    private byte[] Tabell(Prosjekt prosjekt, List<Dor> dorer, RapportProfil org, List<string>? valgteByggetrinn)
+    {
+        var (typer, rader) = TabellData(dorer);
         var undertittel = string.Join(" · ", new[] { prosjekt.Navn, valgteByggetrinn is not null ? $"Byggetrinn {string.Join(", ", valgteByggetrinn)}" : null }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
         return Document.Create(doc => doc.Page(page =>
@@ -160,7 +258,7 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
 
                     table.Header(h =>
                     {
-                        foreach (var t in new[] { "Dørnr", "Etg", "Dør til", "Dør ID", "Brann", "L/R", "B×H" }.Concat(typer))
+                        foreach (var t in DorKolonner.Concat(typer))
                         {
                             h.Cell().Background(ListePdfStil.LysGra).PaddingVertical(5).PaddingHorizontal(4)
                                 .Text(t.ToUpperInvariant()).FontSize(6.2f).Bold().LetterSpacing(0.03f).FontColor(ListePdfStil.Mut);
@@ -186,13 +284,13 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
                                 {
                                     var ld = k.LevertAv == LevertAv.Ld;
                                     var navn = k.Component!.NavnPaaBeslagsliste;
-                                    var ovfl = string.IsNullOrWhiteSpace(k.Component.Beslagslistenavn) ? k.Component.Overflate?.Trim() : null;
+                                    var ovfl = OverflateFor(k.Component);
                                     c.Item().Text(x =>
                                     {
                                         var n = x.Span(navn);
                                         if (ld) n.FontColor(ListePdfStil.Mut); else n.SemiBold();
                                         if (antall > 1) x.Span($" ×{antall}").Bold();
-                                        if (!string.IsNullOrEmpty(ovfl) && !navn.Contains(ovfl, StringComparison.OrdinalIgnoreCase))
+                                        if (ovfl is not null)
                                         {
                                             x.Span(" " + ovfl).FontSize(6.6f).FontColor(ListePdfStil.Mut);
                                         }

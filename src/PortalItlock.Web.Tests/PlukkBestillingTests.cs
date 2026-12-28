@@ -176,6 +176,19 @@ public class PlukkBestillingTests : IDisposable
         var service = new DorBeslagslistePdfService(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant());
         var tabell = await service.GenerateAsync(_prosjekt.Id, null, tabell: true);
         var kort = await service.GenerateAsync(_prosjekt.Id);
+
+        // Samme tabell som Excel-fil: én rad per dør, antall og LD bak varenavnet.
+        using (var bok = new ClosedXML.Excel.XLWorkbook(new MemoryStream((await service.ExcelAsync(_prosjekt.Id))!)))
+        {
+            var ark = bok.Worksheet(1);
+            Assert.Equal("Dørnr", ark.Cell(4, 1).GetString());
+            Assert.Equal("009-1", ark.Cell(5, 1).GetString());
+            Assert.Equal("Sluse", ark.Cell(5, 3).GetString());
+            Assert.Equal("Annet", ark.Cell(4, 8).GetString());
+            Assert.Equal(["Sylinder ×2", "Låskasse 565 (LD)"], ark.Cell(5, 8).GetString().Split('\n').Select(s => s.Trim()));
+            Assert.True(ark.AutoFilter.IsEnabled);
+        }
+        Assert.Null(await service.ExcelAsync(9999));
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(tabell!, 0, 4));
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(kort!, 0, 4));
         if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
