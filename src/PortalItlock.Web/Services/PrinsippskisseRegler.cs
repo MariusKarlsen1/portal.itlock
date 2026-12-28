@@ -81,9 +81,8 @@ public static partial class PrinsippskisseRegler
     public static readonly string[] Sensorer = ["sen", "senh", "senk"];
     private static readonly string[] Laaskasser = ["laas1", "laas2", "laas3"];
     private static readonly string[] Elsluttstykker = ["esl", "slutt2", "slutt3"];
-    private static readonly string[] BareTofloyet = ["autop", "lukp", "koor", "pana", "medb", "skaate", "karmp", "karmp2"];
+    private static readonly string[] BareTofloyet = ["autop", "lukp", "koor", "pana", "medb", "skaate", "karmp", "karmp2", "mk2"];
 
-    // Standardhøyder i cm over ferdig gulv, fra tegningene i Dørmiljø. Samme tall står i prinsippskisse.js.
     /// Utstyr på vegg. Utvendig: kinn, nokb, port, impu og albu. Resten sitter innvendig.
     public static readonly IReadOnlyList<string> Vegg = ["kinn", "kut", "nokb", "node", "impi", "impu", "albi", "albu", "port", "sir"];
 
@@ -155,7 +154,8 @@ public static partial class PrinsippskisseRegler
         new("karm2", "Karmoverføring 2 aktiv fløy", "Karmoverføring", "Karmoverføring 2"),
         new("karmp", "Karmoverføring 1 passiv fløy", "Karmoverføring", "Karmoverføring passiv fløy"),
         new("karmp2", "Karmoverføring 2 passiv fløy", "Karmoverføring"),
-        new("mk", "Magnetkontakt", "Annet"),
+        new("mk", "Magnetkontakt 1", "Annet", "Magnetkontakt", "Magnetkontakt aktiv fløy"),
+        new("mk2", "Magnetkontakt 2", "Annet", "Magnetkontakt passiv fløy"),
         new("gren", "Grensesnittboks", "Annet"),
         new("kikk", "Kikkhull", "Annet", "Dørkikkert"),
     ];
@@ -170,7 +170,7 @@ public static partial class PrinsippskisseRegler
     private static readonly Dictionary<string, string> NummerTo = new()
     {
         ["auto"] = "autop", ["luk"] = "lukp", ["karm"] = "karm2", ["karmp"] = "karmp2", ["albi"] = "albu",
-        ["pan"] = "pana", ["maga"] = "mag"
+        ["pan"] = "pana", ["maga"] = "mag", ["mk"] = "mk2"
     };
 
     // Komponenttyper som bevisst ikke tegnes: tilbehør, kabel, dørstopper o.l.

@@ -150,6 +150,16 @@ public class PrinsippskisseTests
     }
 
     [Fact]
+    public void To_magnetkontakter_gir_en_paa_hver_floy_bare_naar_dora_er_tofloyet()
+    {
+        var d = Dor(true);
+        d.Komponenter = [Beslag("Magnetkontakt 1", 1, "DC107", 2)];
+        Assert.True(Fra(d).T.Har("mk") && Fra(d).T.Har("mk2"));
+        d.ToFloyet = false;
+        Assert.False(Fra(d).T.Har("mk2"));
+    }
+
+    [Fact]
     public void Koordinator_kjennes_igjen_paa_varenavnet()
     {
         var d = Dor(true, "Panikkbeslag/Skåte");
@@ -244,6 +254,9 @@ public class PrinsippskisseTests
 
         Assert.Equal(typer.Count, typer.Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.Contains("Karmoverføring 1 aktiv fløy", typer);
+        Assert.Contains("Magnetkontakt 1", typer);
+        Assert.Contains("Magnetkontakt 2", typer);
+        Assert.DoesNotContain("Magnetkontakt", typer);
         Assert.DoesNotContain("Karmoverføring aktiv fløy", typer);
         Assert.Contains("Låskasse 3", typer);
         Assert.Empty(Fra(Dor(true, [.. typer])).M.Where(m => m.StartsWith("Ikke tegnet")));

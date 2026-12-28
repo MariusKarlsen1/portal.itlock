@@ -22,6 +22,9 @@ namespace PortalItlock.Web.Migrations
                 migrationBuilder.Sql($"UPDATE ComponentTypes SET Navn = 'Karmoverføring 1 {floy} fløy' WHERE Navn = 'Karmoverføring {floy} fløy' AND NOT EXISTS (SELECT 1 FROM ComponentTypes WHERE Navn = 'Karmoverføring 1 {floy} fløy')");
             }
 
+            // Magnetkontakt 1 er aktiv fløy, 2 er passiv fløy.
+            migrationBuilder.Sql("UPDATE ComponentTypes SET Navn = 'Magnetkontakt 1' WHERE Navn = 'Magnetkontakt' AND NOT EXISTS (SELECT 1 FROM ComponentTypes WHERE Navn = 'Magnetkontakt 1')");
+
             // Komponenttyper prinsippskissen tegner, men som ikke fantes. Ikke HasData: organisasjonene har
             // egne typer med egne id-er. Finnes navnet fra før, røres det ikke. Sorteres rett etter typen de ligner på.
             foreach (var (navn, etter) in new[]
@@ -44,6 +47,7 @@ namespace PortalItlock.Web.Migrations
                 ("Karmoverføring 2 passiv fløy", "Karmoverføring 1 passiv fløy"),
                 ("Dørkoordinator", "Dørlukker passiv fløy"),
                 ("Panikkbeslag aktiv fløy", "Panikkbeslag/Skåte"),
+                ("Magnetkontakt 2", "Magnetkontakt 1"),
                 ("Kikkhull", "Dørvrider")
             })
             {
