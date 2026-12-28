@@ -136,6 +136,7 @@ builder.Services.AddHostedService<PrisendringBackgroundService>();
 builder.Services.AddScoped<AvvikPdfService>();
 builder.Services.AddScoped<PlanUtstyrPdfService>();
 builder.Services.AddScoped<EtikettPdfService>();
+builder.Services.AddScoped<LagerlistePdfService>();
 builder.Services.AddScoped<DorEtikettPdfService>();
 builder.Services.AddScoped<KoblingsSkjemaPdfService>();
 builder.Services.AddScoped<PlantegningDorPdfService>();
@@ -2525,6 +2526,22 @@ app.MapGet("/koblingsskjema/{id:int}/pdf", async (int id, HttpContext context, K
     context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization();
+
+// Lagerlisten med antall, nettopris og sum per lager. ider = bare disse varene (søk eller filter på Lager-siden).
+app.MapGet("/lager/liste/pdf", async (int? lager, int? bilde, string? ider, HttpContext context, LagerlistePdfService service) =>
+{
+    var bare = ider?.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => int.TryParse(s, out var id) ? id : 0).ToHashSet();
+    var pdf = await service.GenerateAsync(bilde != 0, lager, bare);
+    if (pdf is null)
+    {
+        return Results.Text("Ingen varer på lager i dette utvalget.", "text/plain; charset=utf-8");
+    }
+
+    var disposisjon = new ContentDispositionHeaderValue("inline");
+    disposisjon.SetHttpFileName($"Lagerliste-{DateTime.Now:yyyy-MM-dd}.pdf");
+    context.Response.Headers["Content-Disposition"] = disposisjon.ToString();
+    return Results.File(pdf, "application/pdf");
+}).RequireAuthorization(p => p.RequireRole("Admin", "Prosjektleder"));
 
 // Etiketter for valgte varer i komponentregisteret (som "Lag etikett" i Tripletex).
 app.MapGet("/komponenter/etiketter/pdf", async (HttpContext context, EtikettPdfService service) =>
