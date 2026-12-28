@@ -16,6 +16,7 @@
 @inject TilleggsmodulService Tilleggsmoduler
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject VisningPreferanseService VisningPref
 
 <PageTitle>Lager</PageTitle>
 
@@ -28,7 +29,7 @@
 <div class="ma ml">
     @if (_detalj is null)
     {
-        <AppHode Ikon="box" Sand="true" Tittel="Lager" Under="@(_hoved ? "Hovedlager" : _bil?.Navn ?? "Bilen min")">
+        <AppHode Ikon="box" Sand="true" Tittel="Lager" Under="@(_hoved ? HovedNavn : _bil?.Navn ?? "Bilen min")">
             <span class="ma-skille"></span>
             <button type="button" class="ma-ikonknapp" @onclick="ApneSkanner" aria-label="Skann vare"><Icon Name="camera" /></button>
         </AppHode>
@@ -83,6 +84,20 @@
                 {
                     <p class="ma-feil" role="alert">@_skannFeil</p>
                 }
+                @if (_ukjentKode is { } ukjent)
+                {
+                    <KobleStrekkode @key="ukjent" Kode="@ukjent" OnKoblet="@(() => OnStrekkodeSkannet(ukjent))" />
+                }
+                <div class="mpr-alternativ">
+                    <label class="ma-knapp sek mpr-fil">
+                        <Icon Name="camera" />Ta bilde av strekkoden
+                        <input type="file" accept="image/*" capture="environment" onchange="eanSkanner.lesBilde(this)" />
+                    </label>
+                    <div class="mpr-sok" style="margin:0">
+                        <input type="text" placeholder="Skriv varenummer eller EAN" aria-label="Varenummer eller EAN" @bind="_manuellKode" @bind:event="oninput" @onkeydown="@(async e => { if (e.Key == "Enter") await FinnManuell(); })" />
+                        <button type="button" class="ma-knapp sek" style="width:auto;min-height:2.6rem;padding:0 1rem" @onclick="FinnManuell">Finn</button>
+                    </div>
+                </div>
                 <div class="ma-under"><button type="button" class="ma-knapp sek" @onclick="LukkSkanner">Ferdig</button></div>
             </div>
         </div>
@@ -126,6 +141,19 @@
 
     private Lager? _bil;
     private int _hovedId;
+    // Flere lagre (f.eks. Kristiansand og Mandal): valget huskes for brukeren.
+    private List<Lager> _hovedlagre = [];
+    private string HovedNavn => _hovedlagre.Count > 1 ? _hovedlagre.FirstOrDefault(l => l.Id == _hovedId)?.Navn ?? "Hovedlager" : "Hovedlager";
+
+    private async Task VelgHovedlager(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var id) && _hovedlagre.Any(l => l.Id == id))
+        {
+            _hovedId = id;
+            await VisningPref.SettAsync("app-hovedlager", id.ToString());
+            await LastAsync();
+        }
+    }
     private List<BilVare> _bilVarer = [];
     private Dictionary<int, int> _ledig = [];
     private Dictionary<int, string?> _hovedHylle = [];
@@ -185,6 +213,11 @@
 
         await PlukkSvc.SynkForbrukAsync();
         _hovedId = (await LagerSvc.HovedlagerAsync()).Id;
+        _hovedlagre = await Lagerhyller.LagreAsync(Db);
+        if (int.TryParse(await VisningPref.HentAsync("app-hovedlager", ""), out var valgt) && _hovedlagre.Any(l => l.Id == valgt))
+        {
+            _hovedId = valgt;
+        }
         var biler = await Db.Lagre.AsNoTracking().Where(l => l.Aktiv && l.Type == LagerType.Bil).OrderBy(l => l.Navn).ToListAsync();
         _bil = biler.FirstOrDefault(b => b.AnsvarligBrukerId == _brukerId);
 
@@ -552,10 +585,19 @@
     {
         var forsteMottak = _mottak.FirstOrDefault();
         var forstePlukk = _plukkKo.FirstOrDefault(p => p.Status != PafyllStatus.Klar);
+        if (_hovedlagre.Count > 1)
+        {
+            <select class="ml-lagervalg" aria-label="Velg lager" value="@_hovedId" @onchange="VelgHovedlager">
+                @foreach (var l in _hovedlagre)
+                {
+                    <option value="@l.Id">@l.Navn</option>
+                }
+            </select>
+        }
         <div class="ml-handling">
             <button type="button" class="hoved" @onclick="@(() => { if (forsteMottak is not null) ApneMottak(forsteMottak.Id); else _melding = "Ingen varer venter på mottak."; })"><span><Icon Name="download" /></span>Ta imot</button>
             <button type="button" @onclick="@(() => { if (forstePlukk is not null) ApnePlukk(forstePlukk.Id); else _hfane = "plukk"; })"><span><Icon Name="clipboard" /></span>Plukk</button>
-            <button type="button" @onclick="ApneSkanner"><span><Icon Name="search" /></span>Finn vare</button>
+            <button type="button" @onclick="ApneSkanner"><span><Icon Name="camera" /></span>Skann</button>
             <button type="button" @onclick="@(() => StartTelling(_hovedId))"><span><Icon Name="list" /></span>Telling</button>
         </div>
         <div class="ml-faner">
@@ -1104,8 +1146,21 @@
 
     // ---------- Skanning ----------
 
+    private string _manuellKode = "";
+    private string? _ukjentKode;
+
+    private async Task FinnManuell()
+    {
+        if (!string.IsNullOrWhiteSpace(_manuellKode))
+        {
+            await OnStrekkodeSkannet(_manuellKode.Trim());
+        }
+    }
+
     private void ApneSkanner()
     {
+        _manuellKode = "";
+        _ukjentKode = null;
         _visSkanner = true;
         _skannerSkalStarte = true;
         _treff = null;
@@ -1118,7 +1173,15 @@
         {
             _skannerSkalStarte = false;
             _ref ??= DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("eanSkanner.start", _video, _ref);
+            try
+            {
+                await JS.InvokeVoidAsync("eanSkanner.start", _video, _ref);
+            }
+            catch (JSException)
+            {
+                _skannFeil = "Fikk ikke startet kameraet. Ta bilde av strekkoden eller skriv inn varenummeret.";
+                StateHasChanged();
+            }
         }
     }
 
@@ -1139,12 +1202,14 @@
     [JSInvokable]
     public async Task OnStrekkodeSkannet(string kode)
     {
-        var c = await Db.Components.AsNoTracking().FirstOrDefaultAsync(x => x.Gtin == kode || x.Produktkode == kode);
+        var c = await Strekkoder.FinnAsync(Db, kode);
+        _ukjentKode = null;
         _skannFeil = null;
         _treff = null;
         if (c is null)
         {
-            _skannFeil = $"Fant ingen vare med strekkode {kode}.";
+            _skannFeil = $"Fant ingen vare med koden {kode}.";
+            _ukjentKode = kode;
         }
         else if (_detalj?.StartsWith("mottak:") == true && _mottakOrdre?.Linjer.FirstOrDefault(l => l.ComponentId == c.Id) is { } ml)
         {
@@ -1178,7 +1243,7 @@
         }
         else
         {
-            _skannFeil = $"{c.Navn} ligger ikke {(_hoved ? "på hovedlageret" : "i bilen")}.";
+            _skannFeil = $"{c.Navn} er funnet, men det er ingen på lager her{(_hovedHylle.GetValueOrDefault(c.Id) is { Length: > 0 } hy ? $" (hylle {hy})" : "")}.";
         }
 
         StateHasChanged();

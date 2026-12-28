@@ -26,7 +26,7 @@ public static class DorPdfSeksjoner
     {
         var farge = aksent ?? PdfStil.Accent;
         var lys = aksentLys ?? PdfStil.Sand;
-        var komponenter = dor.Komponenter.Where(k => k.Component is not null).OrderBy(k => k.Component!.Type?.Navn).ThenBy(k => k.Component!.Navn).ToList();
+        var komponenter = dor.Komponenter.Where(k => k.Component is not null).OrderBy(k => k.Type?.Navn).ThenBy(k => k.Component!.Navn).ToList();
 
         // Fargestripe: dørnummer og dør til til venstre, status til høyre.
         var lysHode = hodeBak is not null;
@@ -200,8 +200,8 @@ public static class DorPdfSeksjoner
                     var visPrisPaLinje = visPris && k.LevertAv == LevertAv.F;
                     IContainer Rad() => table.Cell().BorderBottom(0.5f).BorderColor(Linje).PaddingVertical(4).PaddingHorizontal(6);
 
-                    Rad().Text(k.Component!.Type?.Navn ?? "").FontSize(8.5f);
-                    Rad().Text(k.Component.Navn).FontSize(8.5f).SemiBold();
+                    Rad().Text(k.Type?.Navn ?? "").FontSize(8.5f);
+                    Rad().Text(k.Component!.Navn).FontSize(8.5f).SemiBold();
                     if (visOverflate)
                     {
                         Rad().Text(k.Component.Overflate ?? "").FontSize(8.5f).FontColor(Colors.Grey.Darken2);
@@ -254,7 +254,7 @@ public static class DorPdfSeksjoner
 
     public static void RenderDorKortF5(ColumnDescriptor col, Dor dor, Color aksent)
     {
-        var komponenter = dor.Komponenter.Where(k => k.Component is not null).OrderBy(k => k.Component!.Type?.Navn).ThenBy(k => k.Component!.Navn).ToList();
+        var komponenter = dor.Komponenter.Where(k => k.Component is not null).OrderBy(k => k.Type?.Navn).ThenBy(k => k.Component!.Navn).ToList();
 
         col.Item().Border(0.75f).BorderColor(F5Ramme).CornerRadius(6).Column(kort =>
         {
@@ -389,8 +389,8 @@ public static class DorPdfSeksjoner
                 var tekst = ld ? F5Lys : ListePdfStil.Ink;
                 IContainer Rad() => table.Cell().BorderBottom(0.5f).BorderColor(F5Linje).PaddingVertical(4.5f).PaddingHorizontal(5);
 
-                Rad().Text(k.Component!.Type?.Navn ?? "").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
-                var besk = Rad().Text(k.Component.Navn).FontSize(8.5f).FontColor(tekst);
+                Rad().Text(k.Type?.Navn ?? "").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
+                var besk = Rad().Text(k.Component!.NavnPaaBeslagsliste).FontSize(8.5f).FontColor(tekst);
                 if (!ld)
                 {
                     besk.SemiBold();

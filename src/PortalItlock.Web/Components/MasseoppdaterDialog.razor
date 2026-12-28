@@ -1,0 +1,117 @@
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+
+@* Endrer flere varer samtidig fra komponentregisteret. Felt som står på «Ikke endre» røres ikke. *@
+<div class="mo-bak" @onclick="OnLukk">
+    <div class="mo" role="dialog" aria-modal="true" aria-label="Masseoppdater varer" @onclick:stopPropagation="true">
+        <div class="mo-hode">
+            <h2>Masseoppdater</h2>
+            <button type="button" class="mo-x" aria-label="Lukk" @onclick="OnLukk"><Icon Name="x" /></button>
+        </div>
+        <div class="mo-inn">
+            <label class="mo-felt bred"><span>Hvilke varer</span>
+                <select value="@(_alle ? "true" : "false")" @onchange="@(e => _alle = e.Value?.ToString() == "true")">
+                    @if (Valgte.Count > 0)
+                    {
+                        <option value="false">Bare de som er huket av (@Valgte.Count)</option>
+                    }
+                    <option value="true">Alle i listen nå, med søk og filter (@ISoket.Count)</option>
+                </select>
+            </label>
+            <JaNei Navn="Lagervare" @bind-Verdi="_e.Lagervare" />
+            <JaNei Navn="Aktiv" @bind-Verdi="_e.Aktiv" />
+            <label class="mo-felt"><span>Status</span>
+                <select @bind="_e.Status">
+                    <option value="">Ikke endre</option>
+                    <option value="komplett">Komplett (grønn prikk)</option>
+                    <option value="dobbelsjekk">Dobbelsjekk (gul prikk)</option>
+                    <option value="ikkekontrollert">Ikke kontrollert (ingen prikk)</option>
+                </select>
+            </label>
+            <label class="mo-felt"><span>Komponenttype</span>
+                <select @bind="_e.KomponenttypeId">
+                    <option value="">Ikke endre</option>
+                    @foreach (var t in Typer)
+                    {
+                        <option value="@t.Id">@t.Navn</option>
+                    }
+                </select>
+            </label>
+            <label class="mo-felt"><span>Kan også brukes som</span>
+                <select @bind="_e.EkstraTypeId">
+                    <option value="">Ikke endre</option>
+                    @foreach (var t in Typer)
+                    {
+                        <option value="@t.Id">Legg til @t.Navn</option>
+                    }
+                </select>
+            </label>
+            <label class="mo-felt"><span>Beslagslistenavn</span>
+                <select @bind="_e.Beslagslistenavn">
+                    <option value="">Ikke endre</option>
+                    <option value="varenummer">Bruk varenummeret</option>
+                    <option value="tom">Tøm (bruk varenavnet)</option>
+                </select>
+            </label>
+            <JaNei Navn="Med på låsplan" @bind-Verdi="_e.Lasplan" />
+            <JaNei Navn="Forbruksvare" @bind-Verdi="_e.Forbruksvare" />
+            <JaNei Navn="Ingen rabatt" @bind-Verdi="_e.IngenRabatt" />
+            <label class="mo-felt"><span>Montasjetid prosjekt (min)</span><input type="number" min="0" placeholder="Ikke endre" @bind="_e.MontasjeProsjekt" /></label>
+            <label class="mo-felt"><span>Montasjetid arbeidsordre (min)</span><input type="number" min="0" placeholder="Ikke endre" @bind="_e.MontasjeArbeidsordre" /></label>
+        </div>
+        @if (_feil is not null)
+        {
+            <p class="mo-feil" role="alert">@_feil</p>
+        }
+        <div class="mo-bunn">
+            <button type="button" class="mo-kn" @onclick="OnLukk">Avbryt</button>
+            <button type="button" class="mo-kn p" disabled="@(_jobber || Ider.Count == 0)" @onclick="Oppdater">@(_jobber ? "Oppdaterer ..." : $"Oppdater {Ider.Count} {(Ider.Count == 1 ? "vare" : "varer")}")</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyCollection<int> Valgte { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyCollection<int> ISoket { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<ComponentType> Typer { get; set; } = [];
+    [Parameter] public EventCallback OnLukk { get; set; }
+    [Parameter] public EventCallback<int> OnOppdatert { get; set; }
+
+    private readonly Masseendring _e = new();
+    private bool _alle;
+    private bool _jobber;
+    private string? _feil;
+
+    private IReadOnlyCollection<int> Ider => _alle ? ISoket : Valgte;
+
+    protected override void OnInitialized() => _alle = Valgte.Count == 0;
+
+    private async Task Oppdater()
+    {
+        if (string.IsNullOrEmpty(_e.Status)) { _e.Status = null; }
+        if (string.IsNullOrEmpty(_e.Beslagslistenavn)) { _e.Beslagslistenavn = null; }
+        if (_e.Tom)
+        {
+            _feil = "Velg minst én ting som skal endres.";
+            return;
+        }
+        _jobber = true;
+        _feil = null;
+        StateHasChanged();
+        try
+        {
+            await OnOppdatert.InvokeAsync(await Masseoppdatering.UtforAsync(Db, Ider, _e));
+        }
+        catch (Exception ex) when (ex is Microsoft.EntityFrameworkCore.DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Db.ChangeTracker.Clear();
+            _feil = "Kunne ikke lagre. Ingen varer er endret. Prøv igjen.";
+        }
+        finally
+        {
+            _jobber = false;
+        }
+    }
+}

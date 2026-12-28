@@ -41,12 +41,9 @@ public class ArbeidsordrePlukklistePdf(ApplicationDbContext db, PdfLogo pdfLogo,
             .Where(x => x.Linje.Antall > 0)
             .ToList();
 
-        // Hylleplassen på hovedlageret, når lagermodulen er i bruk.
+        // Hylleplassen på hvert lager, når lagermodulen er i bruk.
         var ider = linjer.Where(x => x.ComponentId is not null).Select(x => x.ComponentId!.Value).Distinct().ToList();
-        var hylle = ider.Count == 0 ? [] : (await db.VareLagerplasser.AsNoTracking()
-                .Where(p => ider.Contains(p.ComponentId) && p.Hylle != null && p.Hylle != "" && p.Lager!.Type == LagerType.Hovedlager)
-                .Select(p => new { p.ComponentId, p.Hylle }).ToListAsync())
-            .GroupBy(p => p.ComponentId).ToDictionary(g => g.Key, g => g.First().Hylle!);
+        var hylle = await Lagerhyller.TekstAsync(db, ider);
         // Hentehylla: egen hylle på varen, ellers ordrens. Kolonnen vises bare når varene ligger på flere hyller.
         var egne = await Hentehyller.HentAsync(db, ordre.Id);
         var rader = linjer.Select(x => (x.ComponentId is { } c && hylle.TryGetValue(c, out var h) ? x.Linje with { Hylle = h } : x.Linje)

@@ -7,7 +7,7 @@ namespace PortalItlock.Web.Services;
 
 /// En vare på en dør slik den sto i en versjon.
 public sealed record RevVare(int ComponentId, string Navn, string? Type, int Antall, string? Enhet, LevertAv LevertAv,
-    DorKomponentPlassering? Plassering, bool ErOpsjon, int Minutter)
+    DorKomponentPlassering? Plassering, bool ErOpsjon, int Minutter, int? TypeId = null)
 {
     // Bare varer vi leverer teller i pris og montasjetid.
     public bool Teller => LevertAv == LevertAv.F && !ErOpsjon;
@@ -135,8 +135,8 @@ public class ProsjektRevisjonService(ApplicationDbContext kontekst) : IDisposabl
         PlantegningId = d.PlantegningId, PosX = d.PosX, PosY = d.PosY, IfcGuid = d.IfcGuid, PakkeId = d.PakkeId,
         PakkeKomponentIder = d.PakkeKomponentIder, PakkeFunksjonIder = d.PakkeFunksjonIder, OpsjonFunksjonIder = d.OpsjonFunksjonIder,
         Funksjoner = d.Funksjoner.IFastRekkefolge().Select(f => new RevFunksjon(f.Id, f.Navn)).ToList(),
-        Varer = d.Komponenter.IFastRekkefolge().Select(k => new RevVare(k.ComponentId, k.Component?.Navn ?? "Vare", k.Component?.Type?.Navn,
-            k.Antall, k.Enhet ?? k.Component?.Enhet, k.LevertAv, k.Plassering, k.ErOpsjon, k.Component?.MontasjeMinutterProsjekt ?? 0)).ToList()
+        Varer = d.Komponenter.IFastRekkefolge().Select(k => new RevVare(k.ComponentId, k.Component?.Navn ?? "Vare", k.Type?.Navn,
+            k.Antall, k.Enhet ?? k.Component?.Enhet, k.LevertAv, k.Plassering, k.ErOpsjon, k.Component?.MontasjeMinutterProsjekt ?? 0, k.ComponentTypeId)).ToList()
     };
 
     /// Prisene versjonene regnes med: prisen fra tilbudet, ellers veiledende pris.
@@ -483,6 +483,7 @@ public class ProsjektRevisjonService(ApplicationDbContext kontekst) : IDisposabl
             k.LevertAv = v.LevertAv;
             k.Plassering = v.Plassering;
             k.ErOpsjon = v.ErOpsjon;
+            k.ComponentTypeId = v.TypeId is int tid && await db.ComponentTypes.AnyAsync(t => t.Id == tid) ? tid : null;
         }
 
         var funkIder = maal.Funksjoner.Select(f => f.Id).ToList();

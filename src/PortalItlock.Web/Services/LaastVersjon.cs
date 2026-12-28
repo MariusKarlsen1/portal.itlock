@@ -113,7 +113,7 @@ public static class LaastVersjon
                 var m = montert.GetValueOrDefault(v.ComponentId);
                 return new DorKomponent
                 {
-                    DorId = r.Id, ComponentId = v.ComponentId, Antall = v.Antall, Enhet = v.Enhet, LevertAv = v.LevertAv, Plassering = v.Plassering, ErOpsjon = v.ErOpsjon,
+                    DorId = r.Id, ComponentId = v.ComponentId, Antall = v.Antall, Enhet = v.Enhet, LevertAv = v.LevertAv, Plassering = v.Plassering, ErOpsjon = v.ErOpsjon, ComponentTypeId = v.TypeId,
                     Montert = m?.Montert ?? false, MontertDato = m?.MontertDato, MontertAvBrukerId = m?.MontertAvBrukerId
                 };
             }));

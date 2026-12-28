@@ -168,14 +168,21 @@
                         <button type="button" class="@(_activeFilter == "inactive" ? "pa" : "")" @onclick="@(() => SettActiveFilter("inactive"))">Inaktive</button>
                         <button type="button" class="@(_activeFilter == "all" ? "pa" : "")" @onclick="@(() => SettActiveFilter("all"))">Alle</button>
                     </span>
+                    <button type="button" class="kr-knapp" disabled="@(_filteredCount == 0)" title="Endre flere varer samtidig: de som er huket av, eller alle i søket" @onclick="@(() => _visMasse = true)"><Icon Name="edit" />Masseoppdater</button>
                 </div>
+
+                @if (_masseMelding is not null)
+                {
+                    <p class="kr-ok" role="status">@_masseMelding</p>
+                }
 
                 @if (_etikettValgt.Count > 0)
                 {
                     @* Valgte varer: lag etiketter med strekkode fra GTIN/EAN, som i Tripletex. *@
                     <div class="kr-etikett-linje">
                         <span><b>@_etikettValgt.Count</b> @(_etikettValgt.Count == 1 ? "vare" : "varer") valgt</span>
-                        <button type="button" class="kr-knapp primaer" @onclick="@(() => _visEtikettDialog = true)"><Icon Name="tag" />Lag etikett</button>
+                        <button type="button" class="kr-knapp primaer" @onclick="@(() => _visMasse = true)"><Icon Name="edit" />Masseoppdater</button>
+                        <button type="button" class="kr-knapp" @onclick="@(() => _visEtikettDialog = true)"><Icon Name="tag" />Lag etikett</button>
                         <button type="button" class="kr-knapp" @onclick="@(() => _etikettValgt.Clear())">Fjern valg</button>
                     </div>
                 }
@@ -188,7 +195,7 @@
                         <thead>
                             <tr>
                                 <th class="kr-cb">
-                                    <input type="checkbox" title="Velg alle på siden for etikett"
+                                    <input type="checkbox" title="Velg alle på siden"
                                            checked="@(PagedComponents.Any() && PagedComponents.All(c => _etikettValgt.Contains(c.Id)))" @onchange="VelgAlleForEtikett" />
                                 </th>
                                 <th>Vare</th>
@@ -201,7 +208,7 @@
                                 var id = c.Id;
                                 <tr @key="c.Id" class="@(markert?.Id == id ? "valgt" : "") @(c.Aktiv ? "" : "inaktiv")" @onclick="@(() => VelgVare(id))">
                                     <td class="kr-cb" @onclick:stopPropagation="true">
-                                        <input type="checkbox" title="Velg for etikett" checked="@_etikettValgt.Contains(id)"
+                                        <input type="checkbox" title="Velg varen" checked="@_etikettValgt.Contains(id)"
                                                @onchange="@(() => { if (!_etikettValgt.Remove(id)) _etikettValgt.Add(id); })" />
                                     </td>
                                     <td>
@@ -474,6 +481,11 @@
 
 <KomponentPanel ComponentId="_valgtVareId" OnClose="@(() => _valgtVareId = null)" OnSaved="RefreshValgtVare" />
 
+@if (_visMasse)
+{
+    <MasseoppdaterDialog Valgte="_etikettValgt" ISoket="@_filtered.Select(c => c.Id).ToList()" Typer="_types" OnLukk="@(() => _visMasse = false)" OnOppdatert="MasseFerdig" />
+}
+
 @if (_visEtikettDialog)
 {
     @* Felles dialog med lageret (EtikettDialog). *@
@@ -579,6 +591,19 @@
     // ---------- Etiketter (som "Lag etikett" i Tripletex) ----------
     private readonly List<int> _etikettValgt = [];
     private bool _visEtikettDialog;
+
+    // ---------- Masseoppdatering ----------
+    private bool _visMasse;
+    private string? _masseMelding;
+
+    private async Task MasseFerdig(int antall)
+    {
+        _visMasse = false;
+        _etikettValgt.Clear();
+        _editingId = null;
+        await LoadAsync();
+        _masseMelding = $"{antall} {(antall == 1 ? "vare" : "varer")} er oppdatert.";
+    }
 
     private void VelgAlleForEtikett(ChangeEventArgs e)
     {
@@ -1346,6 +1371,8 @@
             return;
         }
 
+        // Typen kan være valgt på enkelte dører: de går tilbake til varens vanlige type.
+        await Db.DorKomponenter.Where(k => k.ComponentTypeId == t.Id).ExecuteUpdateAsync(u => u.SetProperty(k => k.ComponentTypeId, (int?)null));
         Db.ComponentTypes.Remove(entity);
         await Db.SaveChangesAsync();
         _typerPanelMessage = $"\"{t.Navn}\" er slettet.";

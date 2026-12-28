@@ -202,10 +202,10 @@ public class DorskjemaPdfService(ApplicationDbContext db, ITenantContext tenantC
             var ld = k.LevertAv == LevertAv.Ld;
             col.Item().PaddingBottom(3.5f).Row(r =>
             {
-                r.ConstantItem(108).Text(k.Component!.Type?.Navn ?? "Annet").FontSize(8.5f).FontColor(Mut);
+                r.ConstantItem(108).Text(k.Type?.Navn ?? "Annet").FontSize(8.5f).FontColor(Mut);
                 r.RelativeItem().Text(t =>
                 {
-                    var navn = t.Span(k.Component.Navn).FontSize(9).FontColor(ld ? Lys : ListePdfStil.Ink);
+                    var navn = t.Span(k.Component!.NavnPaaBeslagsliste).FontSize(9).FontColor(ld ? Lys : ListePdfStil.Ink);
                     if (!ld)
                     {
                         navn.SemiBold();

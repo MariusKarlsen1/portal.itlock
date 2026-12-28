@@ -376,6 +376,10 @@
                 {
                     <p class="ma-feil" role="alert">@_skannFeil</p>
                 }
+                @if (_ukjentKode is { } ukjent)
+                {
+                    <KobleStrekkode @key="ukjent" Kode="@ukjent" OnKoblet="@(() => OnStrekkodeSkannet(ukjent))" />
+                }
                 @if (blokkert)
                 {
                     <div class="mpr-hjelp">
@@ -650,10 +654,7 @@
             _iBil = _bil is null ? [] : (await LagerSvc.BeholdningAsync(lagerId: _bil.Id)).ToDictionary(b => b.ComponentId, b => b.Antall);
             // Hylleplassen på hovedlageret, så montøren vet hvor varen står.
             var ider = _rader.Select(r => r.Component?.Id).OfType<int>().Distinct().ToList();
-            _hylle = ider.Count == 0 ? [] : (await Db.VareLagerplasser.AsNoTracking()
-                    .Where(p => ider.Contains(p.ComponentId) && p.Hylle != null && p.Hylle != "" && p.Lager!.Type == LagerType.Hovedlager)
-                    .Select(p => new { p.ComponentId, p.Hylle }).ToListAsync())
-                .GroupBy(p => p.ComponentId).ToDictionary(g => g.Key, g => g.First().Hylle!);
+            _hylle = await Lagerhyller.TekstAsync(Db, ider);
         }
 
         await LastBilderAsync(_rader.Select(r => r.Component?.Id).OfType<int>());
@@ -1132,6 +1133,8 @@
         }
     }
 
+    private string? _ukjentKode;
+
     private async Task FinnManuell()
     {
         if (!string.IsNullOrWhiteSpace(_manuellKode))
@@ -1144,7 +1147,8 @@
     public async Task OnStrekkodeSkannet(string kode)
     {
         _skannForslag = null;
-        bool Passer(Component? c) => c is not null && (c.Gtin == kode || string.Equals(c.Produktkode, kode, StringComparison.OrdinalIgnoreCase));
+        bool Passer(Component? c) => Strekkoder.Passer(c, kode);
+        _ukjentKode = null;
         var rad = _kanPlukke ? _rader.FirstOrDefault(r => !r.Ekstra && !r.Plukket && Passer(r.Component)) : null;
         if (rad is not null)
         {
@@ -1159,7 +1163,7 @@
         }
         else
         {
-            var vare = await Db.Components.AsNoTracking().FirstOrDefaultAsync(c => c.Aktiv && (c.Gtin == kode || c.Produktkode == kode));
+            var vare = await Strekkoder.FinnAsync(Db, kode);
             _treff = null;
             if (vare is not null && _kanPlukke)
             {
@@ -1170,6 +1174,7 @@
             else
             {
                 _skannFeil = $"Fant ingen vare med koden {kode}.";
+                _ukjentKode = vare is null ? kode : null;
             }
         }
 

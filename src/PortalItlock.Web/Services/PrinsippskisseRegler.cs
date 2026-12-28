@@ -204,7 +204,7 @@ public static partial class PrinsippskisseRegler
         var motorlaaser = 0;
         foreach (var k in beslag)
         {
-            var type = k.Component?.Type?.Navn;
+            var type = k.Type?.Navn;
             var vare = (k.Component?.Navn ?? "").ToLowerInvariant();
             if (type is not null && Norm(type) is "motorlås" or "motorlås 1" or "motorlås 2" or "motorlås 3")
             {

@@ -1,0 +1,61 @@
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+
+@* Ukjent strekkode i skanneren: søk opp varen og koble koden til den, så virker den neste gang. *@
+@if (Kode.Length >= 8 && Kode.All(char.IsAsciiDigit))
+{
+    <div class="mks">
+        <b>Hvilken vare er dette?</b>
+        <small>Koble strekkoden til varen, så blir den funnet neste gang.</small>
+        <input type="search" placeholder="Søk navn eller varenummer" aria-label="Søk vare" @bind="_sok" @bind:event="oninput" @bind:after="SokAsync" />
+        @foreach (var v in _treff)
+        {
+            var id = v.Id;
+            <button type="button" disabled="@_lagrer" @onclick="@(() => Koble(id))"><span><b>@v.Navn</b><small>@(v.Kode ?? "Uten varenummer")</small></span><em>Koble</em></button>
+        }
+        @if (_treff.Count == 0 && _sok.Trim().Length >= 2)
+        {
+            <small>Ingen varer uten strekkode passer søket.</small>
+        }
+        @if (_feil is not null)
+        {
+            <p class="ma-feil" role="alert">@_feil</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Kode { get; set; } = "";
+    [Parameter] public EventCallback OnKoblet { get; set; }
+
+    private sealed record Vare(int Id, string Navn, string? Kode);
+    private string _sok = "";
+    private List<Vare> _treff = [];
+    private string? _feil;
+    private bool _lagrer;
+
+    private async Task SokAsync()
+    {
+        var s = _sok.Trim();
+        _treff = s.Length < 2 ? [] : await Db.Components.AsNoTracking()
+            .Where(c => c.Aktiv && (c.Gtin == null || c.Gtin == "") && (EF.Functions.Like(c.Navn, $"%{s}%") || (c.Produktkode != null && EF.Functions.Like(c.Produktkode, $"%{s}%"))))
+            .OrderBy(c => c.Navn).Take(8).Select(c => new Vare(c.Id, c.Navn, c.Produktkode)).ToListAsync();
+    }
+
+    private async Task Koble(int id)
+    {
+        if (_lagrer)
+        {
+            return;
+        }
+        _lagrer = true;
+        _feil = await Strekkoder.KobleAsync(Db, id, Kode);
+        _lagrer = false;
+        if (_feil is null)
+        {
+            await OnKoblet.InvokeAsync();
+        }
+    }
+}

@@ -105,7 +105,7 @@ public static class DorBeslagEndring
         var rader = await db.DorKomponenter.Where(k => dorer.Contains(k.DorId) && ider.Contains(k.ComponentId)).ToListAsync();
         var kopi = rader.Select(k => new DorKomponent
         {
-            DorId = k.DorId, ComponentId = k.ComponentId, Antall = k.Antall, Enhet = k.Enhet, Plassering = k.Plassering,
+            DorId = k.DorId, ComponentId = k.ComponentId, ComponentTypeId = k.ComponentTypeId, Antall = k.Antall, Enhet = k.Enhet, Plassering = k.Plassering,
             LevertAv = k.LevertAv, Montert = k.Montert, MontertDato = k.MontertDato, MontertAvBrukerId = k.MontertAvBrukerId
         }).ToList();
         db.DorKomponenter.RemoveRange(rader);
@@ -129,7 +129,7 @@ public static class DorBeslagEndring
             {
                 db.DorKomponenter.Add(new DorKomponent
                 {
-                    DorId = k.DorId, ComponentId = k.ComponentId, Antall = k.Antall, Enhet = k.Enhet, Plassering = k.Plassering,
+                    DorId = k.DorId, ComponentId = k.ComponentId, ComponentTypeId = k.ComponentTypeId, Antall = k.Antall, Enhet = k.Enhet, Plassering = k.Plassering,
                     LevertAv = k.LevertAv, Montert = k.Montert, MontertDato = k.MontertDato, MontertAvBrukerId = k.MontertAvBrukerId
                 });
             }

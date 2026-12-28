@@ -8,11 +8,10 @@
 window.eanSkanner = (function () {
     const BIBLIOTEK = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
 
+    const FORMATER = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'];
+
     let stream = null;
-    let detector = null;
-    let skannerLoop = null;
-    let reserve = null;
-    let reserveHolder = null;
+    let oktNr = 0;
     let aktivRef = null;
 
     function stotter() {
@@ -70,96 +69,126 @@ window.eanSkanner = (function () {
         return 'Fikk ikke startet kameraet (' + (navn || tekst) + '). Ta bilde av strekkoden eller skriv inn varenummeret.';
     }
 
+    // Nettleserens egen leser, når den finnes OG faktisk kan lese strekkoder. Noen
+    // nettlesere har BarcodeDetector uten støtte for en eneste kodetype.
+    async function lagInnebygd() {
+        if (!harInnebygd()) return null;
+        try {
+            const kan = await BarcodeDetector.getSupportedFormats();
+            const bruk = FORMATER.filter(f => kan.includes(f));
+            return bruk.includes('ean_13') ? new BarcodeDetector({ formats: bruk }) : null;
+        } catch {
+            return null;
+        }
+    }
+
+    // Reserveleseren (iPhone): leser ett stillbilde om gangen i full oppløsning.
+    async function lagReserve() {
+        await lastBibliotek();
+        let holder = document.getElementById('ean-bilde-holder');
+        if (!holder) {
+            holder = document.createElement('div');
+            holder.id = 'ean-bilde-holder';
+            holder.style.display = 'none';
+            document.body.appendChild(holder);
+        }
+        const F = window.Html5QrcodeSupportedFormats;
+        return new window.Html5Qrcode(holder.id, {
+            formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF], verbose: false
+        });
+    }
+
+    async function lesFil(leser, fil) {
+        try {
+            return await leser.scanFile(fil, false);
+        } catch {
+            return null;
+        }
+    }
+
+    // Midten av kamerabildet, der streken på skjermen er.
+    function utsnitt(video, lerret) {
+        const b = video.videoWidth, h = video.videoHeight;
+        if (!b || !h) return Promise.resolve(null);
+        const ub = Math.round(b * 0.96), uh = Math.round(Math.min(h * 0.6, ub * 0.6));
+        const skala = Math.min(1, 1280 / ub);
+        lerret.width = Math.round(ub * skala);
+        lerret.height = Math.round(uh * skala);
+        lerret.getContext('2d').drawImage(video, (b - ub) / 2, (h - uh) / 2, ub, uh, 0, 0, lerret.width, lerret.height);
+        return new Promise(ok => lerret.toBlob(x => ok(x ? new File([x], 'ramme.png', { type: 'image/png' }) : null), 'image/png'));
+    }
+
     async function start(videoEl, dotNetRef) {
         stop();
         aktivRef = dotNetRef;
+        const okt = ++oktNr;
         const meld = lagMelder(dotNetRef);
 
-        if (harInnebygd()) {
-            try {
-                detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
-                stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-                videoEl.srcObject = stream;
-                await videoEl.play();
-            } catch (err) {
-                stop();
-                await dotNetRef.invokeMethodAsync('OnSkannerFeil', kameraFeil(err));
+        let ny = null;
+        try {
+            // Høy oppløsning: med standardbildet (640 px) blir strekene for grove til å leses.
+            ny = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
+            });
+            if (okt !== oktNr) {
+                ny.getTracks().forEach(t => t.stop());
                 return;
             }
-
-            const lesAvRamme = async () => {
-                if (!stream) {
-                    return;
-                }
-                try {
-                    const koder = await detector.detect(videoEl);
-                    if (koder.length > 0) {
-                        await meld(koder[0].rawValue);
-                    }
-                } catch {
-                    // Ignorerer enkeltbilder som feiler å analysere - prøver igjen på neste ramme.
-                }
-                skannerLoop = requestAnimationFrame(lesAvRamme);
-            };
-            skannerLoop = requestAnimationFrame(lesAvRamme);
-            return;
-        }
-
-        // Reserve: html5-qrcode tegner sin egen video i en egen boks foran
-        // video-elementet, som skjules så lenge.
-        try {
-            await lastBibliotek();
+            stream = ny;
+            const spor = ny.getVideoTracks()[0];
+            const kan = spor && spor.getCapabilities ? spor.getCapabilities() : {};
+            if (kan.focusMode && kan.focusMode.includes('continuous')) {
+                spor.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => { });
+            }
+            videoEl.setAttribute('playsinline', '');
+            videoEl.muted = true;
+            videoEl.srcObject = ny;
+            await videoEl.play();
         } catch (err) {
-            await dotNetRef.invokeMethodAsync('OnSkannerFeil', err.message);
-            return;
-        }
-
-        reserveHolder = document.createElement('div');
-        reserveHolder.id = 'ean-skanner-' + Date.now();
-        reserveHolder.style.width = '100%';
-        videoEl.style.display = 'none';
-        videoEl.parentElement.insertBefore(reserveHolder, videoEl);
-
-        const F = window.Html5QrcodeSupportedFormats;
-        reserve = new window.Html5Qrcode(reserveHolder.id, {
-            formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128],
-            verbose: false
-        });
-        try {
-            await reserve.start(
-                { facingMode: 'environment' },
-                { fps: 10, qrbox: (b, h) => ({ width: Math.floor(b * 0.85), height: Math.floor(h * 0.45) }) },
-                kode => { meld(kode); },
-                () => { });
-        } catch (err) {
+            if (okt !== oktNr) return;
+            stop();
             await dotNetRef.invokeMethodAsync('OnSkannerFeil', kameraFeil(err));
+            return;
+        }
+
+        const innebygd = await lagInnebygd();
+        let reserve = null;
+        if (!innebygd) {
+            try {
+                reserve = await lagReserve();
+            } catch (err) {
+                if (okt !== oktNr) return;
+                stop();
+                await dotNetRef.invokeMethodAsync('OnSkannerFeil', err.message);
+                return;
+            }
+        }
+
+        const lerret = document.createElement('canvas');
+        while (okt === oktNr && stream) {
+            let kode = null;
+            try {
+                if (innebygd) {
+                    const koder = await innebygd.detect(videoEl);
+                    kode = koder.length > 0 ? koder[0].rawValue : null;
+                } else {
+                    const fil = await utsnitt(videoEl, lerret);
+                    kode = fil ? await lesFil(reserve, fil) : null;
+                }
+            } catch {
+                // Enkeltbilder som ikke lar seg lese hoppes over.
+            }
+            if (okt !== oktNr) return;
+            if (kode) await meld(kode);
+            await new Promise(ok => setTimeout(ok, innebygd ? 80 : 120));
         }
     }
 
     function stop() {
-        if (skannerLoop) {
-            cancelAnimationFrame(skannerLoop);
-            skannerLoop = null;
-        }
+        oktNr++;
         if (stream) {
             stream.getTracks().forEach(t => t.stop());
             stream = null;
-        }
-        detector = null;
-
-        if (reserve) {
-            const r = reserve;
-            const holder = reserveHolder;
-            reserve = null;
-            reserveHolder = null;
-            r.stop().catch(() => { }).finally(() => {
-                try { r.clear(); } catch { }
-                if (holder) {
-                    const video = holder.nextElementSibling;
-                    if (video && video.tagName === 'VIDEO') video.style.display = '';
-                    holder.remove();
-                }
-            });
         }
     }
 
@@ -176,29 +205,13 @@ window.eanSkanner = (function () {
 
         let kode = null;
         try {
-            if (harInnebygd()) {
-                const bilde = await createImageBitmap(fil);
-                const funn = await new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] }).detect(bilde);
+            const innebygd = await lagInnebygd();
+            if (innebygd) {
+                const funn = await innebygd.detect(await createImageBitmap(fil));
                 kode = funn.length > 0 ? funn[0].rawValue : null;
             }
             if (!kode) {
-                await lastBibliotek();
-                let holder = document.getElementById('ean-bilde-holder');
-                if (!holder) {
-                    holder = document.createElement('div');
-                    holder.id = 'ean-bilde-holder';
-                    holder.style.display = 'none';
-                    document.body.appendChild(holder);
-                }
-                const F = window.Html5QrcodeSupportedFormats;
-                const leser = new window.Html5Qrcode(holder.id, { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128], verbose: false });
-                try {
-                    kode = await leser.scanFile(fil, false);
-                } catch {
-                    kode = null;
-                } finally {
-                    try { leser.clear(); } catch { }
-                }
+                kode = await lesFil(await lagReserve(), fil);
             }
         } catch {
             kode = null;

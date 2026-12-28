@@ -1,0 +1,83 @@
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+
+@* Lagrene i organisasjonen. Med to eller flere får varekortet ett hyllefelt for hvert lager,
+   og plukkliste og app viser hvilket lager hylla er på. *@
+<section class="pod-card">
+    <h3 class="pod-h3">Avdelinger og lagre</h3>
+    <p class="pod-tom-tekst">Har firmaet lager flere steder, legg inn ett for hvert sted. Da får varekortet én lagerhylle per lager, og plukklisten og appen viser hvor varen ligger.</p>
+    @foreach (var l in _lagre)
+    {
+        var id = l.Id;
+        <div class="pl-rad"><input class="pod-input" value="@l.Navn" maxlength="60" aria-label="Navn på lager" @onchange="@(e => EndreNavn(id, e.Value?.ToString()))" /></div>
+    }
+    <div class="pl-rad">
+        <input class="pod-input" placeholder="@(_lagre.Count == 0 ? "Navn på lager, f.eks. Kristiansand" : "Nytt lager, f.eks. Mandal")" maxlength="60" @bind="_nytt" @bind:event="oninput" />
+        <button type="button" class="pod-btn-primary" disabled="@(string.IsNullOrWhiteSpace(_nytt))" @onclick="@(() => LeggTil(_nytt))"><Icon Name="plus" /> Legg til</button>
+    </div>
+    @foreach (var a in _avdelinger.Where(a => !_lagre.Any(l => l.Navn.Contains(a, StringComparison.OrdinalIgnoreCase))))
+    {
+        var navn = a;
+        <button type="button" class="pod-btn-ghost pl-forslag" @onclick="@(() => LeggTil(navn))"><Icon Name="plus" /> Lag lager for avdelingen @navn</button>
+    }
+    @if (_melding is not null)
+    {
+        <p class="pod-tom-tekst" role="status">@_melding</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Tenant Tenant { get; set; } = default!;
+
+    private List<Lager> _lagre = [];
+    private List<string> _avdelinger = [];
+    private string _nytt = "";
+    private string? _melding;
+
+    private ApplicationDbContext Apne() =>
+        new(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(Tenant.ConnectionString).Options);
+
+    protected override Task OnInitializedAsync() => LastAsync();
+
+    private async Task LastAsync()
+    {
+        await using var db = Apne();
+        _lagre = await Lagerhyller.LagreAsync(db);
+        _avdelinger = await db.Avdelinger.AsNoTracking().Where(a => !a.Fjernet).OrderBy(a => a.Navn).Select(a => a.Navn).ToListAsync();
+    }
+
+    private async Task LeggTil(string navn)
+    {
+        navn = navn.Trim();
+        if (navn.Length == 0)
+        {
+            return;
+        }
+        await using (var db = Apne())
+        {
+            if (await db.Lagre.AnyAsync(l => l.Aktiv && l.Navn == navn))
+            {
+                _melding = $"Det finnes allerede et lager som heter {navn}.";
+                return;
+            }
+            db.Lagre.Add(new Lager { Navn = navn, Type = LagerType.Hovedlager });
+            await db.SaveChangesAsync();
+        }
+        _nytt = "";
+        _melding = $"{navn} er lagt til.";
+        await LastAsync();
+    }
+
+    private async Task EndreNavn(int id, string? navn)
+    {
+        if (!string.IsNullOrWhiteSpace(navn))
+        {
+            await using var db = Apne();
+            await db.Lagre.Where(l => l.Id == id).ExecuteUpdateAsync(u => u.SetProperty(l => l.Navn, navn.Trim()));
+            _melding = "Navnet er lagret.";
+        }
+        await LastAsync();
+    }
+}

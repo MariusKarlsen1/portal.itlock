@@ -10,6 +10,32 @@ public class Component
 
     public required string Navn { get; set; }
     public string? Navn2 { get; set; }
+
+    // Det som skal stå på beslagslisten i stedet for varenavnet. Tomt = varenavnet.
+    public string? Beslagslistenavn { get; set; }
+
+    // Andre komponenttyper varen kan brukes som, f.eks. «12,15» (Låskasse 2 og 3 for en
+    // LK411 som vanligvis er Låskasse 1). Kan velges på hver dør, se DorKomponent.Type.
+    public string? AndreTypeIder { get; set; }
+
+    [NotMapped]
+    public List<int> AndreTyper
+    {
+        get => (AndreTypeIder ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(x => int.TryParse(x, out var id) ? id : 0).Where(id => id > 0 && id != ComponentTypeId).Distinct().ToList();
+        set => AndreTypeIder = value.Count == 0 ? null : string.Join(",", value.Distinct());
+    }
+
+    // STEP-stolper heter det samme i hele serien; det er varenummeret (ST4002-15) som sier hvilken det er.
+    [NotMapped]
+    public bool ErStepStolpe => !string.IsNullOrWhiteSpace(Produktkode)
+        && Navn.Contains("stolpe", StringComparison.OrdinalIgnoreCase)
+        && (new[] { Navn, Produsent, Leverandor, Konsept }.Any(x => x is not null && System.Text.RegularExpressions.Regex.IsMatch(x, @"\bstep\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            || System.Text.RegularExpressions.Regex.IsMatch(Produktkode, @"^\s*ST\s?\d{3,}", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+
+    [NotMapped]
+    public string NavnPaaBeslagsliste => !string.IsNullOrWhiteSpace(Beslagslistenavn) ? Beslagslistenavn.Trim()
+        : ErStepStolpe ? Produktkode!.Trim() : Navn;
     public string? Produsent { get; set; }
     public string? Konsept { get; set; }
     public string? ProdusentAdresse { get; set; }

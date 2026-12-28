@@ -961,6 +961,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .WithMany()
                 .HasForeignKey(dk => dk.ComponentId);
 
+            entity.HasOne(dk => dk.ValgtType)
+                .WithMany()
+                .HasForeignKey(dk => dk.ComponentTypeId)
+                .OnDelete(DeleteBehavior.SetNull);
+            // Alltid med, så typen på døren er riktig overalt. Er nesten alltid tom.
+            entity.Navigation(dk => dk.ValgtType).AutoInclude();
+
             entity.HasOne(dk => dk.MontertAvBruker)
                 .WithMany(b => b.MonterteKomponenter)
                 .HasForeignKey(dk => dk.MontertAvBrukerId)

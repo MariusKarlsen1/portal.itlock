@@ -99,7 +99,7 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
     private byte[] Tabell(Prosjekt prosjekt, List<Dor> dorer, RapportProfil org, List<string>? valgteByggetrinn)
     {
         var typer = dorer.SelectMany(d => d.Komponenter).Where(k => k.Component is not null)
-            .Select(k => k.Component!.Type)
+            .Select(k => k.Type)
             .GroupBy(t => t?.Navn ?? "Annet")
             .Select(g => (Navn: g.Key, Sortering: g.First()?.Sortering ?? int.MaxValue))
             .OrderBy(t => t.Sortering).ThenBy(t => t.Navn, StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("nb-NO"), true))
@@ -109,10 +109,10 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
         var rader = dorer
             .OrderBy(d => d.Dornummer, NaturligSammenligner.Instans)
             .Select(d => (Dor: d, Celler: typer.ToDictionary(t => t, t => d.Komponenter
-                .Where(k => k.Component is not null && (k.Component.Type?.Navn ?? "Annet") == t)
+                .Where(k => k.Component is not null && (k.Type?.Navn ?? "Annet") == t)
                 .GroupBy(k => (k.ComponentId, k.LevertAv))
                 .Select(g => (Komp: g.First(), Antall: g.Sum(k => k.Antall)))
-                .OrderBy(x => x.Komp.LevertAv == LevertAv.Ld ? 1 : 0).ThenBy(x => x.Komp.Component!.Navn)
+                .OrderBy(x => x.Komp.LevertAv == LevertAv.Ld ? 1 : 0).ThenBy(x => x.Komp.Component!.NavnPaaBeslagsliste)
                 .ToList())))
             .ToList();
 
@@ -185,8 +185,8 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
                                 foreach (var (k, antall) in celler[t])
                                 {
                                     var ld = k.LevertAv == LevertAv.Ld;
-                                    var navn = k.Component!.Navn;
-                                    var ovfl = k.Component.Overflate?.Trim();
+                                    var navn = k.Component!.NavnPaaBeslagsliste;
+                                    var ovfl = string.IsNullOrWhiteSpace(k.Component.Beslagslistenavn) ? k.Component.Overflate?.Trim() : null;
                                     c.Item().Text(x =>
                                     {
                                         var n = x.Span(navn);

@@ -1623,6 +1623,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<bool>("Aktiv")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AndreTypeIder")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("AntallBatterier")
                         .HasColumnType("INTEGER");
 
@@ -1630,6 +1633,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Beskrivelse")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Beslagslistenavn")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("BildeContentType")
@@ -2806,6 +2812,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<int>("Antall")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("ComponentTypeId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Enhet")
                         .HasColumnType("TEXT");
 
@@ -2830,6 +2839,8 @@ namespace PortalItlock.Web.Migrations
                     b.HasKey("DorId", "ComponentId");
 
                     b.HasIndex("ComponentId");
+
+                    b.HasIndex("ComponentTypeId");
 
                     b.HasIndex("MontertAvBrukerId");
 
@@ -10168,6 +10179,11 @@ namespace PortalItlock.Web.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("PortalItlock.Web.Models.ComponentType", "ValgtType")
+                        .WithMany()
+                        .HasForeignKey("ComponentTypeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PortalItlock.Web.Models.Dor", "Dor")
                         .WithMany("Komponenter")
                         .HasForeignKey("DorId")
@@ -10184,6 +10200,8 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Dor");
 
                     b.Navigation("MontertAvBruker");
+
+                    b.Navigation("ValgtType");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.DorMedia", b =>

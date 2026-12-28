@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace PortalItlock.Web.Models;
 
 public class DorKomponent
@@ -7,6 +9,13 @@ public class DorKomponent
 
     public int ComponentId { get; set; }
     public Component? Component { get; set; }
+
+    // Komponenttypen som er valgt på denne døren (f.eks. Låskasse 2). Null = varens vanlige type.
+    public int? ComponentTypeId { get; set; }
+    public ComponentType? ValgtType { get; set; }
+
+    // Typen som gjelder på døren. Bruk denne, ikke Component.Type, når det gjelder en dør.
+    [NotMapped] public ComponentType? Type => ValgtType ?? Component?.Type;
 
     public int Antall { get; set; } = 1;
     public string? Enhet { get; set; }
@@ -46,8 +55,8 @@ public static class DorKomponentRekkefolge
     public static IEnumerable<DorKomponent> IFastRekkefolge(this IEnumerable<DorKomponent> varer) => varer
         .OrderBy(k => k.ErOpsjon)
         .ThenBy(k => k.LevertAv switch { LevertAv.Ld => 0, LevertAv.Le => 1, _ => 2 })
-        .ThenBy(k => k.Component?.Type?.Sortering ?? int.MaxValue)
-        .ThenBy(k => k.Component?.Type is null ? 1 : 0)
-        .ThenBy(k => k.Component?.Type?.Navn ?? "", Navn)
+        .ThenBy(k => k.Type?.Sortering ?? int.MaxValue)
+        .ThenBy(k => k.Type is null ? 1 : 0)
+        .ThenBy(k => k.Type?.Navn ?? "", Navn)
         .ThenBy(k => k.Component?.Navn ?? "", Navn);
 }
