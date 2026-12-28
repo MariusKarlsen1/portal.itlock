@@ -263,4 +263,72 @@ public class PrinsippskisseTests
         // Alt som kan tegnes finnes som type. Dørautomatikk på passiv fløy er antall 2.
         Assert.Equal(["autop"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
     }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(36, true)]
+    public void Pdf_faar_plass_paa_ett_ark_ogsaa_uten_egen_logo(int antallDeler, bool egenOrganisasjon)
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        const string bilde = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        var rot = AppContext.BaseDirectory;
+        while (!Directory.Exists(Path.Combine(rot, "PortalItlock.Web", "wwwroot")))
+        {
+            rot = Path.GetDirectoryName(rot.TrimEnd(Path.DirectorySeparatorChar))!;
+        }
+        var miljo = new Miljo { WebRootPath = Path.Combine(rot, "PortalItlock.Web", "wwwroot") };
+        var org = RapportProfil.Fra(egenOrganisasjon ? new Tenant { Navn = "Låsmester Test AS", ConnectionString = "" } : null);
+        Assert.Equal(!egenOrganisasjon, org.LogoTilSkjerm(new PdfLogo(miljo)) is not null);
+
+        var innhold = new PrinsippskissePdf.Innhold(bilde, bilde, Enumerable.Range(1, antallDeler).Select(n => $"Del {n}").ToList(),
+            ["Brann", "Rømning"], [new("Denne siden", bilde), new("Innfelt", bilde)]);
+        var pdf = PrinsippskissePdf.Lag(innhold, "Prinsippskisse for dør 1", "Prosjekt", org, new PdfLogo(miljo), new DateTime(2026, 12, 28));
+        Assert.Matches(@"/Count 1\b", System.Text.Encoding.Latin1.GetString(pdf));
+    }
+
+    [Fact]
+    public void Filnavnet_taaler_skraastrek_i_doornummeret() =>
+        Assert.Equal("Prinsippskisse for dør A-1-2.pdf", PrinsippskissePdf.Filnavn("Prinsippskisse for dør A/1:2"));
+
+    [Theory]
+    [InlineData("Flatscan HS og KS", null, "sen")]
+    [InlineData("Flatscan HS", null, "senh")]
+    [InlineData("Flatscan Lzr KS", null, "senk")]
+    [InlineData("Min egen type", "senh", "senh")]
+    [InlineData("Dørvrider", "handtak", "handtak")]
+    [InlineData("Dørvrider", "ikke", null)]
+    [InlineData("Dørvrider", "finnes ikke", "vrider")]
+    [InlineData("Motorlås", null, "motor")]
+    [InlineData("Kabel", null, null)]
+    public void Komponenttypen_tegnes_som_valgt_ellers_etter_navnet(string navn, string? valgt, string? ventet) =>
+        Assert.Equal(ventet, PrinsippskisseRegler.DelFor(navn, valgt));
+
+    [Fact]
+    public void Koblingen_paa_typen_styrer_skissen_paa_doora()
+    {
+        var dor = new Dor { Dornummer = "1" };
+        void Legg(int id, string type, string? del) => dor.Komponenter.Add(new DorKomponent
+        {
+            ComponentId = id, Antall = 1, Component = new Component { Navn = $"Vare {id}", Type = new ComponentType { Navn = type, SkisseDel = del } }
+        });
+        Legg(1, "Flatscan HS og KS", null);
+        Legg(2, "Vår spesialtype", "node");
+        Legg(3, "Dørvrider", PrinsippskisseRegler.Ingen);
+        Legg(4, "Noe ukjent", null);
+        var (t, merknader) = PrinsippskisseRegler.FraDor(dor, new PrinsippskisseValg());
+        Assert.True(t.Har("sen") && t.Har("node") && !t.Har("vrider"));
+        var ikkeTegnet = Assert.Single(merknader, m => m.StartsWith("Ikke tegnet"));
+        Assert.Contains("Noe ukjent", ikkeTegnet);
+        Assert.DoesNotContain("Dørvrider", ikkeTegnet);
+    }
+
+    private sealed class Miljo : Microsoft.AspNetCore.Hosting.IWebHostEnvironment
+    {
+        public string WebRootPath { get; set; } = "";
+        public Microsoft.Extensions.FileProviders.IFileProvider WebRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+        public string ApplicationName { get; set; } = "";
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+        public string ContentRootPath { get; set; } = "";
+        public string EnvironmentName { get; set; } = "";
+    }
 }

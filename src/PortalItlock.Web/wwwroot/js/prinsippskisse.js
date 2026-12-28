@@ -61,8 +61,8 @@ function tegn0(v){const bare=S.bare;
  o+=cur;
  // lås
  const laas=(n,y,u2)=>{const a='laas'+n,s=n==1&&har('esl')?'esl':'slutt'+n;if(har(a))g(a,()=>{R(W-37,y-39,34,78,'i',1);R(W-4,y-44,4,88,'#5f5f5c',0);C(W-20,y-18,10,'#fff');if(n==1&&!har('handtak'))C(W-20,y+16,10,'#fff')});if(har(s))g(s,()=>R(W+1,y-44,13,88,'i',1));
-  if(n==1&&har('stolpe1'))g('stolpe1',()=>R(W-4,y-42,4,84));if(har('skilt'+n))g('skilt'+n,()=>R(W-27,y-34,18,68,'d',4));
-  const c='syl'+n+(inne?'i':'u');if(har(c))g(c,()=>C(W-20,y-18,10))};
+  if(n==1&&har('stolpe1'))g('stolpe1',()=>R(W-4,y-42,4,84));if(har('skilt'+n)&&!har(a))g('skilt'+n,()=>R(W-27,y-34,18,68,'d',4)); // skiltet skal ikke dekke låskassen
+  const c='syl'+n+(inne?'i':'u');if(har(c))g(c,()=>C(W-20,y-18,10,har(a)?'#fff':0))};
  laas(1,y1);laas(2,y2);laas(3,y3);
  if(har('handtak')&&!panE)g('handtak',()=>{ // bøylehåndtak: rundt rør med myke bøyer, festene på midtlinjen til sylinderhullet, med lik avstand over og under låskassen
   const m=X(W-21)-X(W-20),q=(u,v)=>`${X(u)} ${Y+y1+v}`,d=`M${q(W-20,-53)}L${q(W-56,-53)}Q${q(W-66,-53)} ${q(W-66,-43)}L${q(W-66,43)}Q${q(W-66,53)} ${q(W-56,53)}L${q(W-20,53)}`,sh=S.st=='sh';
@@ -155,7 +155,7 @@ function tegn0(v){const bare=S.bare;
  // merking
  const hb=har('handtak'),hh=hb&&!panE,ov=-51;
  for(const [n,y] of [[1,y1],[2,y2],[3,y3]]){const b=0;t(n==1&&har('esl')?'esl':'slutt'+n,W+13,y-55);t('laas'+n,W-20,hh||n>1?y+14:y+ov);
-  t('syl'+n+(inne?'i':'u'),b?W-72:W-50,y-18,b&&[W-27,y-18]);t('skilt'+n,b?W-72:W-50,n==1?y+(hh?7:panE?41:38):y+22,b&&[W-24,y+31])}
+  t('syl'+n+(inne?'i':'u'),b?W-72:W-50,y-18,b&&[W-27,y-18]);if(!har('laas'+n))t('skilt'+n,b?W-72:W-50,n==1?y+(hh?7:panE?41:38):y+22,b&&[W-24,y+31])}
  if(!panE)t('vrider',W-84,y1+16);if(!panE)t('handtak',W-83,y1-36);if(inne)t('nodm',hb?W-94:W-80,hb?y1-11:y1-13,hb&&[W-74,y1+3]);if(hh)t('stolpe1',W-50,y1+33,[W-2,y1+33]);else t('stolpe1',har('slutt3')||har('laas3')?W-50:W-2,y1+(har('slutt3')||har('laas3')?65:55),(har('slutt3')||har('laas3'))&&[W-2,y1+41]);
  if(inne){if(!to)t('pan',W*.45,y1+40);else if(pad())t('pan',W+40,365);else t('pan',W+P*.55,y1+40);if(to)t('pana',W*.45,y1+40);t('medb',W+37,.17*H+4)}if(aS){{const b=to&&har('auto')&&har('autop');t('auto',b?100:182,-14.5);if(to)t('autop',b?T-100:T-148,-14.5)}}
  if(slag){if(koor)t('koor',W-95,-9.5);if(drei)t('drei',50,9);else if(lk1)t('luk',80,11);if(dreip)t('dreip',T-50,9);else if(lk2)t('lukp',P<160&&har('mk2')?T-30:T-78,11);t('klemb',24,H-60);}
@@ -197,7 +197,43 @@ header{display:flex;justify-content:space-between;align-items:flex-end;border-bo
 .ps-tl{list-style:none;margin:8px 0 0;padding:8px 0 0;border-top:1px solid #ddd;columns:4;font-size:11px}.ps-tl li{display:flex;gap:6px;align-items:center;margin-bottom:3px;break-inside:avoid}.ps-tl i{flex:none;width:18px;height:18px;border:1px solid #222;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:10px;font-weight:600}
 .ps-bunn{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px solid #ddd;font-size:11px}.ps-tn{display:inline-flex;gap:6px;align-items:center}.ps-tn svg{width:26px;height:15px}.ps-fu{border:1px solid #bbb;border-radius:5px;padding:1px 7px;font-weight:600}`;
 
+// SVG -> PNG i høy oppløsning, så PDF-en blir helt lik skjermen.
+async function png(svg, hoyde) {
+  const s = svg.cloneNode(true), vb = svg.viewBox.baseVal, h = Math.round(hoyde), b = Math.round(hoyde * vb.width / vb.height);
+  s.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); s.setAttribute('width', b); s.setAttribute('height', h);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(s)], { type: 'image/svg+xml' }));
+  try {
+    const im = new Image(); im.src = url; await im.decode();
+    const c = document.createElement('canvas'); c.width = b; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, b, h); g.drawImage(im, 0, 0, b, h);
+    return c.toDataURL('image/png').split(',')[1];
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// Bilde av én del: tegner en dør med bare den, og klipper til delen.
+function del(el, kode, t) {
+  const s = bygg(t, 'k' + (++teller)), k = kode === 'solen' || kode === 'motor' ? 'laas1' : kode, sider = [s.ut, s.inn].map(h => { const d = document.createElement('div'); d.innerHTML = h; return d.firstElementChild; });
+  const med = sider.filter(x => x.querySelector(`g[data-k="${k}"]`)), v = med.find(x => !x.querySelector(`g[data-k="${k}"]`).innerHTML.includes('url(#s')) || med[0] || sider[0];
+  el.replaceChildren(v);
+  const g = [...v.querySelectorAll(`g[data-k="${k}"]`)].map(x => x.getBBox()).filter(b => b.width);
+  if (!g.length) return;
+  const x0 = Math.min(...g.map(b => b.x)), y0 = Math.min(...g.map(b => b.y)), x1 = Math.max(...g.map(b => b.x + b.width));
+  let y1 = Math.max(...g.map(b => b.y + b.height));
+  if (y1 - y0 > 220) y1 = y0 + 110; // Lange deler: vis den øverste enden, ellers blir de for små.
+  const h = Math.max(54, (y1 - y0) * 1.3, (x1 - x0) * 1.3 / 1.5), b = h * 1.5;
+  v.setAttribute('viewBox', `${(x0 + x1 - b) / 2} ${(y0 + y1 - h) / 2} ${b} ${h}`);
+}
+
 return {
+  // Bilder av delene. liste: [{ kode, tegning }], tegnes i elementene med data-del = koden.
+  deler: function (rot, liste) { for (const { kode, tegning } of liste) { const el = rot?.querySelector(`[data-del="${kode}"]`); if (el) del(el, kode, tegning); } },
+  // Bildene og tekstene til PDF-en (Services/PrinsippskissePdf.cs).
+  tilPdf: async function (tegning) {
+    const d = document.createElement('div'); d.innerHTML = innhold(tegning, 'd' + (++teller), false);
+    const [inn, ut] = d.querySelectorAll('figure svg');
+    const tegn = [...d.querySelectorAll('.ps-tn')].map(async x => ({ navn: x.textContent.trim(), bilde: await png(x.querySelector('svg'), 108) }));
+    return { inn: await png(inn, 1900), ut: await png(ut, 1900), deler: [...d.querySelectorAll('.ps-tl li')].map(x => x.lastChild.textContent), funksjoner: [...d.querySelectorAll('.ps-fu')].map(x => x.textContent), forklaring: await Promise.all(tegn) };
+  },
   vis: function (el, tegning, liten) { if (el) el.innerHTML = innhold(tegning, 'p' + (++teller), liten); },
   // Skriver ut eller lagrer som PDF via nettleseren. topp: tittel, under, firma, logo (data-URL), dato
   skrivUt: function (tegning, topp) {

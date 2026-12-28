@@ -14,6 +14,10 @@ public class ComponentType
     // ServiceRegelMotor.StandardServicetype. Settes under Oppsett / Prisregler for service.
     public string? Servicetype { get; set; }
 
+    // Hva typen tegnes som på prinsippskissen (koden i PrinsippskisseRegler.Deler). Null = følger navnet,
+    // «ikke» = tegnes ikke. Settes under Administrasjon / Prinsippskisser.
+    public string? SkisseDel { get; set; }
+
     public CeTilbehorKategori CeKategori { get; set; } = CeTilbehorKategori.Ingen;
     public byte[]? CeDokumentData { get; set; }
     public string? CeDokumentFilnavn { get; set; }

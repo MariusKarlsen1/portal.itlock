@@ -39,7 +39,7 @@ public class EtikettPdfService(ApplicationDbContext db)
         public bool Navn { get; set; } = true;
         public bool Produktkode { get; set; } = true;
         public bool Leverandor { get; set; }
-        public bool PrisInklMva { get; set; } = true;
+        public bool PrisInklMva { get; set; }
         public bool PrisEksMva { get; set; }
         public bool Strekkode { get; set; } = true;
         public int AntallPerVare { get; set; } = 1;
@@ -124,22 +124,28 @@ public class EtikettPdfService(ApplicationDbContext db)
         {
             col.Spacing(1.2f * s);
 
+            // Varenummeret øverst i stor, fet skrift, krympet når det er langt. Navnet lite under.
+            var navn = string.IsNullOrWhiteSpace(c.Navn2) ? c.Navn : $"{c.Navn} {c.Navn2}";
+            var nummer = valg.Produktkode && !string.IsNullOrWhiteSpace(c.Produktkode) ? c.Produktkode.Trim() : null;
+            if (nummer is not null)
+            {
+                var bredde = (format.B - 2 * pad) * MmTilPt;
+                col.Item().AlignCenter().Text(nummer).FontSize(Math.Min(18f * s, bredde / (nummer.Length * 0.68f))).ExtraBold().LineHeight(1f).ClampLines(1);
+            }
             if (valg.Navn)
             {
-                col.Item().Text(string.IsNullOrWhiteSpace(c.Navn2) ? c.Navn : $"{c.Navn} {c.Navn2}")
-                    .FontSize(9.5f * s).Bold().ClampLines(2);
+                var str = nummer is null ? 11f * s : Math.Max(5.5f, 8.2f * s);
+                var tekst = col.Item().AlignCenter().Text(navn).FontSize(str).AlignCenter().ClampLines(format.H < 30 ? 1 : 2);
+                if (nummer is null) tekst.Bold();
             }
-
-            var linje = new[] { valg.Produktkode ? c.Produktkode : null, valg.Leverandor ? c.Leverandor ?? c.Produsent : null }
-                .Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
-            if (linje.Count > 0)
+            if (valg.Leverandor && (c.Leverandor ?? c.Produsent) is { Length: > 0 } leverandor)
             {
-                col.Item().Text(string.Join(" · ", linje)).FontSize(7f * s).FontColor(Colors.Grey.Darken2).ClampLines(1);
+                col.Item().AlignCenter().Text(leverandor).FontSize(Math.Max(5f, 7f * s)).FontColor(Colors.Grey.Darken2).ClampLines(1);
             }
 
             if ((valg.PrisInklMva || valg.PrisEksMva) && pris is decimal p)
             {
-                col.Item().Text(t =>
+                col.Item().AlignCenter().Text(t =>
                 {
                     if (valg.PrisInklMva)
                     {
@@ -158,7 +164,7 @@ public class EtikettPdfService(ApplicationDbContext db)
             if (strekkode is not null)
             {
                 // Strekkoden fyller resten av høyden nederst på etiketten.
-                col.Item().ExtendVertical().AlignBottom().AlignLeft().MaxHeight(format.H * 0.45f, Unit.Millimetre)
+                col.Item().ExtendVertical().AlignBottom().AlignCenter().MaxHeight(format.H * 0.45f, Unit.Millimetre)
                     .Svg(strekkode).FitArea();
             }
         });

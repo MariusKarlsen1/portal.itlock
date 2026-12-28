@@ -435,6 +435,32 @@ public sealed class RapportProfil
     // Har en logo å vise (egen, eller itlock-logoen for itlock selv). Ellers står firmanavnet.
     public bool HarLogo => Tenant?.LogoData is { Length: > 0 } || Tenant is null || BrukerItlockLogo;
 
+    // Logoen på hvit bakgrunn på skjermen, som data-adresse. Null når organisasjonen ikke har logo.
+    // Er logoen laget for mørk bakgrunn, brukes temafargen så den synes.
+    public string? LogoTilSkjerm(PdfLogo standardLogo)
+    {
+        static string Adresse(string type, byte[] data) => $"data:{type};base64,{Convert.ToBase64String(data)}";
+        static byte[] Utf8(string s) => System.Text.Encoding.UTF8.GetBytes(s);
+        if (Tenant?.LogoData is not { Length: > 0 } data)
+        {
+            return Tenant is null || BrukerItlockLogo ? Adresse("image/svg+xml", Utf8(standardLogo.Svg)) : null;
+        }
+        var type = string.IsNullOrWhiteSpace(Tenant.LogoContentType) ? "image/png" : Tenant.LogoContentType;
+        try
+        {
+            if (type.Contains("svg", StringComparison.OrdinalIgnoreCase))
+            {
+                var tekst = System.Text.Encoding.UTF8.GetString(data);
+                return Adresse("image/svg+xml", LogoGraatone.ErLysSvg(tekst) ? Utf8(LogoGraatone.Svg(tekst, TemaHex)) : data);
+            }
+            return LogoGraatone.EgneFarger(data, "#FFFFFF", TemaHex) is { } bilde ? Adresse("image/png", bilde) : Adresse(type, data);
+        }
+        catch (Exception)
+        {
+            return Adresse(type, data);
+        }
+    }
+
     // Logoen i egne farger på tilbudsforsiden. Uten logo tegnes ingenting (navnet står der fra før).
     public void TegnLogoForside(IContainer container, PdfLogo standardLogo, float maksBredde, float maksHoyde, string bakgrunn)
     {

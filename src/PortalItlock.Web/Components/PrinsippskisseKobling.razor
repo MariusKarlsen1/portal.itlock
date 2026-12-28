@@ -1,0 +1,159 @@
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject IJSRuntime JS
+
+@* Hver del som kan tegnes, med bilde og komponenttypene som gir den. Lagres med en gang. *@
+<p class="pk-inn">Her ser du hva hver komponenttype tegnes som. Legg typen ved siden av bildet den skal vises som, så kommer den slik på alle dørene. Standard er satt etter navnet, og du kan endre alt. Det lagres med en gang.</p>
+
+<form class="pk-ny" @onsubmit="LagNy">
+    <label>Ny komponenttype<input type="text" maxlength="100" placeholder="F.eks. Flatscan HS og KS" @bind="_nyttNavn" @bind:event="oninput" /></label>
+    <label>Tegnes som
+        <select @bind="_nyDel">
+            <option value="@PrinsippskisseRegler.Ingen">Skal ikke tegnes</option>
+            @foreach (var d in PrinsippskisseRegler.Koblinger)
+            {
+                <option value="@d.Kode">@Navn(d)</option>
+            }
+        </select>
+    </label>
+    <button type="submit" disabled="@(string.IsNullOrWhiteSpace(_nyttNavn) || _lagrer)">Legg til</button>
+    @if (_melding is not null)
+    {
+        <span role="status">@_melding</span>
+    }
+</form>
+
+@if (_typer.Where(t => PrinsippskisseRegler.ManglerKobling(t.Navn, t.Del)).ToList() is { Count: > 0 } mangler)
+{
+    <section class="pk-kort pk-mangler">
+        <div class="pk-hode"><b>Tegnes ikke ennå</b><span>Velg hva disse skal vises som</span></div>
+        @foreach (var t in mangler)
+        {
+            <div class="pk-rad pk-smal" @key="t.Id">
+                <b>@t.Navn</b>
+                <select aria-label="@t.Navn tegnes som" @onchange="@(e => Sett(t, $"{e.Value}"))">
+                    <option value="" selected>Velg …</option>
+                    <option value="@PrinsippskisseRegler.Ingen">Skal ikke tegnes</option>
+                    @foreach (var d in PrinsippskisseRegler.Koblinger)
+                    {
+                        <option value="@d.Kode">@Navn(d)</option>
+                    }
+                </select>
+            </div>
+        }
+    </section>
+}
+
+<div @ref="_rot">
+    @foreach (var gruppe in PrinsippskisseRegler.Koblinger.GroupBy(d => d.Gruppe))
+    {
+        <section class="pk-kort" @key="gruppe.Key">
+            <div class="pk-hode"><b>@gruppe.Key</b></div>
+            @foreach (var d in gruppe)
+            {
+                <div class="pk-rad" @key="d.Kode">
+                    <span class="pk-bilde" data-del="@d.Kode"></span>
+                    <b>@Navn(d)</b>
+                    <div class="pk-typer">
+                        @foreach (var t in _typer.Where(t => PrinsippskisseRegler.DelFor(t.Navn, t.Del) == d.Kode))
+                        {
+                            <span class="pk-type" @key="t.Id">@t.Navn<button type="button" title="Fjern @t.Navn herfra" aria-label="Fjern @t.Navn fra @d.Navn" @onclick="@(() => Sett(t, PrinsippskisseRegler.Ingen))"><Icon Name="x" /></button></span>
+                        }
+                    </div>
+                    <select @key="@($"{d.Kode}-{_runde}")" aria-label="Legg til komponenttype på @d.Navn" @onchange="@(e => LeggTil(d.Kode, $"{e.Value}"))">
+                        <option value="" selected>Legg til komponenttype …</option>
+                        @foreach (var t in _typer.Where(t => PrinsippskisseRegler.DelFor(t.Navn, t.Del) != d.Kode).OrderBy(t => t.Navn))
+                        {
+                            <option value="@t.Id">@t.Navn</option>
+                        }
+                    </select>
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private sealed class Type
+    {
+        public required int Id { get; init; }
+        public required string Navn { get; init; }
+        public string? Del { get; set; }
+    }
+
+    private List<Type> _typer = [];
+    private ElementReference _rot;
+    private int _runde;
+    private string _nyttNavn = "";
+    private string _nyDel = "laas1";
+    private string? _melding;
+    private bool _lagrer;
+
+    private async Task LagNy()
+    {
+        var navn = _nyttNavn.Trim();
+        if (navn.Length == 0 || _lagrer)
+        {
+            return;
+        }
+        if (_typer.Any(t => string.Equals(t.Navn, navn, StringComparison.CurrentCultureIgnoreCase)))
+        {
+            _melding = $"«{navn}» finnes allerede. Flytt den med listen ved siden av bildet.";
+            return;
+        }
+        _lagrer = true;
+        try
+        {
+            var ny = new PortalItlock.Web.Models.ComponentType
+            {
+                Navn = navn,
+                Sortering = (await Db.ComponentTypes.MaxAsync(t => (int?)t.Sortering) ?? 0) + 1,
+                SkisseDel = PrinsippskisseRegler.DelFor(navn, null) == _nyDel ? null : _nyDel
+            };
+            Db.ComponentTypes.Add(ny);
+            await Db.SaveChangesAsync();
+            _typer.Add(new Type { Id = ny.Id, Navn = navn, Del = ny.SkisseDel });
+            _melding = $"«{navn}» er lagt til.";
+            _nyttNavn = "";
+            _runde++;
+        }
+        finally
+        {
+            _lagrer = false;
+        }
+    }
+
+    // «Sikkerhetssensor» alene betyr begge sidene.
+    private static string Navn(PrinsippskisseRegler.Del d) => d.Kode == "sen" ? "Sikkerhetssensor HS og KS (begge sider)" : d.Navn;
+
+    protected override async Task OnInitializedAsync() =>
+        _typer = await Db.ComponentTypes.AsNoTracking().OrderBy(t => t.Sortering).ThenBy(t => t.Navn)
+            .Select(t => new Type { Id = t.Id, Navn = t.Navn, Del = t.SkisseDel }).ToListAsync();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("prinsippskisse.deler", _rot,
+                PrinsippskisseRegler.Koblinger.Select(d => new { kode = d.Kode, tegning = PrinsippskisseRegler.Eksempel(d.Kode) }));
+        }
+    }
+
+    private Task LeggTil(string kode, string id) =>
+        _typer.FirstOrDefault(t => $"{t.Id}" == id) is { } type ? Sett(type, kode) : Task.CompletedTask;
+
+    private async Task Sett(Type type, string del)
+    {
+        if (del.Length == 0)
+        {
+            return;
+        }
+        // Samme som navnet gir fra før: ingen egen kobling trengs.
+        var verdi = PrinsippskisseRegler.DelFor(type.Navn, null) == del ? null : del;
+        await Db.ComponentTypes.Where(t => t.Id == type.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.SkisseDel, verdi));
+        type.Del = verdi;
+        _runde++;
+    }
+}

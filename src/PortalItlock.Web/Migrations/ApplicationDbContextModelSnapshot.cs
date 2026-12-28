@@ -1961,6 +1961,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Servicetype")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SkisseDel")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Sortering")
                         .HasColumnType("INTEGER");
 

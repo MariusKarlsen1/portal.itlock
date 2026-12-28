@@ -117,6 +117,7 @@ builder.Services.AddScoped<TimeoversiktService>();
 builder.Services.AddScoped<FdvPdfService>();
 builder.Services.AddScoped<DorBeslagslistePdfService>();
 builder.Services.AddScoped<DorskjemaPdfService>();
+builder.Services.AddScoped<PrinsippskissePdf>();
 builder.Services.AddScoped<VareimportMal>();
 builder.Services.AddScoped<PlukklistePdfService>();
 builder.Services.AddScoped<TicketRapportPdfService>();
@@ -2543,7 +2544,7 @@ app.MapGet("/komponenter/etiketter/pdf", async (HttpContext context, EtikettPdfS
         Navn = Flagg("navn", true),
         Produktkode = Flagg("kode", true),
         Leverandor = Flagg("lev", false),
-        PrisInklMva = Flagg("inkl", true),
+        PrisInklMva = Flagg("inkl", false),
         PrisEksMva = Flagg("eks", false),
         Strekkode = Flagg("strek", true),
         AntallPerVare = int.TryParse(q["antall"], out var antall) ? antall : 1,

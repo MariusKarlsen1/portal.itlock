@@ -199,11 +199,10 @@
             return;
         }
 
-        var erLeder = false;
         if (AuthStateTask is not null)
         {
             var u = (await AuthStateTask).User;
-            erLeder = u.IsInRole("Admin") || u.IsInRole("Prosjektleder");
+            _erLeder = u.IsInRole("Admin") || u.IsInRole("Prosjektleder");
             if (int.TryParse(u.FindFirst("BrukerId")?.Value, out var id))
             {
                 _brukerId = id;
@@ -222,7 +221,7 @@
         _bil = biler.FirstOrDefault(b => b.AnsvarligBrukerId == _brukerId);
 
         // Uten egen bil (typisk lederen) starter siden på hovedlageret.
-        _hoved = _bil is null && (erLeder || biler.Count == 0);
+        _hoved = _bil is null && (_erLeder || biler.Count == 0);
         await LastAsync();
         _lastet = true;
     }
@@ -712,8 +711,52 @@
         </span>
     };
 
-    private async Task ApneHovedvare(int id)
+    private bool _erLeder;
+    private bool _fraSkann;
+    private string? _sistSkannet;
+    private string? _hoppOver;
+    private int? _nyttAntall;
+    private bool _ikkeLagervare;
+    // Skannet vare uten beholdning. Den står ikke i listen, men skal kunne åpnes og fylles på.
+    private HovedVare? _tomVare;
+
+    // Leder teller og fyller på rett fra varen: antallet som skrives er det som ligger på hyllen.
+    private async Task LagreAntall()
     {
+        if (!_erLeder || _lagrer || _nyttAntall is not (>= 0 and <= 999999) || (_hovedVarer.FirstOrDefault(v => v.Id == _arkVare) ?? _tomVare) is not { } v)
+        {
+            return;
+        }
+
+        _lagrer = true;
+        try
+        {
+            await LagerSvc.SettAntallAsync(v.Id, _hovedId, _nyttAntall.Value, _brukerId, _brukerNavn);
+            await LastAsync();
+        }
+        finally
+        {
+            _lagrer = false;
+        }
+        var tekst = $"{v.Navn}: {_nyttAntall} på lager.";
+        _ark = null;
+        if (_fraSkann)
+        {
+            ApneSkanner();
+            _hoppOver = _sistSkannet;
+            _treff = "✓ " + tekst;
+        }
+        else
+        {
+            _melding = tekst;
+        }
+    }
+
+    private async Task ApneHovedvare(int id, bool fraSkann = false)
+    {
+        _fraSkann = fraSkann;
+        _ikkeLagervare = await Db.Components.AsNoTracking().AnyAsync(c => c.Id == id && c.IkkePaLager);
+        _nyttAntall = _hovedVarer.FirstOrDefault(v => v.Id == id)?.Antall;
         _ark = "hovedvare";
         _arkVare = id;
         var lagre = await Db.Lagre.AsNoTracking().Where(l => l.Aktiv && l.Id != _hovedId).ToDictionaryAsync(l => l.Id, l => l.Navn);
@@ -1098,7 +1141,7 @@
                         <div class="ma-under"><button type="button" class="ma-knapp sek" @onclick="@(() => _ark = null)">Lukk</button></div>
                     }
                 }
-                else if (_ark == "hovedvare" && _hovedVarer.FirstOrDefault(x => x.Id == _arkVare) is { } hv)
+                else if (_ark == "hovedvare" && (_hovedVarer.FirstOrDefault(x => x.Id == _arkVare) ?? _tomVare) is { } hv)
                 {
                     @* Bilde av produktet (skjules hvis varen ikke har bilde). *@
                     <div class="ml-ark-bilde"><img src="@($"/komponent/{hv.Id}/bilde?w=600")" alt="Bilde av @hv.Navn" onerror="this.parentElement.style.display='none'" /></div>
@@ -1109,6 +1152,20 @@
                         <div><small>Reservert</small><b>@hv.Reservert</b></div>
                         <div><small>Minimum</small><b class="@(hv.Under ? "lav" : "")">@(hv.Minimum?.ToString() ?? "–")</b></div>
                     </div>
+                    @if (_ikkeLagervare)
+                    {
+                        <p class="ml-ark-under">Varen er ikke satt som lagervare, så antallet føres ikke. Endre det på varekortet hvis den skal ligge på lager.</p>
+                    }
+                    else if (_erLeder)
+                    {
+                        <form class="ml-sett" @onsubmit="LagreAntall">
+                            <label for="ml-nytt-antall">Antall på @(_hovedlagre.FirstOrDefault(l => l.Id == _hovedId)?.Navn ?? "lageret")</label>
+                            <div>
+                                <input id="ml-nytt-antall" type="number" inputmode="numeric" min="0" max="999999" required @bind="_nyttAntall" @bind:event="oninput" />
+                                <button type="submit" class="ma-knapp" disabled="@(_lagrer || _nyttAntall is null or < 0 or > 999999)">@(_fraSkann ? "Lagre og skann neste" : "Lagre")</button>
+                            </div>
+                        </form>
+                    }
                     <b class="ml-ark-tittel">Finnes også i</b>
                     @if (_arkLagre.Count == 0)
                     {
@@ -1175,7 +1232,8 @@
             _ref ??= DotNetObjectReference.Create(this);
             try
             {
-                await JS.InvokeVoidAsync("eanSkanner.start", _video, _ref);
+                await JS.InvokeVoidAsync("eanSkanner.start", _video, _ref, _hoppOver);
+                _hoppOver = null;
             }
             catch (JSException)
             {
@@ -1203,6 +1261,7 @@
     public async Task OnStrekkodeSkannet(string kode)
     {
         var c = await Strekkoder.FinnAsync(Db, kode);
+        _sistSkannet = kode;
         _ukjentKode = null;
         _skannFeil = null;
         _treff = null;
@@ -1235,15 +1294,12 @@
             await LukkSkanner();
             await ApneBilvare(c.Id);
         }
-        else if (_hovedVarer.Any(v => v.Id == c.Id))
+        else
         {
             await LukkSkanner();
             _hoved = true;
-            await ApneHovedvare(c.Id);
-        }
-        else
-        {
-            _skannFeil = $"{c.Navn} er funnet, men det er ingen på lager her{(_hovedHylle.GetValueOrDefault(c.Id) is { Length: > 0 } hy ? $" (hylle {hy})" : "")}.";
+            _tomVare = new HovedVare(c.Id, c.Navn, c.Produktkode, c.Gtin, _hovedHylle.GetValueOrDefault(c.Id), 0, 0, c.Minimumsbeholdning);
+            await ApneHovedvare(c.Id, fraSkann: true);
         }
 
         StateHasChanged();

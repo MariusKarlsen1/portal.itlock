@@ -187,6 +187,61 @@ public static partial class PrinsippskisseRegler
     public static string? Kode(string? komponenttype) =>
         komponenttype is null ? null : KodeForType.GetValueOrDefault(Norm(komponenttype));
 
+    /// Verdien i ComponentType.SkisseDel for typer som ikke skal tegnes.
+    public const string Ingen = "ikke";
+
+    /// Motorlås som egen type: blir den første låskassen som er ledig på døra.
+    public const string Motorlaas = "motor";
+
+    /// Det en komponenttype kan kobles til på siden under Administrasjon.
+    public static readonly IReadOnlyList<Del> Koblinger =
+        [.. Deler.TakeWhile(d => d.Kode != "slutt1"), new(Motorlaas, "Motorlås", "Lås 1"), .. Deler.SkipWhile(d => d.Kode != "slutt1")];
+
+    /// Delen typen tegnes som: valgt for hånd, ellers etter navnet. Null når den ikke tegnes.
+    public static string? DelFor(string? navn, string? valgt)
+    {
+        if (valgt == Ingen)
+        {
+            return null;
+        }
+        if (valgt is not null && Koblinger.Any(d => d.Kode == valgt))
+        {
+            return valgt;
+        }
+        if (navn is null)
+        {
+            return null;
+        }
+        var n = Norm(navn);
+        if (n is "motorlås" or "motorlås 1" or "motorlås 2" or "motorlås 3")
+        {
+            return Motorlaas;
+        }
+        // Sensorer heter ofte noe eget, f.eks. «Flatscan HS og KS». Ordene for siden avgjør.
+        if (Kode(navn) is null && Regex.IsMatch(n, "flatscan|flatskan|sikkerhetssensor") && !TegnesIkke().IsMatch(navn))
+        {
+            return (Regex.IsMatch(n, @"\bhs\b|hengsel"), Regex.IsMatch(n, @"\bks\b|karmside")) switch { (true, false) => "senh", (false, true) => "senk", _ => "sen" };
+        }
+        return Kode(navn);
+    }
+
+    /// Typer uten del som bør kobles. Tilbehør, kabel o.l. skal ikke tegnes.
+    public static bool ManglerKobling(string navn, string? valgt) =>
+        valgt != Ingen && DelFor(navn, valgt) is null && !TegnesIkke().IsMatch(navn);
+
+    /// En dør med bare denne delen, til bildet på siden under Administrasjon.
+    public static PrinsippskisseTegning Eksempel(string kode)
+    {
+        var t = new PrinsippskisseTegning { ToFloyet = kode == "mag" || BareTofloyet.Contains(kode), VisHoyder = false };
+        if (kode is "solen" or Motorlaas)
+        {
+            t.Elektriske.Add("laas1");
+            t.Laas["laas1"] = kode == "solen" ? "sol" : "mot";
+        }
+        t.Deler.Add(kode is "solen" or Motorlaas ? "laas1" : kode);
+        return t;
+    }
+
     /// Skissen for en dør, ut fra komponenttypene til beslagene på den.
     public static (PrinsippskisseTegning Tegning, List<string> Merknader) FraDor(Dor dor, PrinsippskisseValg valg)
     {
@@ -206,19 +261,20 @@ public static partial class PrinsippskisseRegler
         {
             var type = k.Type?.Navn;
             var vare = (k.Component?.Navn ?? "").ToLowerInvariant();
-            if (type is not null && Norm(type) is "motorlås" or "motorlås 1" or "motorlås 2" or "motorlås 3")
+            var del = DelFor(type, k.Type?.SkisseDel);
+            if (del == Motorlaas)
             {
                 motorlaaser++;
                 continue;
             }
-            var kode = vare.Contains("koordinator") ? "koor" : Kode(type);
+            var kode = vare.Contains("koordinator") && k.Type?.SkisseDel is null ? "koor" : del;
             if (kode is null)
             {
                 if (type is null)
                 {
                     ukjente.Add($"{k.Component?.Navn ?? "Ukjent vare"} (mangler komponenttype)");
                 }
-                else if (!TegnesIkke().IsMatch(type))
+                else if (ManglerKobling(type, k.Type?.SkisseDel))
                 {
                     ukjente.Add(type);
                 }
@@ -359,7 +415,7 @@ public static partial class PrinsippskisseRegler
         merknader.AddRange(Varsler(t));
         if (ukjente.Count > 0)
         {
-            merknader.Add($"Ikke tegnet, fordi komponenttypen ikke har en regel: {string.Join(", ", ukjente.Distinct())}.");
+            merknader.Add($"Ikke tegnet, fordi komponenttypen ikke har en regel: {string.Join(", ", ukjente.Distinct())}. En administrator kan koble typen til en del under Prinsippskisser.");
         }
         return (t, merknader);
     }
