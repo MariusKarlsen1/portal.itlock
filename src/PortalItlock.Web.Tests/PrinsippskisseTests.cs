@@ -1,0 +1,253 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using PortalItlock.Web.Data;
+using PortalItlock.Web.Models;
+using PortalItlock.Web.Services;
+
+namespace PortalItlock.Web.Tests;
+
+// Reglene for prinsippskissen: komponenttypene på døra bestemmer hva som tegnes.
+public class PrinsippskisseTests
+{
+    private static Dor Dor(bool toFloyet, params string[] typer) => new()
+    {
+        Dornummer = "D1", ToFloyet = toFloyet,
+        Komponenter = [.. typer.Select((t, i) => Beslag(t, i + 1))]
+    };
+
+    private static DorKomponent Beslag(string? type, int id, string vare = "Vare", int antall = 1) => new()
+    {
+        ComponentId = id, Antall = antall,
+        Component = new Component { Id = id, Navn = vare, Type = type is null ? null : new ComponentType { Navn = type } }
+    };
+
+    private static (PrinsippskisseTegning T, List<string> M) Fra(Dor d, PrinsippskisseValg? v = null) => PrinsippskisseRegler.FraDor(d, v ?? new());
+
+    [Fact]
+    public void Komponenttypene_blir_deler_og_opsjoner_er_ikke_med()
+    {
+        var d = Dor(false, "Låskasse 1", "Sluttstykke 1", "Dørvrider", "Kortleser inn", "Impulsbryter utv.");
+        d.Komponenter[3].ErOpsjon = true;
+        var (t, m) = Fra(d);
+        Assert.Equal(["impu", "laas1", "slutt1", "vrider"], t.Deler.Order());
+        Assert.Empty(m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Solenoidlaas_gir_karmoverforing_paa_aktiv_floy_og_vanlig_sluttstykke(bool to)
+    {
+        var (t, m) = Fra(Dor(to, "Solenoidlås", "Elektrisk sluttstykke"));
+        Assert.True(t.ErSolenoid);
+        Assert.Contains("karm", t.Deler);
+        Assert.Contains("slutt1", t.Deler);
+        Assert.DoesNotContain("esl", t.Deler);
+        Assert.DoesNotContain("karmp", t.Deler);
+        Assert.Contains(m, x => x.Contains("ligger ikke blant beslagene"));
+    }
+
+    [Fact]
+    public void Solenoidlaas_uten_sluttstykke_paa_doora_faar_sluttstykke_1_tegnet()
+    {
+        var (t, m) = Fra(Dor(false, "Solenoidlås", "Karmoverføring 1 aktiv fløy"));
+        Assert.Contains("slutt1", t.Deler);
+        Assert.Contains("sluttstykke 1", Assert.Single(m));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void Elektrisk_sluttstykke_gir_karmoverforing_bare_paa_tofloyet(bool to, bool karm)
+    {
+        var (t, _) = Fra(Dor(to, "Låskasse 1", "Elektrisk sluttstykke"));
+        Assert.Contains("esl", t.Deler);
+        Assert.Equal(karm, t.Deler.Contains("karmp"));
+    }
+
+    [Fact]
+    public void Motorlaas_blir_laaskasse_2_naar_doora_har_laaskasse_1()
+    {
+        var (t, _) = Fra(Dor(false, "Låskasse 1", "Motorlås"));
+        Assert.False(t.ErElektrisk("laas1"));
+        Assert.True(t.ErElektrisk("laas2"));
+        Assert.Equal("mot", Fra(Dor(false, "Motorlås")).T.Laas["laas1"]);
+    }
+
+    [Fact]
+    public void Haandtak_gaar_foran_dorvrider()
+    {
+        var (t, m) = Fra(Dor(false, "Låskasse 1", "Håndtak", "Dørvrider"));
+        Assert.Contains("handtak", t.Deler);
+        Assert.DoesNotContain("vrider", t.Deler);
+        Assert.Single(m);
+    }
+
+    [Fact]
+    public void Automatikk_paa_hengselside_faar_glideskinne_og_to_stykk_dekker_begge_floyer()
+    {
+        var d = Dor(true, "Panikkbeslag/Skåte", "Sikkerhetssensor");
+        d.Komponenter.Add(Beslag("Dørautomatikk", 9, antall: 2));
+        d.Komponenter[2].Plassering = DorKomponentPlassering.Hengselside;
+        d.Komponenter[1].Plassering = DorKomponentPlassering.Karmside;
+        var (t, _) = Fra(d);
+        Assert.Equal("HS", t.Automatikkside);
+        Assert.Contains("autop", t.Deler);
+        Assert.Contains("senk", t.Deler);
+        Assert.Equal("KS", Fra(d, new() { Automatikkside = "KS" }).T.Automatikkside);
+        d.ToFloyet = false;
+        Assert.DoesNotContain("autop", Fra(d).T.Deler);
+    }
+
+    [Fact]
+    public void Varenavnet_brukes_naar_komponenttypen_ikke_sier_at_laasen_er_elektrisk()
+    {
+        var d = Dor(false);
+        d.Komponenter = [Beslag("Låskasse 1", 1, "Abloy EL560 solenoidlås"), Beslag("Låskasse 2", 2, "Motorlås EL520")];
+        var (t, _) = Fra(d);
+        Assert.True(t.ErSolenoid);
+        Assert.Equal("mot", t.Laas["laas2"]);
+        Assert.False(Fra(d, new() { Laas = { ["laas1"] = "mek" } }).T.ErElektrisk("laas1"));
+    }
+
+    [Fact]
+    public void Tilbehor_hoppes_over_og_ukjente_typer_meldes()
+    {
+        var (t, m) = Fra(Dor(false, "Dørstopper", "Kabel", "Diverse 1", "Panikkbeslag utstyr", "Dørlukker arm/skinne", "Nkl.bryter sylinder", "Kelmsikring karmoverføring", "Sylinderskruer", "Turbolås"));
+        Assert.Empty(t.Deler);
+        Assert.Contains("Turbolås", Assert.Single(m));
+        Assert.DoesNotContain("Kabel", m[0]);
+    }
+
+    [Theory]
+    [InlineData("H", null, "H", "ut")]
+    [InlineData("V", null, "V", "ut")]
+    [InlineData("Høyre", null, "H", "ut")]
+    [InlineData("H", "inn", "V", "inn")] // H er sett fra siden døra slår mot
+    [InlineData(null, "inn", "V", "inn")]
+    public void Hengslene_folger_slagretningen(string? slag, string? slaar, string hengsler, string ventetSlaar)
+    {
+        var d = Dor(false);
+        d.Slagretning = slag;
+        var (t, _) = Fra(d, new() { Slaar = slaar });
+        Assert.Equal((hengsler, ventetSlaar), (t.Hengsler, t.Slaar));
+    }
+
+    [Fact]
+    public void Dorkoordinator_faar_dorlukker_paa_begge_floyer_og_dreielager_der_det_er_automatikk()
+    {
+        var (t, m) = Fra(Dor(true, "Dørkoordinator", "Dørlukker aktiv fløy", "Panikkbeslag/Skåte"));
+        Assert.Contains("lukp", t.Deler);
+        Assert.Single(m);
+
+        (t, m) = Fra(Dor(true, "Dørkoordinator", "Dørlukker aktiv fløy", "Dørlukker passiv fløy", "Dørautomatikk", "Panikkbeslag/Skåte"));
+        Assert.DoesNotContain("luk", t.Deler);
+        Assert.Contains("lukp", t.Deler);
+        Assert.Contains("dreielager", Assert.Single(m));
+
+        PrinsippskisseRegler.Veksle(t, "auto", false);
+        Assert.Contains("luk", t.Deler);
+    }
+
+    [Fact]
+    public void Koordinator_kjennes_igjen_paa_varenavnet()
+    {
+        var d = Dor(true, "Panikkbeslag/Skåte");
+        d.Komponenter.Add(Beslag("Dørlukker arm/skinne", 9, "Glideskinne med koordinator"));
+        Assert.Contains("koor", Fra(d).T.Deler);
+    }
+
+    [Theory]
+    [InlineData(1, "Rømningsbeslag", "pad", false)]
+    [InlineData(2, "Rømningsbeslag", "stang", true)]
+    [InlineData(2, "Exit pad", "pad", true)]
+    public void Panikkbeslag_paa_tofloyet(int antall, string vare, string type, bool aktiv)
+    {
+        var d = Dor(true);
+        d.Komponenter = [Beslag("Panikkbeslag/Skåte", 1, vare, antall)];
+        var t = Fra(d).T;
+        Assert.Equal((type, aktiv), (t.Panikktype, t.Har("pana")));
+        Assert.Equal("stang", Fra(d, new() { Panikk = "stang" }).T.Panikktype);
+        d.ToFloyet = false;
+        Assert.False(Fra(d).T.Har("pana"));
+    }
+
+    // Dørmiljø-tegningene 1.1-1.9: utvendig utstyr, innvendig utstyr og høydene som står på tegningen.
+    [Theory]
+    [InlineData("nokb:110 kinn:100 albi:85")]                   // 1.1 (tegningen sier 80 på albuebryteren, alle de andre 85)
+    [InlineData("kinn:110 albu:85 node:110 impi:100 albi:85")]  // 1.2
+    [InlineData("kinn:110 node:110 impi:100")]                  // 1.3
+    [InlineData("albu:85 albi:85")]                             // 1.4
+    [InlineData("kinn:110 node:110 kut:100")]                   // 1.5
+    [InlineData("nokb:100 albi:85")]                            // 1.6
+    [InlineData("port:130 kinn:100 albi:85")]                   // 1.7
+    [InlineData("port:130 nokb:100 albi:85")]                   // 1.8
+    [InlineData("kinn:110 impi:100")]                           // 1.9
+    [InlineData("port:130 nokb:110 kinn:100")]                  // alle tre: over hverandre, ingen på samme høyde
+    public void Hoydene_folger_dormiljo_tegningene(string utstyr)
+    {
+        var ventet = utstyr.Split(' ').Select(u => u.Split(':')).ToDictionary(u => u[0], u => int.Parse(u[1]));
+        var t = new PrinsippskisseTegning();
+        foreach (var kode in ventet.Keys)
+        {
+            PrinsippskisseRegler.Veksle(t, kode, true);
+        }
+        Assert.Equal(ventet.OrderBy(v => v.Key), t.AlleHoyder.OrderBy(v => v.Key));
+    }
+
+    [Fact]
+    public void Egen_hoyde_gaar_foran_regelen_og_kan_fjernes()
+    {
+        var t = new PrinsippskisseTegning();
+        PrinsippskisseRegler.Veksle(t, "kinn", true);
+        PrinsippskisseRegler.SettHoyde(t, t.Hoyder, "kinn", "95");
+        PrinsippskisseRegler.Veksle(t, "nokb", true);
+        Assert.Equal(95, t.AlleHoyder["kinn"]);
+        PrinsippskisseRegler.SettHoyde(t, t.Hoyder, "kinn", "");
+        Assert.Equal(100, t.AlleHoyder["kinn"]);
+    }
+
+    [Fact]
+    public void Valg_taaler_lagring_og_odelagt_tekst()
+    {
+        var v = PrinsippskisseValg.Les(new PrinsippskisseValg { Hengsler = "H", Hoyder = { ["kinn"] = 100 } }.TilJson());
+        Assert.Equal("H", v.Hengsler);
+        Assert.Equal(100, v.Hoyder["kinn"]);
+        Assert.True(PrinsippskisseValg.Les("{ikke json").VisHoyder);
+    }
+
+    [Fact]
+    public void Siden_retter_det_som_horer_sammen()
+    {
+        var t = new PrinsippskisseTegning { ToFloyet = true };
+        PrinsippskisseRegler.Veksle(t, "esl", true);
+        Assert.Contains("karmp", t.Deler);
+        PrinsippskisseRegler.Veksle(t, "solen", true);
+        Assert.Equal(["karm", "laas1", "slutt1"], t.Deler.Order());
+        PrinsippskisseRegler.Veksle(t, "laas1", true);
+        Assert.False(t.ErSolenoid);
+        Assert.DoesNotContain("karm", t.Deler);
+        PrinsippskisseRegler.Veksle(t, "vrider", true);
+        PrinsippskisseRegler.Veksle(t, "handtak", true);
+        Assert.DoesNotContain("vrider", t.Deler);
+    }
+
+    // Alle standardtypene i portalen er enten tegnet eller bevisst hoppet over, også etter migreringene.
+    [Fact]
+    public void Alle_komponenttypene_i_portalen_har_en_regel_og_nye_typer_blir_opprettet_en_gang()
+    {
+        using var conn = new SqliteConnection("Data Source=:memory:");
+        conn.Open();
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options);
+        db.Database.Migrate();
+        var typer = db.ComponentTypes.Select(t => t.Navn).ToList();
+
+        Assert.Equal(typer.Count, typer.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Contains("Karmoverføring 1 aktiv fløy", typer);
+        Assert.DoesNotContain("Karmoverføring aktiv fløy", typer);
+        Assert.Contains("Låskasse 3", typer);
+        Assert.Empty(Fra(Dor(true, [.. typer])).M.Where(m => m.StartsWith("Ikke tegnet")));
+        // Alt som kan tegnes finnes som type. Dørautomatikk på passiv fløy er antall 2.
+        Assert.Equal(["autop"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
+    }
+}

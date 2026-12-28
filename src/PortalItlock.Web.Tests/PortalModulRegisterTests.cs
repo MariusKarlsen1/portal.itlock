@@ -50,7 +50,7 @@ public class PortalModulRegisterTests
         // StepLock-kalkulator: viser nettopriser, derfor ikke for montører.
         // Ressursplan (2026-11-17): timer per uke, bare prosjektleder og admin.
         [BrukerRolle.Prosjektleder] = ["prosjektokonomi", "steplock-kalkulator", "ressursplan"],
-        [BrukerRolle.Admin] = ["prosjektokonomi", "steplock-kalkulator", "ressursplan"]
+        [BrukerRolle.Admin] = ["prosjektokonomi", "steplock-kalkulator", "ressursplan", "prinsippskisser"]
     };
 
     // Moduler som bevisst er tatt HELT ut av portalen. Sidene lever videre på

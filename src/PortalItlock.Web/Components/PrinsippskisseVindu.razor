@@ -1,0 +1,139 @@
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+
+@* Prinsippskissen til én dør. Beslagene bestemmer hva som tegnes. Her velges bare det døra ikke
+   sier noe om, og valgene lagres på døra med en gang (bare admin og prosjektleder). *@
+<div class="pv-dekk" @onclick="@(() => OnLukk.InvokeAsync())">
+    <div class="pv-vindu" role="dialog" aria-modal="true" aria-label="Prinsippskisse" @onclick:stopPropagation="true">
+        <div class="pv-topp">
+            <h2>Prinsippskisse for dør @Dor.Dornummer</h2>
+            <button type="button" class="pv-lukk" title="Lukk" @onclick="@(() => OnLukk.InvokeAsync())"><Icon Name="x" /></button>
+        </div>
+        <PrinsippskissePanel Tegning="_t" Merknader="_merknader" Tittel="@($"Prinsippskisse for dør {Dor.Dornummer}")" Under="@Under"
+                             TomTekst="Døra har ingen beslag som kan tegnes ennå. Legg til beslag på døra, så kommer de med på skissen."
+                             OnEndret="Endret">
+            <div class="pv-felt">
+                @foreach (var l in new[] { "laas1", "laas2", "laas3" }.Where(_t.Har))
+                {
+                    <label>@PrinsippskisseRegler.Navn[l]
+                        <select value="@(_t.ErElektrisk(l) ? _t.Laas.GetValueOrDefault(l, "mek") : "mek")" @onchange="@(e => Sett(() => _valg.Laas[l] = $"{e.Value}"))">
+                            <option value="mek">Mekanisk</option>
+                            @if (l == "laas1")
+                            {
+                                <option value="sol">Solenoidlås</option>
+                            }
+                            <option value="mot">Motorlås</option>
+                        </select>
+                    </label>
+                }
+                @if (_t.HarAutomatikk)
+                {
+                    <label>Dørautomatikk
+                        <select value="@_t.Automatikkside" @onchange="@(e => Sett(() => _valg.Automatikkside = $"{e.Value}"))">
+                            <option value="KS">KS, arm</option>
+                            <option value="HS">HS, glideskinne</option>
+                        </select>
+                    </label>
+                }
+                @if (_t.ToFloyet && _t.Har("pan"))
+                {
+                    <label>Panikkbeslag passiv fløy
+                        <select value="@_t.Panikktype" @onchange="@(e => Sett(() => _valg.Panikk = $"{e.Value}"))">
+                            <option value="pad">Exit pad, opp og ned</option>
+                            <option value="stang">Stang, bort, opp og ned</option>
+                        </select>
+                    </label>
+                }
+                @if (_t.HarSensor && _t.ToFloyet)
+                {
+                    <label>Sikkerhetssensor
+                        <select value="@((_t.SensorBegge ?? _t.Har("autop")) ? "2" : "1")" @onchange="@(e => Sett(() => _valg.SensorBegge = $"{e.Value}" == "2"))">
+                            <option value="1">Aktiv fløy</option>
+                            <option value="2">Begge fløyer</option>
+                        </select>
+                    </label>
+                }
+                @foreach (var kode in PrinsippskisseRegler.Vegg.Where(_t.Har))
+                {
+                    <label>@PrinsippskisseRegler.Navn[kode], cm over gulv
+                        <input type="number" min="20" max="230" value="@_t.AlleHoyder[kode]" @onchange="@(e => Sett(() => PrinsippskisseRegler.SettHoyde(_t, _valg.Hoyder, kode, $"{e.Value}")))" />
+                    </label>
+                }
+            </div>
+            @if (KanEndre)
+            {
+                <div class="pv-bunn">
+                    <span>Skissen følger beslagene på døra. Valgene lagres automatisk.</span>
+                    <button type="button" class="pv-fjern" @onclick="Fjern">Fjern skissen fra døra</button>
+                </div>
+            }
+        </PrinsippskissePanel>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Dor Dor { get; set; } = default!;
+    [Parameter] public bool KanEndre { get; set; }
+    [Parameter] public EventCallback OnLukk { get; set; }
+
+    private PrinsippskisseValg _valg = new();
+    private PrinsippskisseTegning _t = new();
+    private List<string> _merknader = [];
+
+    private string Under => string.Join(" · ", new[] { Dor.Prosjekt?.Navn, Dor.Romnr is { Length: > 0 } r ? $"Rom {r}" : null, Dor.DorTil, Dor.MalTekst }
+        .Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    protected override void OnInitialized()
+    {
+        _valg = PrinsippskisseValg.Les(Dor.PrinsippskisseValg);
+        Tegn();
+    }
+
+    private void Tegn() => (_t, _merknader) = PrinsippskisseRegler.FraDor(Dor, _valg);
+
+    private Task Endret(string felt) => Sett(() =>
+    {
+        switch (felt)
+        {
+            case "merking": _valg.Merking = _t.Merking; break;
+            case "hoyder": _valg.VisHoyder = _t.VisHoyder; break;
+            case "bare": _valg.BareDora = _t.BareDora; break;
+            case "farger": _valg.SvartHvitt = _t.SvartHvitt; break;
+            case "hengsler": _valg.Hengsler = _t.Hengsler; break;
+            // Hengslene blir stående på samme side sett utenfra når slagretningen endres.
+            case "slaar": (_valg.Slaar, _valg.Hengsler) = (_t.Slaar, _t.Hengsler); break;
+        }
+    });
+
+    private async Task Sett(Action endring)
+    {
+        endring();
+        Tegn();
+        await LagreAsync(_valg.TilJson());
+    }
+
+    private async Task Fjern()
+    {
+        await LagreAsync(null);
+        await OnLukk.InvokeAsync();
+    }
+
+    private async Task LagreAsync(string? json)
+    {
+        if (!KanEndre || Db.LaastVersjon is not null)
+        {
+            return;
+        }
+        // Bare dette feltet, så ulagrede endringer andre steder på døra ikke følger med.
+        await Db.Dorer.Where(d => d.Id == Dor.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.PrinsippskisseValg, json));
+        Dor.PrinsippskisseValg = json;
+        if (Db.Entry(Dor) is { State: not EntityState.Detached } e)
+        {
+            e.Property(d => d.PrinsippskisseValg).OriginalValue = json;
+            e.Property(d => d.PrinsippskisseValg).IsModified = false;
+        }
+    }
+}

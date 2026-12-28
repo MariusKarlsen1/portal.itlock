@@ -234,6 +234,31 @@ public class RevisjonVisningTests : IDisposable
     }
 
     [Fact]
+    public async Task Prinsippskissen_FolgerBeslagetIVersjonen_OgBeholdesVedNyRevisjon()
+    {
+        await LaasOriginalOgEndre();
+        await using (var db = Ny())
+        {
+            await db.Dorer.Where(d => d.Id == _dor).ExecuteUpdateAsync(s => s.SetProperty(d => d.PrinsippskisseValg, new PrinsippskisseValg { Merking = true }.TilJson()));
+            await db.ComponentTypes.ExecuteUpdateAsync(s => s.SetProperty(t => t.Navn, "Låskasse 1"));
+        }
+        await using (var db = await Aapne(0))
+        {
+            var json = await LaastVersjon.PrinsippskisseValgAsync(db, _dor);
+            Assert.True(PrinsippskisseValg.Les(json).Merking);
+            Assert.Contains("laas1", PrinsippskisseRegler.FraDor(await Dor(db), PrinsippskisseValg.Les(json)).Tegning.Deler);
+        }
+        await using (var db = Ny())
+        {
+            await new ProsjektRevisjonService(db).NyAsync(_pid, null, null, 0);
+        }
+        await using (var db = Ny())
+        {
+            Assert.NotNull((await db.Dorer.SingleAsync()).PrinsippskisseValg);
+        }
+    }
+
+    [Fact]
     public async Task AapenVersjon_LaasesIkke()
     {
         await LaasOriginalOgEndre();

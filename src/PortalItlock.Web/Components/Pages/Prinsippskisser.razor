@@ -1,0 +1,143 @@
+@page "/prinsippskisser"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using PortalItlock.Web.Services
+
+<PageTitle>Prinsippskisser - Full Kontroll</PageTitle>
+
+<div class="side-header">
+    <span class="side-header-ikon"><Icon Name="door" /></span>
+    <div>
+        <h1>Prinsippskisser</h1>
+        <p class="section-hint">Huk av komponenttyper og se hvordan skissen blir. På dørene lages den av beslagene med knappen «Generer prinsippskisse». Det du velger her, lagres ikke.</p>
+    </div>
+</div>
+
+<PrinsippskissePanel Tegning="_t" Merknader="@PrinsippskisseRegler.Varsler(_t)" Tittel="@(_mal is { } m ? PrinsippskisseRegler.Maler[m].Navn : "Egen kombinasjon")"
+                     TomTekst="Huk av komponenttyper i listen for å tegne dem på døra.">
+    <Topp>
+        <label class="ps-l">Eksempel
+            <select value="@($"{_mal}")" @onchange="VelgMal">
+                @for (var i = 0; i < PrinsippskisseRegler.Maler.Count; i++)
+                {
+                    <option value="@i">@(i + 1). @PrinsippskisseRegler.Maler[i].Navn</option>
+                }
+                <option value="" hidden>Egen kombinasjon</option>
+            </select>
+        </label>
+        <label class="ps-l">Fløyer
+            <select value="@(_t.ToFloyet ? "2" : "1")" @onchange="VelgFloyer"><option value="1">Enfløyet</option><option value="2">Tofløyet</option></select>
+        </label>
+        <button type="button" class="ps-tom" @onclick="Tom">Start med tom dør</button>
+    </Topp>
+    <ChildContent>
+        <div class="ps-sok"><input type="search" placeholder="Søk i komponenttypene" aria-label="Søk i komponenttypene" @bind="_sok" @bind:event="oninput" /></div>
+        <div class="ps-liste">
+            @foreach (var gruppe in PrinsippskisseRegler.Deler.Where(d => d.Navn.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(d => d.Gruppe))
+            {
+                <h4>@gruppe.Key</h4>
+                @foreach (var d in gruppe)
+                {
+                    <div class="ps-r" @key="d.Kode">
+                        <label><input type="checkbox" checked="@Paa(d.Kode)" @onchange="@(e => Endre(() => PrinsippskisseRegler.Veksle(_t, d.Kode, e.Value is true)))" />@d.Navn</label>
+                        @if (d.Kode is "laas1" or "laas2" or "laas3")
+                        {
+                            <select aria-label="Type for @d.Navn" value="@(_t.Laas.GetValueOrDefault(d.Kode) == "mot" ? "mot" : "mek")" @onchange="@(e => Endre(() => PrinsippskisseRegler.SettLaas(_t, d.Kode, $"{e.Value}")))">
+                                <option value="mek">Mekanisk</option>
+                                <option value="mot">Motorlås</option>
+                            </select>
+                        }
+                        else if (d.Kode is "auto" or "autop")
+                        {
+                            <select aria-label="Side for @d.Navn" value="@_t.Automatikkside" @onchange="@(e => Endre(() => { _t.Deler.Add(d.Kode); _t.Automatikkside = $"{e.Value}"; PrinsippskisseRegler.RettKoordinator(_t); }))">
+                                <option value="KS">KS, arm</option>
+                                <option value="HS">HS, glideskinne</option>
+                            </select>
+                        }
+                        else if (d.Kode == "pan" && _t.ToFloyet)
+                        {
+                            <select aria-label="Type panikkbeslag på passiv fløy" value="@_t.Panikktype" @onchange="@(e => Endre(() => { _t.Deler.Add("pan"); _t.Panikk = $"{e.Value}"; }))">
+                                <option value="pad">Exit pad</option>
+                                <option value="stang">Stang</option>
+                            </select>
+                        }
+                        else if (d.Kode is "slutt2" or "slutt3")
+                        {
+                            <label class="ps-el"><input type="checkbox" checked="@_t.Elektriske.Contains(d.Kode)" @onchange="@(e => Endre(() => Elektrisk(d.Kode, e.Value is true)))" />El</label>
+                        }
+                        else if (_t.ToFloyet && PrinsippskisseRegler.Sensorer.Contains(d.Kode))
+                        {
+                            <select aria-label="Fløyer med @d.Navn" value="@((_t.SensorBegge ?? _t.Har("autop")) ? "2" : "1")" @onchange="@(e => Endre(() => { PrinsippskisseRegler.Veksle(_t, d.Kode, true); _t.SensorBegge = $"{e.Value}" == "2"; }))">
+                                <option value="1">Aktiv fløy</option>
+                                <option value="2">Begge fløyer</option>
+                            </select>
+                        }
+                        else if (PrinsippskisseRegler.Vegg.Contains(d.Kode))
+                        {
+                            <label class="ps-el"><input type="number" min="20" max="230" aria-label="Høyde for @d.Navn" value="@_t.Hoyder.GetValueOrDefault(d.Kode, PrinsippskisseRegler.Standardhoyde(_t, d.Kode))" @onchange="@(e => PrinsippskisseRegler.SettHoyde(_t, _t.Hoyder, d.Kode, $"{e.Value}"))" />cm</label>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </ChildContent>
+</PrinsippskissePanel>
+
+@code {
+    private readonly PrinsippskisseTegning _t = new();
+    private int? _mal = 1;
+    private string _sok = "";
+
+    protected override void OnInitialized() => PrinsippskisseRegler.BrukMal(_t, PrinsippskisseRegler.Maler[1]);
+
+    // Solenoidlås er egen type, men sitter der låskasse 1 sitter.
+    private bool Paa(string kode) => kode switch
+    {
+        "solen" => _t.ErSolenoid,
+        "laas1" => _t.Har("laas1") && !_t.ErSolenoid,
+        _ => _t.Har(kode)
+    };
+
+    private void VelgMal(ChangeEventArgs e)
+    {
+        if (int.TryParse($"{e.Value}", out var i) && i >= 0 && i < PrinsippskisseRegler.Maler.Count)
+        {
+            _mal = i;
+            PrinsippskisseRegler.BrukMal(_t, PrinsippskisseRegler.Maler[i]);
+        }
+    }
+
+    private void VelgFloyer(ChangeEventArgs e) => Endre(() =>
+    {
+        _t.ToFloyet = $"{e.Value}" == "2";
+        PrinsippskisseRegler.LeggPassivKarm(_t);
+    });
+
+    private void Elektrisk(string kode, bool paa)
+    {
+        if (paa)
+        {
+            _t.Deler.Add(kode);
+            _t.Elektriske.Add(kode);
+            PrinsippskisseRegler.LeggPassivKarm(_t);
+        }
+        else
+        {
+            _t.Elektriske.Remove(kode);
+        }
+    }
+
+    private void Tom() => Endre(() =>
+    {
+        _t.Deler.Clear();
+        _t.Elektriske.Clear();
+        _t.Laas.Clear();
+        _t.Funksjoner.Clear();
+    });
+
+    private void Endre(Action endring)
+    {
+        endring();
+        _mal = null;
+    }
+}

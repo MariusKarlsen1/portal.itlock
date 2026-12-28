@@ -90,4 +90,8 @@ public class Dor
     // ikke er godkjent ennå (f.eks. muntlig godkjent). Se TilbudDorFordeling.
     public DateTime? FrigittForMontasjeDato { get; set; }
     public string? FrigittForMontasjeAv { get; set; }
+
+    // Valgene på prinsippskissen (JSON, se PrinsippskisseValg). Null = skissen er ikke
+    // generert. Selve skissen lagres ikke - den tegnes ut fra beslagene hver gang.
+    public string? PrinsippskisseValg { get; set; }
 }

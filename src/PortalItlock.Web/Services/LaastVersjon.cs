@@ -34,6 +34,10 @@ public static class LaastVersjon
     public static string MedVersjon(this ApplicationDbContext db, string url) =>
         db.LaastVersjon is { } v ? $"{url}{(url.Contains('?') ? '&' : '?')}{Parameter}={v.ProsjektId}-{v.Nr}" : url;
 
+    /// Valgene på prinsippskissen slik de er på døra nå. Eldre versjoner har dem ikke.
+    public static async Task<string?> PrinsippskisseValgAsync(ApplicationDbContext db, int dorId) =>
+        (await db.Database.SqlQuery<string?>($"SELECT PrinsippskisseValg AS Value FROM main.Dorer WHERE Id = {dorId}").ToListAsync()).FirstOrDefault();
+
     /// Adressen bestemmer: viser versjonen den peker på, ellers prosjektet slik det er nå.
     public static async Task FraUrlAsync(ApplicationDbContext db, string url, AuthenticationStateProvider auth)
     {

@@ -41,6 +41,10 @@ else
     var lengstGaranti = garantiLinjer.Where(l => l.UtlopsDato.HasValue).OrderByDescending(l => l.UtlopsDato).FirstOrDefault();
     var historikk = HistorikkRader;
 
+    @if (_visSkisse)
+    {
+        <PrinsippskisseVindu Dor="_dor" KanEndre="KanGenerereSkisse" OnLukk="@(() => _visSkisse = false)" />
+    }
     <div class="ds-kort @(Laast ? "versjon-laast" : "") @(IModal ? "ds-kort-modal" : "")">
         <div class="ds-topp">
             <span class="ds-ikon"><Icon Name="door" /></span>
@@ -92,6 +96,10 @@ else
                     {
                         <button type="button" class="tp-kn tp-kn-p" @onclick="@(() => OnTilbake.InvokeAsync())"><Icon Name="edit" />Rediger</button>
                     }
+                    @if (HarSkisse || KanGenerereSkisse)
+                    {
+                        <button type="button" class="tp-kn" @onclick="ApneSkisse"><Icon Name="door" />@(HarSkisse ? "Prinsippskisse" : "Generer prinsippskisse")</button>
+                    }
                     <button type="button" class="ds-qr-mini" title="QR-kode" @onclick="@(() => VelgFane("qr"))">
                         <img src="@Db.MedVersjon($"/dor/{_dor.Id}/qr.png")" alt="QR-kode for dør @_dor.Dornummer" />
                     </button>
@@ -125,7 +133,7 @@ else
         <nav class="ds-faner" hidden="@Redigerer">
             <button type="button" class="@FaneKlasse("oversikt")" @onclick="@(() => VelgFane("oversikt"))"><Icon Name="grid" />Oversikt</button>
             <button type="button" class="@FaneKlasse("beslag")" @onclick="@(() => VelgFane("beslag"))"><Icon Name="tool" />Beslag <em>@montertAntall/@beslagAntall</em></button>
-            <button type="button" class="@FaneKlasse("dok")" @onclick="@(() => VelgFane("dok"))"><Icon Name="file-text" />Dokumentasjon <em>@(_ceGodkjenninger.Count + _sylinderRader.Count + _prinsippskisser.Count)</em></button>
+            <button type="button" class="@FaneKlasse("dok")" @onclick="@(() => VelgFane("dok"))"><Icon Name="file-text" />Dokumentasjon <em>@(_ceGodkjenninger.Count + _sylinderRader.Count + _prinsippskisser.Count + (HarSkisse ? 1 : 0))</em></button>
             <button type="button" class="@FaneKlasse("logg")" @onclick="@(() => VelgFane("logg"))"><Icon Name="image" />Bilder og historikk <em>@(_media.Count + historikk.Count)</em></button>
             <button type="button" class="@FaneKlasse("avvik")" @onclick="@(() => VelgFane("avvik"))"><Icon Name="alert" />Avvik og drift <em class="@(apneAvvik > 0 ? "ds-em-rod" : "")">@(apneAvvik > 0 ? apneAvvik : _avvik.Count + _driftsmeldinger.Count)</em></button>
             <button type="button" class="@FaneKlasse("qr")" @onclick="@(() => VelgFane("qr"))"><Icon Name="qr" />QR-kode</button>
@@ -365,25 +373,30 @@ else
                             <div class="dk-hode">
                                 <span class="dk-hode-ik"><Icon Name="krets-noder" /></span>
                                 <b>Prinsippskisse</b>
-                                @if (_prinsippskisser.Count > 0)
+                                @if (HarSkisse)
                                 {
-                                    <span class="dk-teller">@_prinsippskisser.Count</span>
-                                    <AuthorizeView Roles="Admin,Prosjektleder">
-                                        <button type="button" class="laas-skjul dk-kn" @onclick="OpprettPrinsippskisse"><Icon Name="plus" />Ny prinsippskisse</button>
-                                    </AuthorizeView>
+                                    <button type="button" class="dk-kn" @onclick="ApneSkisse"><Icon Name="maximize" />Åpne</button>
                                 }
                             </div>
-                            @if (_prinsippskisser.Count == 0)
+                            @if (HarSkisse)
+                            {
+                                <button type="button" class="dk-skisse" title="Åpne prinsippskissen" @onclick="ApneSkisse">
+                                    <PrinsippskisseVisning Tegning="PrinsippskisseRegler.FraDor(_dor, PrinsippskisseValg.Les(_dor.PrinsippskisseValg)).Tegning" Liten="true" />
+                                </button>
+                            }
+                            else
                             {
                                 <div class="dk-tom">
                                     <Icon Name="krets-noder" />
-                                    <span>Ingen prinsippskisse ennå – lages automatisk ut fra beslaget på døren</span>
-                                    <AuthorizeView Roles="Admin,Prosjektleder">
-                                        <button type="button" class="laas-skjul dk-kn dk-kn-p" @onclick="OpprettPrinsippskisse"><Icon Name="plus" />Ny prinsippskisse</button>
-                                    </AuthorizeView>
+                                    <span>Ingen prinsippskisse ennå – lages av beslagene på døra</span>
+                                    @if (KanGenerereSkisse)
+                                    {
+                                        <button type="button" class="dk-kn dk-kn-p" @onclick="ApneSkisse"><Icon Name="plus" />Generer prinsippskisse</button>
+                                    }
                                 </div>
                             }
-                            else
+                            @* Skisser fra den gamle løsningen (flyttbare bokser) kan fortsatt åpnes. *@
+                            @if (_prinsippskisser.Count > 0)
                             {
                                 <div class="dk-liste">
                                     @foreach (var sk in _prinsippskisser)
@@ -1123,8 +1136,9 @@ else
         await LastAsync();
     }
     private List<KoblingsSkjema> _prinsippskisser = [];
-    private string _nyPrinsippskisseNavn = "";
-    private const int PrinsippskisseKategoriId = 4;
+    private bool _visSkisse;
+    private bool HarSkisse => _dor?.PrinsippskisseValg is not null;
+    private bool KanGenerereSkisse => _erLeder && !Laast;
 
     private sealed class HistorikkRad
     {
@@ -1317,6 +1331,11 @@ else
         }
 
         _notFound = false;
+        if (Laast)
+        {
+            // Versjonen har ikke valgene på skissen. De hentes fra døra, og beslagene fra versjonen.
+            _dor.PrinsippskisseValg = await LaastVersjon.PrinsippskisseValgAsync(Db, Id);
+        }
         await LastLaas();
         _kanRedigereMerknad = !Laast && await PortalItlock.Web.Services.Tilgang.KanRedigereAsync(TilgangAuth, "prosjekter");
         _merknadStatus = null;
@@ -1445,132 +1464,18 @@ else
         }).ToList();
     }
 
-    private async Task OpprettPrinsippskisse()
+    // Første gang lagres standardvalgene, så skissen blir liggende på døra.
+    private async Task ApneSkisse()
     {
-        var navn = _nyPrinsippskisseNavn.Trim();
-        if (navn.Length == 0)
+        if (!HarSkisse && KanGenerereSkisse)
         {
-            navn = $"Prinsippskisse - dør {_dor!.Dornummer}";
+            var json = new PrinsippskisseValg().TilJson();
+            await Db.Dorer.Where(d => d.Id == Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.PrinsippskisseValg, json));
+            _dor!.PrinsippskisseValg = json;
+            Db.Entry(_dor).Property(d => d.PrinsippskisseValg).OriginalValue = json;
+            Db.Entry(_dor).Property(d => d.PrinsippskisseValg).IsModified = false;
         }
-
-        var skjema = new KoblingsSkjema { KategoriId = PrinsippskisseKategoriId, DorId = Id, Navn = navn };
-        Db.KoblingsSkjemaer.Add(skjema);
-        await Db.SaveChangesAsync();
-
-        GenererSymbolerFraBestykning(skjema.Id);
-        await Db.SaveChangesAsync();
-
-        Nav.NavigateTo($"/koblingsskjema/{skjema.Id}");
-    }
-
-    // Autogenererer en startskisse ut fra dørens bestykning, i samme stil som
-    // de håndtegnede rørførings-/koblingsskissene i dørmiljø-biblioteket:
-    // hvert produkt som en utfylt, merket boks, med en stiplet linje inn mot
-    // døren i midten (tilsvarer "Koblingsnode"-mønsteret der). Komponenter
-    // fordeles i kolonner etter Plassering (Hengselside/Karmside) - uten
-    // registrert plassering havner de på den korteste kolonnen slik at alt
-    // vises. Dette er kun et startpunkt - alt kan flyttes/omformes/slettes
-    // videre i editoren.
-    private void GenererSymbolerFraBestykning(int skjemaId)
-    {
-        const double dorX = 42, dorY = 8, dorBredde = 16, dorHoyde = 84;
-
-        Db.KoblingsSymboler.Add(new KoblingsSymbol
-        {
-            KoblingsSkjemaId = skjemaId,
-            ElementType = KoblingsElementType.Tekstboks,
-            Tekst = $"Dør {_dor!.Dornummer}",
-            Farge = "#292927",
-            FontStorrelse = 13,
-            PosX = 38,
-            PosY = 1,
-            Bredde = 24,
-            Hoyde = 5,
-            ZIndex = 2
-        });
-        Db.KoblingsSymboler.Add(new KoblingsSymbol
-        {
-            KoblingsSkjemaId = skjemaId,
-            ElementType = KoblingsElementType.Rektangel,
-            Farge = "#292927",
-            Strokbredde = 2,
-            PosX = dorX,
-            PosY = dorY,
-            Bredde = dorBredde,
-            Hoyde = dorHoyde,
-            ZIndex = 0
-        });
-
-        var hengsel = _dor.Komponenter.Where(k => k.Plassering == DorKomponentPlassering.Hengselside).ToList();
-        var karm = _dor.Komponenter.Where(k => k.Plassering == DorKomponentPlassering.Karmside).ToList();
-        foreach (var k in _dor.Komponenter.Where(k => k.Plassering is null))
-        {
-            (hengsel.Count <= karm.Count ? hengsel : karm).Add(k);
-        }
-
-        LeggSymbolKolonne(skjemaId, hengsel, startX: 3, koblesTilX: dorX, dorY: dorY, dorHoyde: dorHoyde);
-        LeggSymbolKolonne(skjemaId, karm, startX: 65, koblesTilX: dorX + dorBredde, dorY: dorY, dorHoyde: dorHoyde);
-    }
-
-    // koblesTilX er x-koordinaten på dørens kant boksene skal trekke en
-    // stiplet linje til (venstre kant for hengselside, høyre kant for
-    // karmside), slik at alle komponentene visuelt peker inn mot døren -
-    // samme "comb"-mønster som i de håndtegnede referanseskissene.
-    private void LeggSymbolKolonne(int skjemaId, List<DorKomponent> komponenter, double startX, double koblesTilX, double dorY, double dorHoyde)
-    {
-        if (komponenter.Count == 0)
-        {
-            return;
-        }
-
-        var startY = dorY + 2;
-        var sluttY = dorY + dorHoyde - 2;
-        var radHoyde = Math.Min(10, (sluttY - startY) / komponenter.Count);
-        const double boksBredde = 30;
-
-        var y = startY;
-        foreach (var k in komponenter)
-        {
-            var boksHoyde = Math.Max(radHoyde - 2, 4);
-            var navn = k.Component?.Navn ?? "Ukjent komponent";
-            if (k.Antall > 1)
-            {
-                navn += $" ({k.Antall} stk)";
-            }
-
-            Db.KoblingsSymboler.Add(new KoblingsSymbol
-            {
-                KoblingsSkjemaId = skjemaId,
-                ElementType = KoblingsElementType.Rektangel,
-                Navn = navn,
-                Farge = "#835e41",
-                Strokbredde = 1,
-                Fylt = true,
-                PosX = startX,
-                PosY = y,
-                Bredde = boksBredde,
-                Hoyde = boksHoyde,
-                ZIndex = 1
-            });
-
-            var linjeY = y + boksHoyde / 2;
-            var boksKantX = startX < koblesTilX ? startX + boksBredde : startX;
-            var punkter = JsonSerializer.Serialize(new[]
-            {
-                new KoblingsStrekPunkt { X = boksKantX, Y = linjeY },
-                new KoblingsStrekPunkt { X = koblesTilX, Y = linjeY }
-            });
-            Db.KoblingsStreker.Add(new KoblingsStrek
-            {
-                KoblingsSkjemaId = skjemaId,
-                PunkterJson = punkter,
-                Farge = "#835e41",
-                Tykkelse = 1,
-                Stiplet = true
-            });
-
-            y += radHoyde;
-        }
+        _visSkisse = true;
     }
 
     private async Task FjernBeslag(DorKomponent dk)

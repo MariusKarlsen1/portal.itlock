@@ -2633,6 +2633,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<double?>("PosY")
                         .HasColumnType("REAL");
 
+                    b.Property<string>("PrinsippskisseValg")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("ProsjektId")
                         .HasColumnType("INTEGER");
 

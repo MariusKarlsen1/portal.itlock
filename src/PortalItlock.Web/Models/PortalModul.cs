@@ -328,6 +328,7 @@ public static class PortalModulRegister
                     new Lenke("Oppsett og maler", "Dørpakker, krav, sjekklister, tilvalg og dokumenter samlet på ett sted", "oppsettmodul", "settings", OppsettUndermoduler, ModulTilgang.KunAdmin),
                     // Flyttet hit fra «Prosjekt, service og tilbud» 2026-12-18.
                     new Lenke("Finn dørpakke", "Velg krav og få riktig dørpakke.", "finn-dorpakke", "box", null, ModulTilgang.KunAdmin),
+                    new Lenke("Prinsippskisser", "Huk av komponenttyper og se hvordan skissen av døra blir.", "prinsippskisser", "door", null, ModulTilgang.KunAdmin),
                     new Lenke("Komponenter og priser", "Komponentregister, prisimport, leverandører, rabattgrupper og produktgrupper samlet på ett sted", "komponentprismodul", "box", KomponentPrisUndermoduler, ModulTilgang.KunAdmin),
                     new Lenke("Brukere og kunder", "Brukere, kundetilgang og driftslisenser samlet på ett sted", "brukerkundemodul", "users", BrukerKundeUndermoduler, ModulTilgang.KunAdmin),
                     new Lenke("Rapporter", "Kunde-, produkt- og resultatrapport beregnet fra egne arbeidsordre", "rapportermodul", "receipt", RapporterUndermoduler, ModulTilgang.KunAdmin),
