@@ -91,19 +91,21 @@ public class LagerlistePdfService(ApplicationDbContext db, LagerService lagerSvc
             {
                 foreach (var g in grupper)
                 {
-                    col.Item().EnsureSpace(90).PaddingBottom(16).Table(t => Lagertabell(t, g, bilder, org));
+                    col.Item().EnsureSpace(90).PaddingBottom(18).Column(c =>
+                    {
+                        // Navnet står én gang, over varene. Summen kommer etter den siste varen.
+                        c.Item().PaddingBottom(2).Text(g.Lager.Navn).FontSize(11.5f).Bold().FontColor(org.Aksent);
+                        c.Item().Table(t => Lagertabell(t, g, bilder));
+                        c.Item().ShowEntire().BorderTop(0.9f).BorderColor(ListePdfStil.Ink).PaddingVertical(5).PaddingHorizontal(5).Row(r =>
+                        {
+                            r.RelativeItem().Text($"Sum {g.Lager.Navn}").FontSize(10).Bold();
+                            r.AutoItem().Text(Kr(g.Sum) + " kr").FontSize(10).Bold();
+                        });
+                    });
                 }
                 if (grupper.Count > 1)
                 {
                     col.Item().ShowEntire().Table(t => Oppsummert(t, grupper));
-                }
-                else
-                {
-                    col.Item().ShowEntire().BorderTop(0.9f).BorderColor(ListePdfStil.Ink).PaddingVertical(6).PaddingHorizontal(5).Row(r =>
-                    {
-                        r.RelativeItem().Text("Sum lagerverdi").FontSize(11).Bold();
-                        r.AutoItem().Text(Kr(grupper[0].Sum) + " kr").FontSize(11).Bold();
-                    });
                 }
 
                 var utenPris = grupper.SelectMany(g => g.Linjer).Where(l => l.Netto is null).Select(l => l.Vare.Id).Distinct().Count();
@@ -113,9 +115,8 @@ public class LagerlistePdfService(ApplicationDbContext db, LagerService lagerSvc
             ListePdfStil.Bunn(page, org, "Lagerliste");
         })).GeneratePdf();
 
-    private static void Lagertabell(TableDescriptor t, Gruppe g, IReadOnlyDictionary<int, Image>? bilder, RapportProfil org)
+    private static void Lagertabell(TableDescriptor t, Gruppe g, IReadOnlyDictionary<int, Image>? bilder)
     {
-        var kolonner = bilder is null ? 5u : 6u;
         t.ColumnsDefinition(c =>
         {
             if (bilder is not null) c.ConstantColumn(36);
@@ -125,14 +126,9 @@ public class LagerlistePdfService(ApplicationDbContext db, LagerService lagerSvc
             c.ConstantColumn(66);
             c.ConstantColumn(78);
         });
-        // Lagernavnet og summen gjentas når lageret går over flere sider.
+        // Bare kolonnetitlene gjentas når lageret går over flere sider.
         t.Header(h =>
         {
-            h.Cell().ColumnSpan(kolonner).PaddingBottom(2).Row(r =>
-            {
-                r.RelativeItem().Text(g.Lager.Navn).FontSize(11.5f).Bold().FontColor(org.Aksent);
-                r.AutoItem().Text(Kr(g.Sum) + " kr").FontSize(11.5f).Bold().FontColor(org.Aksent);
-            });
             if (bilder is not null) ListePdfStil.HodeTynn(h.Cell(), " ");
             ListePdfStil.HodeTynn(h.Cell(), "Varenr.");
             ListePdfStil.HodeTynn(h.Cell(), "Varenavn");
