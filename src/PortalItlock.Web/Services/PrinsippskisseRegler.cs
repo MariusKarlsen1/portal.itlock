@@ -18,9 +18,12 @@ public class PrinsippskisseTegning
     public string Slaar { get; set; } = "ut";
     /// «KS» (arm) eller «HS» (glideskinne på hengselsiden).
     public string Automatikkside { get; set; } = "KS";
-    /// Panikkbeslag på passiv fløy: «pad» (exit pad, opp og ned) eller «stang» (bort, opp og ned). Null = følger beslagene.
+    /// Panikkbeslag på passiv fløy: «pad» (exit pad, opp og ned), «bort» (over), «opp» (over og opp) eller «stang» (over, opp og ned).
+    /// Null = følger beslagene.
     public string? Panikk { get; set; }
     public string Panikktype => Panikk ?? (Har("pana") ? "stang" : "pad");
+    /// Panikkbeslag på aktiv fløy og på enfløyet dør: «bort», «opp» eller «stang».
+    public string PanikkAktiv { get; set; } = "bort";
     /// Null = følger antall automatikker.
     public bool? SensorBegge { get; set; }
     /// Bare høyder som er endret for hånd. Resten følger reglene fra Dørmiljø.
@@ -48,6 +51,7 @@ public class PrinsippskisseValg
     public string? Slaar { get; set; }
     public string? Automatikkside { get; set; }
     public string? Panikk { get; set; }
+    public string? PanikkAktiv { get; set; }
     public bool? SensorBegge { get; set; }
     /// Låskasse 1–3: «mek», «sol» eller «mot».
     public Dictionary<string, string> Laas { get; set; } = [];
@@ -140,9 +144,9 @@ public static partial class PrinsippskisseRegler
         new("port", "Porttelefon", "Adgangskontroll"),
         new("luk", "Dørlukker aktiv fløy", "Dørlukker", "Dørlukker", "Dørlukker 1"),
         new("lukp", "Dørlukker passiv fløy", "Dørlukker", "Dørlukker 2"),
-        new("koor", "Dørkoordinator", "Dørlukker", "Koordinator", "Dørkoordinator m/dreielager"),
+        new("koor", "Dørkoordinator", "Dørlukker", "Koordinator", "Dørkoordinator m/dreielager", "Dørlukker koordinator"),
         new("pan", "Panikkbeslag/Skåte", "Panikkbeslag", "Panikkbeslag", "Rømningsbeslag", "Panikkbeslag passiv fløy", "Exit pad"),
-        new("pana", "Panikkbeslag aktiv fløy", "Panikkbeslag", "Panikkbeslag gangfløy"),
+        new("pana", "Panikkbeslag aktiv fløy", "Panikkbeslag", "Panikkbeslag gangfløy", "Panikkbeslag aktivfelt", "Panikkbeslag aktivt felt"),
         new("skaate", "Automatskåte", "Panikkbeslag", "Automatskåter"),
         new("medb", "Medbringer", "Panikkbeslag"),
         new("maga", "Magnetlås aktiv fløy", "Magnetlås og nødutstyr", "Magnetlås"),
@@ -193,9 +197,28 @@ public static partial class PrinsippskisseRegler
     /// Motorlås som egen type: blir den første låskassen som er ledig på døra.
     public const string Motorlaas = "motor";
 
+    /// Måtene et panikkbeslag kan låse på: over (bort i karmen eller den andre fløyen), opp og ned.
+    public static readonly IReadOnlyList<(string Kode, string Navn)> Panikktyper =
+        [("bort", "Over"), ("opp", "Over og opp"), ("stang", "Over, opp og ned"), ("pad", "Exit pad, opp og ned")];
+
+    // Panikkbeslag der komponenttypen sier hvilken fløy det sitter på og hvordan det låser. Tegnes som «pana» og «pan».
+    private sealed record Panikkvariant(string Kode, string Navn, string? Aktiv, string? Passiv);
+    private static readonly Panikkvariant[] Panikkvarianter =
+    [
+        new("pana-opp", "Panikkbeslag aktiv fløy: over og opp", "opp", null),
+        new("pana-stang", "Panikkbeslag aktiv fløy: over, opp og ned", "stang", null),
+        new("pan-bort", "Panikkbeslag passiv fløy: over", null, "bort"),
+        new("pan-opp", "Panikkbeslag passiv fløy: over og opp", null, "opp"),
+        new("pan-stang", "Panikkbeslag passiv fløy: over, opp og ned", null, "stang"),
+        new("pan-pad", "Panikkbeslag passiv fløy: exit pad, opp og ned", null, "pad"),
+        new("pan-begge-opp", "Panikkbeslag begge fløyer: over på aktiv, over og opp på passiv", "bort", "opp"),
+        new("pan-begge-stang", "Panikkbeslag begge fløyer: over på aktiv, over, opp og ned på passiv", "bort", "stang"),
+    ];
+
     /// Det en komponenttype kan kobles til på siden under Administrasjon.
     public static readonly IReadOnlyList<Del> Koblinger =
-        [.. Deler.TakeWhile(d => d.Kode != "slutt1"), new(Motorlaas, "Motorlås", "Lås 1"), .. Deler.SkipWhile(d => d.Kode != "slutt1")];
+        [.. Deler.TakeWhile(d => d.Kode != "slutt1"), new(Motorlaas, "Motorlås", "Lås 1"), .. Deler.SkipWhile(d => d.Kode != "slutt1").TakeWhile(d => d.Kode != "skaate"),
+            .. Panikkvarianter.Select(p => new Del(p.Kode, p.Navn, "Panikkbeslag")), .. Deler.SkipWhile(d => d.Kode != "skaate")];
 
     /// Delen typen tegnes som: valgt for hånd, ellers etter navnet. Null når den ikke tegnes.
     public static string? DelFor(string? navn, string? valgt)
@@ -238,8 +261,28 @@ public static partial class PrinsippskisseRegler
             t.Elektriske.Add("laas1");
             t.Laas["laas1"] = kode == "solen" ? "sol" : "mot";
         }
+        if (Panikkvarianter.FirstOrDefault(p => p.Kode == kode) is { } variant)
+        {
+            t.ToFloyet = true;
+            SettPanikk(t, variant);
+            return t;
+        }
         t.Deler.Add(kode is "solen" or Motorlaas ? "laas1" : kode);
         return t;
+    }
+
+    private static void SettPanikk(PrinsippskisseTegning t, Panikkvariant p)
+    {
+        if (p.Aktiv is not null)
+        {
+            t.Deler.Add("pana");
+            t.PanikkAktiv = p.Aktiv;
+        }
+        if (p.Passiv is not null)
+        {
+            t.Deler.Add("pan");
+            t.Panikk = p.Passiv;
+        }
     }
 
     /// Skissen for en dør, ut fra komponenttypene til beslagene på den.
@@ -278,6 +321,14 @@ public static partial class PrinsippskisseRegler
                 {
                     ukjente.Add(type);
                 }
+                continue;
+            }
+
+            if (Panikkvarianter.FirstOrDefault(p => p.Kode == kode) is { } variant)
+            {
+                SettPanikk(t, variant);
+                // To like beslag for passiv fløy betyr ett på hver fløy.
+                if (variant.Aktiv is null) antall["pan"] = antall.GetValueOrDefault("pan") + Math.Max(1, k.Antall);
                 continue;
             }
 
@@ -350,9 +401,25 @@ public static partial class PrinsippskisseRegler
         {
             t.Automatikkside = valg.Automatikkside;
         }
-        if (valg.Panikk is "pad" or "stang")
+        // På enfløyet dør er det bare ett panikkbeslag, uansett hvilken fløy komponenttypen er laget for.
+        if (!dor.ToFloyet)
+        {
+            if (t.Deler.Remove("pana"))
+            {
+                t.Deler.Add("pan");
+            }
+            else if (t.Panikk is "opp" or "stang")
+            {
+                t.PanikkAktiv = t.Panikk;
+            }
+        }
+        if (Panikktyper.Any(p => p.Kode == valg.Panikk))
         {
             t.Panikk = valg.Panikk;
+        }
+        if (valg.PanikkAktiv is "bort" or "opp" or "stang")
+        {
+            t.PanikkAktiv = valg.PanikkAktiv;
         }
 
         // Ting som sitter på samme sted: bare én av dem tegnes.
@@ -440,11 +507,12 @@ public static partial class PrinsippskisseRegler
     public static bool LeggPassivKarm(PrinsippskisseTegning t) =>
         t.ToFloyet && Elsluttstykker.Any(t.ErElektrisk) && !t.Har("karmp") && !t.Har("karmp2") && t.Deler.Add("karmp");
 
-    /// Dørkoordinator: dørlukker på begge fløyene, men dreielager der døra har automatikk på den andre siden.
+    /// Dørkoordinator: dørlukker på begge fløyene, men dreielager der fløyen har automatikk.
+    /// Koordinatoren tegnes alltid på motsatt side av automatikken.
     /// Sant når noe ble endret.
     public static bool RettKoordinator(PrinsippskisseTegning t)
     {
-        if (!t.Har("koor") || t.HarAutomatikk && t.Automatikkside == "HS")
+        if (!t.Har("koor"))
         {
             return false;
         }
@@ -555,9 +623,7 @@ public static partial class PrinsippskisseRegler
             v.Add("Tofløyet dør uten skåte eller stangbeslag på passiv fløy.");
         if (t.Automatikkside == "HS" && (t.Har("auto") && t.Har("luk") || t.ToFloyet && t.Har("autop") && t.Har("lukp")))
             v.Add("Dørautomatikk på hengselsiden og dørlukker sitter på samme sted. Dørlukkeren er ikke tegnet på den fløyen.");
-        if (t.ToFloyet && t.Har("koor") && t.HarAutomatikk && t.Automatikkside == "HS")
-            v.Add("Dørkoordinator og dørautomatikk på hengselsiden sitter på samme sted. Koordinatoren er ikke tegnet. Automatikken må stå på karmsiden (KS).");
-        else if (t.ToFloyet && t.Har("koor") && (!t.Har("luk") && !t.Har("auto") || !t.Har("lukp") && !t.Har("autop")))
+        if (t.ToFloyet && t.Har("koor") && (!t.Har("luk") && !t.Har("auto") || !t.Har("lukp") && !t.Har("autop")))
             v.Add("Dørkoordinator må ha dørlukker eller dreielager på begge fløyene.");
         if (t.ToFloyet && t.Har("pana") && !t.Har("pan"))
             v.Add("Panikkbeslag bare på aktiv fløy. Sjekk hvordan passiv fløy åpnes ved rømning.");
@@ -571,7 +637,7 @@ public static partial class PrinsippskisseRegler
         return v;
     }
 
-    public sealed record Mal(string Navn, bool ToFloyet, string Deler, string Laas = "", string Funksjoner = "");
+    public sealed record Mal(string Navn, bool ToFloyet, string Deler, string Laas = "", string Funksjoner = "", string? Passiv = null);
 
     /// Eksempeldører på siden under Administrasjon. Laas: «laas2:mot». «slutt2» alene = elektrisk.
     public static readonly IReadOnlyList<Mal> Maler =
@@ -593,6 +659,7 @@ public static partial class PrinsippskisseRegler
         new("Panikkbeslag, magnetlås og motorlås", false, "pan vrider laas2 slutt2 karm maga luk kinn kut node", "laas2:mot", "Brann Rømning"),
         new("Tofløyet, panikkbeslag på begge fløyer", true, "pan pana vrider mag maga medb koor luk lukp kinn kut node", "", "Brann Rømning"),
         new("Tofløyet, koordinator og automatikk på aktiv fløy", true, "laas1 esl vrider syl1u pan mag maga medb koor auto lukp karmp kinn albi albu node", "", "Brann Rømning"),
+        new("Tofløyet, panikkbeslag: over på aktiv, over og opp på passiv", true, "pan pana vrider medb koor luk lukp", "", "Brann Rømning", "opp"),
     ];
 
     public static void BrukMal(PrinsippskisseTegning t, Mal mal)
@@ -604,7 +671,8 @@ public static partial class PrinsippskisseRegler
         t.Slaar = "ut";
         t.Automatikkside = "KS";
         t.SensorBegge = null;
-        t.Panikk = null;
+        t.Panikk = mal.Passiv;
+        t.PanikkAktiv = "bort";
         t.Elektriske = [];
         t.Laas = [];
         foreach (var l in Ord(mal.Laas).Select(l => l.Split(':')))

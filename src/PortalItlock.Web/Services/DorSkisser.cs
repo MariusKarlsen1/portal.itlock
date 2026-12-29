@@ -60,7 +60,7 @@ public class DorSkisser(ApplicationDbContext db, IMemoryCache minne, ITenantCont
                 continue;
             }
             t.Merking = false;
-            var lik = JsonSerializer.Serialize(new { t.Hengsler, t.Slaar, t.ToFloyet, t.Automatikkside, t.Panikktype, t.SensorBegge, t.VisHoyder, t.BareDora, t.SvartHvitt,
+            var lik = JsonSerializer.Serialize(new { t.Hengsler, t.Slaar, t.ToFloyet, t.Automatikkside, t.Panikktype, t.PanikkAktiv, t.SensorBegge, t.VisHoyder, t.BareDora, t.SvartHvitt,
                 Deler = t.Deler.Order(), El = t.Elektriske.Order(), Laas = t.Laas.OrderBy(x => x.Key), H = t.AlleHoyder.OrderBy(x => x.Key), t.Funksjoner });
             if (!grupper.TryGetValue(lik, out var g))
             {

@@ -7,13 +7,13 @@ const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 // høyder fra Dørmiljø-tegningene, i cm over ferdig gulv (sirene er ikke på tegningene)
 const hoyde=k=>S.h[k],VI=['sir','node','kut','impi','albi'],VU=['port','nokb','kinn','impu','albu'];
 const F={gra:['#a7a7a4','#8a8a87'],sh:['#fff','#111']};
-const har=k=>S.k.has(k),el=k=>har(k)&&(k=='esl'||S.el.has(k)),SLU=['esl','slutt2','slutt3'],erSol=()=>el('laas1')&&S.typ.laas1=='sol',AUT={karms:'Liten karmoverføring til sikkerhetssensor',v24:'24 V fra brannalarm',knode:'Koblingsnode',stikk:'Stikkontakt 230 V, minst 15 cm over karmen',nett:'Nettverkspunkt med internett',drei:'Dreielager aktiv fløy',dreip:'Dreielager passiv fløy'},pad=()=>S.pt!='stang',navn=k=>AUT[k]||(k=='pana'?'Panikkbeslag aktiv fløy (bort)':k=='pan'&&S.fl=='2'?`Panikkbeslag passiv fløy (${pad()?'exit pad, opp og ned':'bort, opp og ned'})`:k=='laas1'&&erSol()?'Solenoidlås':(S.navn[k]||k)+(el(k)&&k!='esl'?` (${S.typ[k]=='sol'?'solenoid':S.typ[k]=='mot'?'motor':'el'})`:''));
+const har=k=>S.k.has(k),el=k=>har(k)&&(k=='esl'||S.el.has(k)),SLU=['esl','slutt2','slutt3'],erSol=()=>el('laas1')&&S.typ.laas1=='sol',AUT={karms:'Liten karmoverføring til sikkerhetssensor',v24:'24 V fra brannalarm',knode:'Koblingsnode',stikk:'Stikkontakt 230 V, minst 15 cm over karmen',nett:'Nettverkspunkt med internett',drei:'Dreielager aktiv fløy',dreip:'Dreielager passiv fløy'},pad=()=>S.pt=='pad',PV={bort:'over',opp:'over og opp',stang:'over, opp og ned',pad:'exit pad, opp og ned'},navn=k=>AUT[k]||(k=='pana'?`Panikkbeslag aktiv fløy (${PV[S.pa]})`:k=='pan'&&S.fl=='2'?`Panikkbeslag passiv fløy (${PV[S.pt]})`:k=='pan'?`Panikkbeslag (${PV[S.pa]})`:k=='laas1'&&erSol()?'Solenoidlås':(S.navn[k]||k)+(el(k)&&k!='esl'?` (${S.typ[k]=='sol'?'solenoid':S.typ[k]=='mot'?'motor':'el'})`:''));
 // «Vis bare døra»: dørbladet, karmen og det som sitter på dem. Ikke rør og utstyr på vegg
 function tegn(v){if(!S.bare)return tegn0(v);const k=S.k,sn=S.sn,bort=[...VI,...VU,'styr','gren',...(S.fl=='1'?['medb','autop']:[])];
  S.sn=sn2()?'2':'1';S.k=new Set([...k].filter(x=>!bort.includes(x)));try{return tegn0(v)}finally{S.k=k;S.sn=sn}}
 function tegn0(v){const bare=S.bare;
  const to=S.fl=='2',W=235,P=!to?0:har('pan')&&pad()?150:har('pan')||har('pana')?235:192,T=W+P,H=440,brann=S.fu.includes('Brann')&&(har('mag')||har('maga')||SLU.some(el)),sens=['sen','senh','senk'].some(har),rorNoen=sens||[...VI,...VU,'styr','gren','auto','autop','mag','maga','karm','karm2'].some(har)||SLU.some(el),Y=bare?44:!rorNoen?56:brann?160:138,nV=Math.max(VI.filter(har).length,VU.filter(har).length),nE=SLU.filter(el).length,rB=to?(har('karmp')||har('karmp2')?57:38):nE?36+nE*8:38,mH=bare?to?72:120:85,mV=bare?to?72:120:nV?rB+(nV-1)*7+30+(S.vh?to?S.mrk?134:106:S.mrk?122:96:S.mrk?48:20):85,CW=mH+T+mV,CH=Y+H+23,sp=(v=='inn')!=(S.he=='H'),x0=sp?mV:mH,X=u=>sp?x0+T-u:x0+u,far=F[S.st],id=v+uid;
- const slag=S.sl==v,inne=v=='inn',HS=S.au=='HS',aS=HS?slag:!slag,lk1=har('luk')&&!(HS&&har('auto')),lk2=to&&har('lukp')&&!(HS&&har('autop'));let o='',cur='';const y1=214,y2=92,y3=.8*H,yk=250,yo=sens?66:56,koor=to&&har('koor')&&!(HS&&(har('auto')||har('autop'))),drei=koor&&har('auto'),dreip=koor&&har('autop'),stP=to&&har('pan')&&!pad(),panE=inne&&har(to?'pana':'pan'),snk=har('sen')?'sen':slag?'senh':'senk',her=har(snk),sy=slag&&(koor||lk1||lk2||HS&&(har('auto')||to&&har('autop')))?26:6,kp=k=>har(k)||har(k+'2'),opp=(k,l)=>har(k+'2')&&(l.endsWith('2')||!har(k)),topp2=har('karm2')||to&&har('karmp2');
+ const slag=S.sl==v,inne=v=='inn',HS=S.au=='HS',aS=HS?slag:!slag,lk1=har('luk')&&!(HS&&har('auto')),lk2=to&&har('lukp')&&!(HS&&har('autop'));let o='',cur='';const y1=214,y2=92,y3=.8*H,yk=250,yo=sens?66:56,koor=to&&har('koor'),pS=koor&&HS&&(har('auto')||har('autop'))?!slag:slag,drei=koor&&har('auto'),dreip=koor&&har('autop'),stP=to&&har('pan')&&!pad(),panE=inne&&har(to?'pana':'pan'),snk=har('sen')?'sen':slag?'senh':'senk',her=har(snk),sy=pS&&(koor||lk1||lk2)||slag&&HS&&(har('auto')||to&&har('autop'))?26:6,kp=k=>har(k)||har(k+'2'),opp=(k,l)=>har(k+'2')&&(l.endsWith('2')||!har(k)),topp2=har('karm2')||to&&har('karmp2');
  const fyll=s=>s=='m'?`url(#s${id})`:s=='i'?INN():far[0];
  const g=(k,f)=>{cur='';f();o+=`<g data-k="${k}"><title>${esc(navn(k))}</title>${cur}</g>`};
  const R=(u,y,w,h,s='d',rx=1.5,ex='')=>cur+=`<rect x="${Math.min(X(u),X(u+w))}" y="${Y+y}" width="${w}" height="${h}" rx="${rx}" fill="${s=='0'?'none':s[0]=='#'?s:fyll(s)}" stroke="#222" stroke-width="1.1" ${s=='i'?'stroke-dasharray="3.5 2.5"':''} ${ex}/>`;
@@ -75,23 +75,26 @@ function tegn0(v){const bare=S.bare;
 <circle cx="${x}" cy="${y}" r="10" fill="url(#vr${id})" stroke="#222" stroke-width="1.1"/>${sh?'':`<circle cx="${x}" cy="${y}" r="8.7" fill="none" stroke="#9a9a97" stroke-width=".7"/>`}
 <path d="M${p(0,-3.5)}C${p(15,-2.2)} ${p(30,-2.6)} ${p(46.6,-3.5)}A3.5 3.5 0 0 ${m<0?0:1} ${p(46.6,3.5)}C${p(30,4.5)} ${p(15,4.8)} ${p(0,3.5)}A3.5 3.5 0 0 ${m<0?0:1} ${p(0,-3.5)}Z" fill="url(#vh${id})" stroke="#222" stroke-width="1.1" stroke-linejoin="round"/>`});
  if(inne&&har('nodm'))g('nodm',()=>R(W-75,y1+1,71,30,'0',6,'stroke-dasharray="none"'));
- // panikkbeslag. Stang: hus ved låsekanten med falle «bort», stang tvers over døra og endestykke. e = låsekanten, m = retning inn på fløyen
+ // panikkbeslag. Stang: hus ved låsekanten med falle som går over i karmen eller den andre fløyen, stang tvers over døra og endestykke. e = låsekanten, m = retning inn på fløyen
  const stang=(e,m,b)=>{const r=(a,y,w,h,s,rx)=>R(m>0?e+a:e-a-w,y,w,h,s,rx),q=(a,y)=>`${X(e+m*a)} ${Y+y}`;r(-4,y1+14,9,8,'d',1);r(26,y1+12,b-40,12,'d',1);r(b-18,y1+9,9,18,'d',2);
   cur+=`<path d="M${q(4,y1+1)}H${X(e+m*18)}L${q(32,y1+10)}V${Y+y1+26}L${q(18,y1+35)}H${X(e+m*4)}Z" fill="${far[0]}" stroke="#222" stroke-width="1.1" stroke-linejoin="round"/>`};
  // skåtestenger opp og ned med føringer
- const skaater=()=>{R(W+17,2,6,H-4,'d',1);if(S.st!='sh')cur+=`<path d="M${X(W+21)} ${Y+4}V${Y+H-4}" stroke="#e4e4e1" stroke-width="2"/>`;R(W+15,1,10,14,'d',2);R(W+15,H-16,10,14,'d',2);for(const y of [70,150,300,380])R(W+14,y,12,5)};
- if(har('pan')&&inne)g('pan',()=>{if(!to)return stang(W,-1,W);skaater();if(!pad())return stang(W,1,P);
+ // e = låsekanten, m = retning inn på fløyen. hva: bort = ingen, opp = bare opp fra huset, ellers begge veier
+ const skaater=(e,m,hva)=>{if(hva=='bort')return;const ned=hva!='opp',r=(a,y,w,h,x)=>R(m>0?e+a:e-a-w,y,w,h,'d',x);r(17,2,6,ned?H-4:y1+12,1);if(S.st!='sh')cur+=`<path d="M${X(e+m*21)} ${Y+4}V${Y+(ned?H-4:y1+12)}" stroke="#e4e4e1" stroke-width="2"/>`;r(15,1,10,14,2);if(ned)r(15,H-16,10,14,2);for(const y of ned?[70,150,300,380]:[70,150])r(14,y,12,5,1.5)};
+ if(har('pan')&&inne)g('pan',()=>{if(!to){skaater(W,-1,S.pa);return stang(W,-1,W)}skaater(W,1,S.pt);if(!pad())return stang(W,1,P);
   // exit pad: sokkel på stangen, buet metallbue foran og en trykkplate som står skrått ut og ned
   const sh=S.st=='sh',q=(u,v)=>`${X(W+20+(u-20)*1.15).toFixed(1)} ${(Y+y1+v*1.15).toFixed(1)}`,ph=(d,f)=>cur+=`<path d="${d}" fill="${sh?'#fff':f}" stroke="#222" stroke-width="1" stroke-linejoin="round"/>`;
   if(!sh)cur+=`<defs><linearGradient id="ph${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c4c4c1"/><stop offset=".45" stop-color="#f4f4f2"/><stop offset="1" stop-color="#b3b3b0"/></linearGradient><linearGradient id="pp${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9b9b6"/><stop offset="1" stop-color="#959592"/></linearGradient></defs>`;
   ph(`M${q(25,-1)}H${X(W+44).toFixed(1)}Q${q(43,-1)} ${q(43.7,.6)}L${q(53.6,23)}Q${q(54.6,26)} ${q(51.5,26)}L${q(37.5,27)}Q${q(35,27)} ${q(34,24.8)}Z`,`url(#pp${id})`);
   ph(`M${q(11,-24)}Q${q(11,-26)} ${q(13,-26)}L${q(19,-26)}Q${q(30,0)} ${q(19,26)}L${q(13,26)}Q${q(11,26)} ${q(11,24)}Z`,'#8d8d8a');
   ph(`M${q(18,-26)}L${q(23,-26)}Q${q(37,0)} ${q(23,26)}L${q(18,26)}Q${q(28,0)} ${q(18,-26)}Z`,`url(#ph${id})`)});
- if(to&&har('pana')&&inne)g('pana',()=>stang(W,-1,W));
+ if(to&&har('pana')&&inne)g('pana',()=>{skaater(W,-1,S.pa);stang(W,-1,W)});
  if(to&&har('skaate'))g('skaate',()=>{R(W+2,6,10,48,'i');har('slutt3')?R(W+2,H-40,10,34,'i'):R(W+2,H-54,10,48,'i')});
  if(to&&har('medb')&&inne)g('medb',()=>R(W-10,.17*H,26,8));
  // topp
- if(slag){
+ if(slag&&har('klemb'))g('klemb',()=>R(6,26,6,H-34));
+ // dørlukkere og koordinator sitter på hengselsiden, men koordinatoren går til karmsiden når automatikken står på hengselsiden
+ if(pS){
   // dørkoordinator: én lang glideskinne over begge fløyene. Fløyen med dørautomatikk på andre siden får dreielager i stedet for dørlukker
   if(koor)g('koor',()=>{R(4,-13,T-8,7);R(4,-14,5,9);R(T-9,-14,5,9);L([[W,-13],[W,-6]],'#222')});
   const trang=P<160&&har('mk2'); // smal passiv fløy: armen stopper før magnetkontakten
@@ -101,8 +104,7 @@ function tegn0(v){const bare=S.bare;
   const lager=(u,m)=>{lukarm(u,m,16,m<0&&trang?70:92);R(m>0?u+10:u-36,2,26,12,'d',2)};
   if(drei)g('drei',()=>lager(0,1));if(dreip)g('dreip',()=>lager(T,-1));
   if(lk1&&!drei)g('luk',()=>{if(!koor)R(4,-13,116,7);lukarm(0,1,22,112);R(10,2,58,17,'d',2)});
-  if(lk2&&!dreip)g('lukp',()=>{if(!koor)R(T-108,-13,104,7);lukarm(T,-1,22,trang?70:100);R(T-66,2,56,17,'d',2)});
-  if(har('klemb'))g('klemb',()=>R(6,26,6,H-34));}
+  if(lk2&&!dreip)g('lukp',()=>{if(!koor)R(T-108,-13,104,7);lukarm(T,-1,22,trang?70:100);R(T-66,2,56,17,'d',2)});}
  // arm: kloss ned fra automatikken, nærmest hengslene uten å gå borti sensoren, flat arm og bolt.
  // KS: bolten går i et feste på dørbladet. HS: bolten går i en glideskinne
  const arm=(a,m)=>{const s0=sens&&her&&(m>0||sn2())?66:46,sh=S.st=='sh',n=id+(m>0?'a':'p'),V=sh?'#fff':`url(#av${n})`,Z=sh?'#fff':`url(#az${n})`,Pl=sh?'#fff':`url(#ap${n})`,
@@ -136,7 +138,7 @@ function tegn0(v){const bare=S.bare;
   if(her)g(snk,()=>{sensor(0,1);if(nb)sensor(T,-1)});
   const ly=her?sy+42:30;t('karms',22,ly);if(her)t(snk,49,ly);if(nb){t('karms',T-22,ly);if(her)t(snk,T-49,ly)}}
  if(har('klemf'))g('klemf',()=>{if(HS&&aS&&har('auto'))R(W*.5,22,48,7,'d',3);else R(W*.5,4,W*.45-24,7,'d',3)});
- const mx=har('maga')||!to&&har('mag')?W-82:W-20;if(har('mk'))g('mk',()=>{R(mx,1,10,10,'i');R(mx,-11,10,10,'i')});const mx2=W+(har('mag')?72:har('pan')||har('skaate')?30:10);if(to&&har('mk2'))g('mk2',()=>{R(mx2,1,10,10,'i');R(mx2,-11,10,10,'i')});
+ const mx=har('maga')||!to&&har('mag')?W-82:har(to?'pana':'pan')&&S.pa!='bort'?W-40:W-20;if(har('mk'))g('mk',()=>{R(mx,1,10,10,'i');R(mx,-11,10,10,'i')});const mx2=W+(har('mag')?72:har('pan')||har('skaate')?30:10);if(to&&har('mk2'))g('mk2',()=>{R(mx2,1,10,10,'i');R(mx2,-11,10,10,'i')});
  if(har('mag'))g('mag',()=>R(to?W+10:W-66,0,56,20,inne?'d':'m'));if(har('maga'))g('maga',()=>R(W-66,0,56,20,inne?'d':'m'));
  // karmoverføring: smal, innfelt list på hengselkanten, som i håndboken
  const kov=(u,y)=>{R(u?u-9:0,y,9,104,'i',.5);rund(u?u+7:-7,y+94)}; // i dørbladet, kant i kant med døra
@@ -158,7 +160,7 @@ function tegn0(v){const bare=S.bare;
   t('syl'+n+(inne?'i':'u'),b?W-72:W-50,y-18,b&&[W-27,y-18]);if(!har('laas'+n))t('skilt'+n,b?W-72:W-50,n==1?y+(hh?7:panE?41:38):y+22,b&&[W-24,y+31])}
  if(!panE)t('vrider',W-84,y1+16);if(!panE)t('handtak',W-83,y1-36);if(inne)t('nodm',hb?W-94:W-80,hb?y1-11:y1-13,hb&&[W-74,y1+3]);if(hh)t('stolpe1',W-50,y1+33,[W-2,y1+33]);else t('stolpe1',har('slutt3')||har('laas3')?W-50:W-2,y1+(har('slutt3')||har('laas3')?65:55),(har('slutt3')||har('laas3'))&&[W-2,y1+41]);
  if(inne){if(!to)t('pan',W*.45,y1+40);else if(pad())t('pan',W+40,365);else t('pan',W+P*.55,y1+40);if(to)t('pana',W*.45,y1+40);t('medb',W+37,.17*H+4)}if(aS){{const b=to&&har('auto')&&har('autop');t('auto',b?100:182,-14.5);if(to)t('autop',b?T-100:T-148,-14.5)}}
- if(slag){if(koor)t('koor',W-95,-9.5);if(drei)t('drei',50,9);else if(lk1)t('luk',80,11);if(dreip)t('dreip',T-50,9);else if(lk2)t('lukp',P<160&&har('mk2')?T-30:T-78,11);t('klemb',24,H-60);}
+ if(pS){if(koor)t('koor',W-95,-9.5);if(drei)t('drei',50,9);else if(lk1)t('luk',80,11);if(dreip)t('dreip',T-50,9);else if(lk2)t('lukp',P<160&&har('mk2')?T-30:T-78,11);}if(slag)t('klemb',24,H-60);
  t('klemf',W*.6,HS&&aS&&har('auto')?41:24);t('mk',mx==W-20?W-9:mx+5,mx==W-20?29:24);if(to)t('mk2',mx2==W+10?W+15:mx2+5,har('mag')?24:29);t('mag',to?W+38:W-38,32);t('maga',W-38,32);if(to)t('skaate',W+24,H-26);t('kikk',W*.5-17,.3*H);
  t('karm',23,yk-10);t('karm2',23,sens?yo+90:yo+8);if(to){t('karmp',T-23,yk-10);t('karmp2',T-23,sens?yo+90:yo+8)}
  o+=tall;
@@ -171,7 +173,7 @@ function sn2(){return S.sn?S.sn=='2':har('autop')}
 
 function bygg(t,merke) {
   S={k:new Set(t.deler),el:new Set(t.elektriske),typ:t.laas||{},fu:t.funksjoner||[],h:t.alleHoyder||{},navn:t.navn||{},fl:t.toFloyet?'2':'1',he:t.hengsler,sl:t.slaar,
-    st:t.svartHvitt?'sh':'gra',au:t.automatikkside,pt:t.panikktype,sn:t.sensorBegge==null?'':t.sensorBegge?'2':'1',mrk:!!t.merking,vh:!!t.visHoyder,bare:!!t.bareDora,dok:!!t.dokument};
+    st:t.svartHvitt?'sh':'gra',au:t.automatikkside,pt:t.panikktype||'pad',pa:t.panikkAktiv||'bort',sn:t.sensorBegge==null?'':t.sensorBegge?'2':'1',mrk:!!t.merking,vh:!!t.visHoyder,bare:!!t.bareDora,dok:!!t.dokument};
   uid=merke;nr=[];
   let inn=tegn('inn'),ut=tegn('ut');
   if(S.mrk){const o=Object.keys(S.navn),ix=k=>{const i=o.indexOf(k);return i<0?999:i};nr.sort((a,b)=>ix(a)-ix(b));inn=tegn('inn');ut=tegn('ut')}
@@ -212,14 +214,15 @@ async function png(svg, hoyde) {
 
 // Bilde av én del: tegner en dør med bare den, og klipper til delen.
 function del(el, kode, t) {
-  const s = bygg(t, 'k' + (++teller)), k = kode === 'solen' || kode === 'motor' ? 'laas1' : kode, sider = [s.ut, s.inn].map(h => { const d = document.createElement('div'); d.innerHTML = h; return d.firstElementChild; });
-  const med = sider.filter(x => x.querySelector(`g[data-k="${k}"]`)), v = med.find(x => !x.querySelector(`g[data-k="${k}"]`).innerHTML.includes('url(#s')) || med[0] || sider[0];
+  const pv = /^pana?-/.test(kode);
+  const s = bygg(t, 'k' + (++teller)), k = kode === 'solen' || kode === 'motor' ? 'laas1' : kode, sel = pv ? 'g[data-k="pan"],g[data-k="pana"]' : `g[data-k="${k}"]`, sider = [s.ut, s.inn].map(h => { const d = document.createElement('div'); d.innerHTML = h; return d.firstElementChild; });
+  const med = sider.filter(x => x.querySelector(sel)), v = med.find(x => !x.querySelector(sel).innerHTML.includes('url(#s')) || med[0] || sider[0];
   el.replaceChildren(v);
-  const g = [...v.querySelectorAll(`g[data-k="${k}"]`)].map(x => x.getBBox()).filter(b => b.width);
+  const g = [...v.querySelectorAll(sel)].map(x => x.getBBox()).filter(b => b.width);
   if (!g.length) return;
   const x0 = Math.min(...g.map(b => b.x)), y0 = Math.min(...g.map(b => b.y)), x1 = Math.max(...g.map(b => b.x + b.width));
   let y1 = Math.max(...g.map(b => b.y + b.height));
-  if (y1 - y0 > 220) y1 = y0 + 110; // Lange deler: vis den øverste enden, ellers blir de for små.
+  if (y1 - y0 > 220 && !pv) y1 = y0 + 110; // Lange deler: vis den øverste enden, ellers blir de for små.
   const h = Math.max(54, (y1 - y0) * 1.3, (x1 - x0) * 1.3 / 1.5), b = h * 1.5;
   v.setAttribute('viewBox', `${(x0 + x1 - b) / 2} ${(y0 + y1 - h) / 2} ${b} ${h}`);
 }

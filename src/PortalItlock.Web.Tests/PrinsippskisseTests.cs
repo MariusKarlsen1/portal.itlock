@@ -149,6 +149,39 @@ public class PrinsippskisseTests
         Assert.Contains("luk", t.Deler);
     }
 
+    [Theory]
+    [InlineData("KS", "Dørautomatikk", "lukp")]
+    [InlineData("HS", "Dørautomatikk", "lukp")]
+    [InlineData("HS", "Dørautomatikk passiv fløy", "luk")]
+    public void Koordinator_gir_dorlukker_bare_paa_floyen_uten_automatikk_uansett_side(string side, string automatikk, string lukker)
+    {
+        var (t, m) = Fra(Dor(true, "Dørkoordinator", automatikk, "Panikkbeslag/Skåte"), new() { Automatikkside = side });
+        Assert.Equal([lukker], t.Deler.Where(d => d is "luk" or "lukp"));
+        Assert.Contains("koor", t.Deler);
+        Assert.DoesNotContain(m, x => x.Contains("ikke tegnet"));
+    }
+
+    [Theory]
+    [InlineData("pan-begge-opp", true, "bort", "opp")]
+    [InlineData("pan-begge-stang", true, "bort", "stang")]
+    [InlineData("pana-opp", true, "opp", null)]
+    [InlineData("pan-bort", true, null, "bort")]
+    [InlineData("pan-pad", true, null, "pad")]
+    [InlineData("pana-stang", false, "stang", null)]
+    [InlineData("pan-opp", false, "opp", null)]
+    public void Panikkbeslag_tegnes_slik_komponenttypen_er_koblet(string del, bool toFloyet, string? aktiv, string? passiv)
+    {
+        var d = Dor(toFloyet, "Mitt panikkbeslag");
+        d.Komponenter[0].Component!.Type!.SkisseDel = del;
+        var (t, m) = Fra(d);
+        Assert.DoesNotContain(m, x => x.Contains("ikke har en regel"));
+        Assert.Equal((aktiv is not null, passiv is not null), toFloyet ? (t.Har("pana"), t.Har("pan")) : (t.Har("pan"), t.Har("pana")));
+        if (aktiv is not null) Assert.Equal(aktiv, t.PanikkAktiv);
+        if (passiv is not null) Assert.Equal(passiv, t.Panikktype);
+        // Valget på selve døra går foran.
+        Assert.Equal("stang", Fra(d, new() { PanikkAktiv = "stang" }).T.PanikkAktiv);
+    }
+
     [Fact]
     public void To_magnetkontakter_gir_en_paa_hver_floy_bare_naar_dora_er_tofloyet()
     {
