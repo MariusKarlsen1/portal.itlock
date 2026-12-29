@@ -4,8 +4,8 @@ using PortalItlock.Web.Models;
 
 namespace PortalItlock.Web.Services;
 
-// Lagerstyring fase 4: fører forbruk av reserverte varer automatisk (dør
-// ferdig montert, arbeidsordre ferdigmeldt) for alle organisasjoner som har
+// Lagerstyring fase 4: trekker varene på fakturerte ordre fra lageret, og setter
+// av varene på ordre som ikke er fakturert, for alle organisasjoner som har
 // lagermodulen - også når ingen har lagersiden åpen. Hver organisasjon har
 // sin egen database, så konteksten lages per leietaker her.
 public class LagerSynkBackgroundService(IServiceScopeFactory scopeFactory, ILogger<LagerSynkBackgroundService> logger) : BackgroundService
@@ -71,6 +71,7 @@ public class LagerSynkBackgroundService(IServiceScopeFactory scopeFactory, ILogg
                     .Options;
                 await using var db = new ApplicationDbContext(options);
                 var antall = await new PlukkService(db, new LagerService(db)).SynkForbrukAsync();
+                await new ReservasjonService(db, new LagerService(db)).SikreAlleAsync(null);
                 if (antall > 0)
                 {
                     logger.LogInformation("Lagersynk: {Antall} stk ført som forbruk for {Organisasjon}.", antall, t.Navn);

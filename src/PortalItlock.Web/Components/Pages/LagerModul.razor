@@ -28,7 +28,7 @@
    Fase 3: prosjekt-behov fra dører og arbeidsordre, reservasjoner, innkjøp
    av det som mangler og varsel om forsinket levering før montasje.
    Fase 4: plukk fra reservasjoner (med skanning), montørbiler med påfyll,
-   forbruk når dør/arbeidsordre ferdigmeldes (PlukkService + bakgrunnsjobb).
+   varene trekkes når ordren er fakturert (PlukkService + bakgrunnsjobb).
    Montørens egen visning er MinBil.razor.
    Fase 5: rapporter - varekost per prosjekt, kontroll før fakturering,
    lagerverdi over tid, døde varer, leverandører og CSV-eksport. *@
@@ -222,6 +222,7 @@
         {
             var state = await AuthStateTask;
             _brukerNavn = state.User.Identity?.Name;
+            _erAdmin = state.User.IsInRole("Admin");
             if (int.TryParse(state.User.FindFirst("BrukerId")?.Value, out var id))
             {
                 _brukerId = id;
@@ -234,6 +235,8 @@
         _full = await VisningPref.HentAsync("lager-bredde", "normal") == "full";
         await LagerSvc.HovedlagerAsync();
         await PlukkSvc.SynkForbrukAsync();
+        await ResSvc.SikreAlleAsync(_brukerNavn);
+        _registrerIApp = await ResSvc.RegistrerIAppAsync();
         await LastAsync();
         _klar = true;
     }
@@ -244,6 +247,7 @@
         _varer = await Db.Components.Where(c => c.ILagerstyring && c.Aktiv).OrderBy(c => c.Navn).ToListAsync();
         _medBilde = await Db.KomponenterMedFilAsync("BildeData", _varer.Select(v => v.Id).ToList());
         _beholdning = (await LagerSvc.BeholdningAsync()).ToDictionary(b => (b.ComponentId, b.LagerId), b => b.Antall);
+        _reservertPaa = await ResSvc.ReservertPerLagerAsync();
         _plasser = (await Db.VareLagerplasser.ToListAsync()).ToDictionary(p => (p.ComponentId, p.LagerId));
         _sisteBevegelser = await Db.LagerBevegelser.AsNoTracking().Include(b => b.Component).Include(b => b.Lager)
             .OrderByDescending(b => b.Tidspunkt).ThenByDescending(b => b.Id).Take(400).ToListAsync();
@@ -297,10 +301,17 @@
         _hoverY = Math.Max(8, e.ClientY - 120);
     }
     private IEnumerable<Lager> AktiveLagre => _lagre.Where(l => l.Aktiv);
-    private int Antall(int vare, int lager) => _beholdning.GetValueOrDefault((vare, lager));
-    private int Totalt(int vare) => _beholdning.Where(b => b.Key.Vare == vare).Sum(b => b.Value);
+    // Det som er reservert til ordre, er flyttet fra lageret til «Reservert». Antall er
+    // det som er igjen på lageret, Fysisk er alt som ligger der (telling og verdi).
+    private Dictionary<(int Vare, int Lager), int> _reservertPaa = [];
+    private int Fysisk(int vare, int lager) => _beholdning.GetValueOrDefault((vare, lager));
+    private int Antall(int vare, int lager) => Fysisk(vare, lager) - _reservertPaa.GetValueOrDefault((vare, lager));
+    private int FysiskTotalt(int vare) => _beholdning.Where(b => b.Key.Vare == vare).Sum(b => b.Value);
+    private int IReservert(int vare) => _reservertPaa.Where(r => r.Key.Vare == vare).Sum(r => r.Value);
+    private int Totalt(int vare) => FysiskTotalt(vare) - IReservert(vare);
     private static decimal Kost(Component c) => LagerService.KostFor(c);
-    private decimal Lagerverdi => _varer.Sum(c => Totalt(c.Id) * Kost(c));
+    private decimal Lagerverdi => _varer.Sum(c => FysiskTotalt(c.Id) * Kost(c));
+    private decimal VerdiReservert => _varer.Sum(c => IReservert(c.Id) * Kost(c));
     private decimal LagerverdiFor(int lager) => _varer.Sum(c => Antall(c.Id, lager) * Kost(c));
     private List<Component> UnderMinimum => _varer.Where(c => c.Minimumsbeholdning is { } min && Totalt(c.Id) <= min).ToList();
     private string? Hylle(int vare, int lager) => _plasser.GetValueOrDefault((vare, lager))?.Hylle;
@@ -350,7 +361,7 @@
             var mangler = JobberSomMangler.Count;
         }
         <div class="lg-sum3">
-            <a href="/lager/lagre"><small>Verdi på lager</small><b>@Kr(Lagerverdi)</b><span>@(AktiveLagre.Count() == 1 ? "1 lager" : $"hovedlager og {AktiveLagre.Count() - 1} biler/lagre")</span></a>
+            <a href="/lager/lagre"><small>Verdi på lager</small><b>@Kr(Lagerverdi)</b><span>@(AktiveLagre.Count() == 1 ? "1 lager" : $"hovedlager og {AktiveLagre.Count() - 1} biler/lagre")@(VerdiReservert > 0 ? $" · {Kr(VerdiReservert)} er reservert" : "")</span></a>
             <a href="/lager/varer?min=1"><small>Under minimum</small><b class="@(UnderMinimum.Count > 0 ? "lg-rod" : "")">@UnderMinimum.Count @(UnderMinimum.Count == 1 ? "vare" : "varer")</b><span>@(UnderMinimum.Count > 0 ? "bør bestilles" : "alt er over minimum")</span></a>
             <a href="/lager/innkjop"><small>På vei inn</small><b>@paVei @(paVei == 1 ? "bestilling" : "bestillinger")</b><span class="@(forsinket > 0 ? "lg-rod" : "")">@(forsinket > 0 ? $"{forsinket} er forsinket" : "ingen er forsinket")</span></a>
         </div>
@@ -412,7 +423,7 @@
     private static Func<Task> Gaa(Action a) => () => { a(); return Task.CompletedTask; };
 
     // Varer jobben trenger som ikke er ledige på lager.
-    private int Mangler(ReservasjonService.Behovskilde b) => b.Behov.Count(x => x.Value > Ledig(x.Key));
+    private int Mangler(ReservasjonService.Behovskilde b) => b.Behov.Count(x => x.Value > Ledig(x.Key) + ReservasjonerFor(b.Kilde).Where(r => r.ComponentId == x.Key).Sum(r => r.Antall));
 
     private List<Gjore> Gjoremal
     {
@@ -701,19 +712,9 @@
     private RenderFragment Varer() => @<div class="lg-fane">
         <div class="lg-fane-topp">
             <span><h2>Varer</h2><p>Trykk på en vare for å fylle på, ta ut eller rette antallet</p></span>
-            <button type="button" class="lg-knapp" @onclick="@(() => _visLagerliste = true)" disabled="@(_varer.Count == 0)"><Icon Name="file-text" />Lagerliste PDF</button>
-            <button type="button" class="lg-knapp lg-knapp-fare" @onclick="ApneNullstill" disabled="@(_lagrerAntall || _varer.Count == 0)">Sett alle varer til 0</button>
+            <button type="button" class="lg-knapp" @onclick="@(() => _visLagerliste = true)" disabled="@(_varer.Count == 0)"><Icon Name="file-text" />Lagerliste</button>
             <button type="button" class="lg-knapp" @onclick="@(() => { _visLeggTil = !_visLeggTil; _leggTilSok = ""; _leggTilTreff = []; })"><Icon Name="plus" />Lagerfør vare</button>
         </div>
-
-        @if (_nullstilt is not null)
-        {
-            <div class="lg-etikettlinje">
-                <span><b>@AntallVarer(_nullstilt.Select(b => b.ComponentId).Distinct().Count())</b> er satt til 0. Trykk på en vare for å skrive inn riktig antall.</span>
-                <button type="button" class="lg-knapp" @onclick="AngreNullstill" disabled="@_nullstiller">Angre</button>
-                <button type="button" class="lg-lukk" title="Skjul" aria-label="Skjul" @onclick="@(() => _nullstilt = null)"><Icon Name="x" /></button>
-            </div>
-        }
 
         @if (_visLeggTil)
         {
@@ -783,7 +784,7 @@
                     <table class="lg-tabell">
                         <thead>
                             <tr><th class="lg-velgkol"><input type="checkbox" title="Velg alle varene i listen for etikett" aria-label="Velg alle for etikett"
-                                       checked="@(FiltrerteVarer.Count > 0 && FiltrerteVarer.All(v => _etikettValgt.Contains(v.Id)))" @onchange="VelgAlleForEtikett" /></th><th>Vare</th><th class="lg-ekstra">Hylle</th><th class="n">På lager</th><th class="n">Minimum</th><th>Status</th><th class="n">Verdi</th></tr>
+                                       checked="@(FiltrerteVarer.Count > 0 && FiltrerteVarer.All(v => _etikettValgt.Contains(v.Id)))" @onchange="VelgAlleForEtikett" /></th><th>Vare</th><th class="lg-ekstra">Hylle</th><th class="n">På lager</th><th class="n" title="Flyttet til ordre som ikke er fakturert">Reservert</th><th class="n">Minimum</th><th>Status</th><th class="n">Verdi</th></tr>
                         </thead>
                         <tbody>
                             @foreach (var c in FiltrerteVarer)
@@ -797,6 +798,7 @@
                                     <td><div class="lg-vare">@VareBilde(c.Id)<span><b>@c.Navn</b><small>@c.Produktkode@(string.IsNullOrWhiteSpace(c.Leverandor) ? "" : $" · {c.Leverandor}")</small></span></div></td>
                                     <td class="mono lg-ekstra">@(Hylle(c.Id, _filterLager ?? hovedId) ?? "–")</td>
                                     <td class="n"><b class="@(status.Kode == "r" ? "lg-rod" : "")">@antall</b> <span class="lg-svak">@(c.Enhet ?? "stk")</span></td>
+                                    <td class="n">@if (IReservert(c.Id) is var rs && rs > 0) { <b class="lg-lilla">@rs</b> } else { <span class="lg-svak">–</span> }</td>
                                     <td class="n lg-svak">@(c.Minimumsbeholdning?.ToString() ?? "–")</td>
                                     <td><span class="lg-chip lg-chip-@status.Farge">@status.Tekst</span></td>
                                     <td class="n">@Kr(antall * Kost(c))</td>
@@ -813,37 +815,6 @@
         @if (ValgtVare is { } vare)
         {
             @Varekort(vare)
-        }
-
-        @if (_visNullstill)
-        {
-            <div class="lg-teppe" @onclick="@(() => _visNullstill = false)">
-                <div class="lg-vindu lg-nullvindu" role="dialog" aria-modal="true" aria-label="Sett alle varer til 0" @onclick:stopPropagation="true">
-                    <div class="lg-vindu-topp"><h3>Sett alle varene til 0?</h3></div>
-                    <p>Bare antallet endres. Varer, hyller, priser, bestillinger og historikk blir stående. Du kan angre rett etterpå.</p>
-                    @if (AktiveLagre.Any(l => l.Type != LagerType.Hovedlager))
-                    {
-                        <label class="lg-felt">Gjelder
-                            <select @bind="_nullstillValg">
-                                <option value="hoved">Bare hovedlageret (@NullstillTekst(false))</option>
-                                <option value="alle">Hovedlageret, bilene og andre lagre (@NullstillTekst(true))</option>
-                            </select>
-                        </label>
-                    }
-                    else
-                    {
-                        <p><b>@NullstillTekst(false)</b> på hovedlageret får antall 0.</p>
-                    }
-                    @if (_nullstillFeil is not null)
-                    {
-                        <p class="lg-rod" role="alert">@_nullstillFeil</p>
-                    }
-                    <div class="lg-vindu-fot">
-                        <button type="button" class="lg-knapp" @onclick="@(() => _visNullstill = false)">Avbryt</button>
-                        <button type="button" class="lg-knapp lg-knapp-fare" @onclick="Nullstill" disabled="@(_nullstiller || NullstillAntall(NullstillAlle) == 0)">@(_nullstiller ? "Setter til 0 …" : "Sett alle til 0")</button>
-                    </div>
-                </div>
-            </div>
         }
 
         @if (_visLagerliste)
@@ -972,7 +943,6 @@
     // Bare én lagring om gangen. Raske trykk samles, så ti trykk på + blir én linje i historikken.
     private async Task LagreAntall()
     {
-        _nullstilt = null;
         if (_lagrerAntall)
         {
             return;
@@ -986,11 +956,12 @@
                 await Task.Delay(600);
                 foreach (var (nokkel, v) in _venter.ToList())
                 {
-                    _beholdning[nokkel] = AntallNaa(nokkel.Vare, nokkel.Lager);
+                    var reservert = _reservertPaa.GetValueOrDefault(nokkel);
+                    _beholdning[nokkel] = AntallNaa(nokkel.Vare, nokkel.Lager) + reservert;
                     _venter.Remove(nokkel);
                     if (v.Sett is { } sett)
                     {
-                        await LagerSvc.SettAntallAsync(nokkel.Vare, nokkel.Lager, sett + v.Delta, _brukerId, _brukerNavn);
+                        await LagerSvc.SettAntallAsync(nokkel.Vare, nokkel.Lager, sett + v.Delta + reservert, _brukerId, _brukerNavn);
                     }
                     else
                     {
@@ -1008,81 +979,6 @@
         finally
         {
             _lagrerAntall = false;
-        }
-    }
-
-    // ---------- Sett alle varer til 0 ----------
-    private bool _visNullstill;
-    private string _nullstillValg = "hoved"; // "hoved" eller "alle"
-    private bool NullstillAlle => _nullstillValg == "alle";
-    private bool _nullstiller;
-    private string? _nullstillFeil;
-    private List<LagerService.Beholdning>? _nullstilt;
-
-    private List<int> NullstillLagre(bool alle) => AktiveLagre.Where(l => alle || l.Type == LagerType.Hovedlager).Select(l => l.Id).ToList();
-
-    private int NullstillAntall(bool alle)
-    {
-        var lagre = NullstillLagre(alle);
-        return _beholdning.Where(b => b.Value != 0 && lagre.Contains(b.Key.Lager)).Select(b => b.Key.Vare).Distinct().Count();
-    }
-
-    private static string AntallVarer(int n) => n == 1 ? "1 vare" : $"{n} varer";
-    private string NullstillTekst(bool alle) => AntallVarer(NullstillAntall(alle));
-
-    private void ApneNullstill()
-    {
-        _visNullstill = true;
-        _nullstillValg = "hoved";
-        _nullstillFeil = null;
-        _melding = null;
-    }
-
-    private async Task Nullstill()
-    {
-        if (_nullstiller)
-        {
-            return;
-        }
-
-        _nullstiller = true;
-        try
-        {
-            var lagre = NullstillLagre(NullstillAlle);
-            if (await LagerSvc.HarPagaendeTellingAsync(lagre))
-            {
-                _nullstillFeil = "En varetelling pågår. Godkjenn eller avbryt den under Varetelling først.";
-                return;
-            }
-
-            _nullstilt = await LagerSvc.NullstillAsync(lagre, _brukerId, _brukerNavn);
-            _visNullstill = false;
-            await LastAsync();
-        }
-        finally
-        {
-            _nullstiller = false;
-        }
-    }
-
-    private async Task AngreNullstill()
-    {
-        if (_nullstiller || _nullstilt is not { } fjernet)
-        {
-            return;
-        }
-
-        _nullstiller = true;
-        try
-        {
-            _nullstilt = null;
-            await LagerSvc.AngreNullstillingAsync(fjernet, _brukerId, _brukerNavn);
-            await LastAsync();
-            _melding = "Antallene er satt tilbake slik de var.";
-        }
-        finally
-        {
-            _nullstiller = false;
         }
     }
 
@@ -1110,8 +1006,6 @@
         {
             return;
         }
-
-        _nullstilt = null;
 
         switch (_handling)
         {
@@ -1163,7 +1057,7 @@
 
     private async Task Avlagerfor(Component c)
     {
-        if (Totalt(c.Id) != 0)
+        if (FysiskTotalt(c.Id) != 0)
         {
             _melding = "Varen har beholdning. Ta den ut eller tell den til 0 før den tas ut av lagerstyring.";
             return;
@@ -1209,8 +1103,21 @@
                 </div>
             }
         </div>
+        @if (_reservasjoner.Where(r => r.ComponentId == c.Id && r.Antall > 0).ToList() is { Count: > 0 } reservertTil)
+        {
+            <div class="lg-antall-liste">
+                @foreach (var x in reservertTil)
+                {
+                    var r = x;
+                    <button type="button" class="lg-lagerrad lg-klikk lg-radknapp" @onclick="@(() => Nav.NavigateTo(ReservertLenke(r)))">
+                        <span class="lg-lagerrad-tekst"><b>@ReservertNavn(r)</b><small>@ReservertUnder(r)</small></span>
+                        <span class="lg-chip lg-chip-lilla">@r.Antall reservert</span>
+                    </button>
+                }
+            </div>
+        }
         <div class="lg-antall-sum">
-            <span>Totalt<small role="status">@(_lagrerAntall ? "Lagrer …" : "Lagres med en gang")</small></span>
+            <span>Totalt på lager<small role="status">@(_lagrerAntall ? "Lagrer …" : "Lagres med en gang")</small></span>
             <b>@(Totalt(c.Id) + AktiveLagre.Sum(l => AntallNaa(c.Id, l.Id) - Antall(c.Id, l.Id))) @(c.Enhet ?? "stk")</b>
         </div>
 
@@ -1265,15 +1172,15 @@
                 <button type="button" class="lg-knapp lg-knapp-s @(_handling == "ut" ? "aktiv" : "")" @onclick="@(() => StartHandling("ut", c))"><Icon Name="minus" />Ta ut med notat</button>
             </div>
         <div class="lg-beh">
-            <div><b>@Totalt(c.Id)</b><span>På lager totalt</span></div>
+            <div><b>@Totalt(c.Id)</b><span>På lager</span></div>
             <div><b class="@(Reservert(c.Id) > 0 ? "lg-lilla" : "")">@Reservert(c.Id)</b><span>Reservert</span></div>
             <div><b class="@(Ledig(c.Id) <= 0 ? "lg-rod" : "lg-gronn")">@Ledig(c.Id)</b><span>Ledig (hovedlager)</span></div>
             <div><b class="@(Bestilt(c.Id) > 0 ? "lg-bla" : "")">@Bestilt(c.Id)</b><span>Bestilt</span></div>
             <div><b>@Kr(Kost(c))</b><span>Snittkost</span></div>
-            <div><b>@Kr(Totalt(c.Id) * Kost(c))</b><span>Lagerverdi</span></div>
+            <div><b>@Kr(FysiskTotalt(c.Id) * Kost(c))</b><span>Lagerverdi</span></div>
         </div>
 
-            var vareReservasjoner = _reservasjoner.Where(r => r.ComponentId == c.Id).ToList();
+            var vareReservasjoner = _reservasjoner.Where(r => r.ComponentId == c.Id && r.Venter > 0).ToList();
         if (vareReservasjoner.Count > 0)
         {
             <div class="lg-bestillinger">
@@ -1370,7 +1277,7 @@
 
     private async Task DeaktiverLager(Lager l)
     {
-        if (_varer.Any(c => Antall(c.Id, l.Id) != 0))
+        if (_varer.Any(c => Fysisk(c.Id, l.Id) != 0))
         {
             _melding = $"{l.Navn} har fortsatt varer. Flytt dem til et annet lager først.";
             return;
@@ -1407,7 +1314,60 @@
 
     // Biler og lagre (lager-enkel-prototype.html): ett lager om gangen, valgt i «Vis lager».
     private int? _valgtLager;
-    private int ValgtLagerId => _valgtLager is { } v && AktiveLagre.Any(l => l.Id == v) ? v : AktiveLagre.FirstOrDefault()?.Id ?? 0;
+    private const int ReservertPlass = -1; // «Reservert til ordre» i «Vis lager»
+    private int ValgtLagerId => _valgtLager == ReservertPlass ? ReservertPlass : _valgtLager is { } v && AktiveLagre.Any(l => l.Id == v) ? v : AktiveLagre.FirstOrDefault()?.Id ?? 0;
+
+    // «Reservert»: varer som er flyttet fra lageret til en ordre. De ligger her til
+    // ordren er fakturert.
+    private Dictionary<int, Arbeidsordre> _reservertOrdre = [];
+
+    private string ReservertNavn(LagerReservasjon r) =>
+        r.ArbeidsordreId is { } id && _reservertOrdre.TryGetValue(id, out var a) ? $"{a.Nr} {a.Tittel}" : KildeNavn(r);
+
+    private string ReservertUnder(LagerReservasjon r)
+    {
+        if (r.ArbeidsordreId is not { } id || !_reservertOrdre.TryGetValue(id, out var a))
+        {
+            return "Prosjekt, til dørene";
+        }
+
+        var kunde = a.Kunde?.Navn ?? a.Prosjekt?.Kunde?.Navn;
+        return string.Join(" · ", new[] { kunde, a.Status == ArbeidsordreStatus.Ferdig ? "Ferdigmeldt, ikke fakturert" : null }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    }
+
+    private static string ReservertLenke(LagerReservasjon r) => r.ArbeidsordreId is { } a ? $"/arbeidsordre/{a}" : $"/prosjekter/{r.ProsjektId}";
+
+    private RenderFragment ReservertVisning() => @<section class="lg-bx">
+        @{ var reservert = _reservasjoner.Where(r => r.Antall > 0).ToList(); }
+        <div class="lg-bx-hd lg-lager-hd">
+            <span class="lg-lagerikon lg-type-prosjektlager"><Icon Name="clipboard" /></span>
+            <span class="lg-lagerrad-tekst"><b>Reservert til ordre</b><small>@reservert.Sum(r => r.Antall) stk · @Kr(ReservertVerdi) · trekkes ut når ordren er fakturert</small></span>
+        </div>
+        @if (reservert.Count == 0)
+        {
+            <p class="lg-tom">Ingen varer er reservert nå. Varer du legger på en ordre, kommer hit.</p>
+        }
+        else
+        {
+            <div class="lg-tabellwrap">
+                <table class="lg-tabell">
+                    <thead><tr><th>Vare</th><th>Reservert til</th><th class="n">Antall</th><th class="n">Verdi</th></tr></thead>
+                    <tbody>
+                        @foreach (var x in reservert.OrderBy(ReservertNavn).ThenBy(r => VareNavn(r.ComponentId)))
+                        {
+                            var r = x;
+                            <tr class="lg-klikkrad" @onclick="@(() => Nav.NavigateTo(ReservertLenke(r)))">
+                                <td><div class="lg-vare">@VareBilde(r.ComponentId)<span><b>@VareNavn(r.ComponentId)</b><small>@_behovVarer.GetValueOrDefault(r.ComponentId)?.Produktkode</small></span></div></td>
+                                <td><b>@ReservertNavn(r)</b><small>@ReservertUnder(r)</small></td>
+                                <td class="n"><b>@r.Antall</b></td>
+                                <td class="n">@Kr(r.Antall * KostForBehov(r.ComponentId))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>;
 
     private void VelgLager(string? verdi)
     {
@@ -1438,6 +1398,7 @@
                         {
                             <option value="@l.Id" selected="@(l.Id == ValgtLagerId)">@l.Navn@(l.Type == LagerType.Bil && _pafyllTall.GetValueOrDefault(l.Id) > 0 ? " · trenger påfyll" : "")</option>
                         }
+                        <option value="@ReservertPlass" selected="@(ValgtLagerId == ReservertPlass)">Reservert til ordre@(_reservasjoner.Sum(r => r.Antall) is var ra && ra > 0 ? $" ({ra} stk)" : "")</option>
                     </select>
                 </label>
                 <button type="button" class="lg-knapp" @onclick="@(() => _visNyttLager = !_visNyttLager)"><Icon Name="plus" />Nytt lager</button>
@@ -1484,6 +1445,11 @@
                     <button type="button" class="lg-knapp lg-knapp-p" @onclick="OpprettLager">Opprett</button>
                 </div>
             </div>
+        }
+
+        @if (ValgtLagerId == ReservertPlass)
+        {
+            @ReservertVisning()
         }
 
         @if (lager is not null)
@@ -1596,7 +1562,7 @@
         var telling = new Varetelling { LagerId = lagerId, Status = VaretellingStatus.Pagar, StartetAv = _brukerNavn };
         foreach (var c in _varer)
         {
-            telling.Linjer.Add(new VaretellingLinje { ComponentId = c.Id, Registrert = Antall(c.Id, lagerId) });
+            telling.Linjer.Add(new VaretellingLinje { ComponentId = c.Id, Registrert = Fysisk(c.Id, lagerId) });
         }
 
         Db.Varetellinger.Add(telling);
@@ -1676,7 +1642,7 @@
                 </span>
             </div>
             <div class="lg-fremdrift" title="@talte av @t.Linjer.Count talt"><i style="width:@((t.Linjer.Count == 0 ? 0 : talte * 100 / t.Linjer.Count).ToString(System.Globalization.CultureInfo.InvariantCulture))%"></i></div>
-            <p class="lg-hint">Skriv inn det du teller. Tomme felt regnes som ikke talt og endres ikke. Avviket føres som en egen bevegelse når tellingen godkjennes - bevegelser som skjer mens du teller, telles ikke dobbelt.</p>
+            <p class="lg-hint">Skriv inn det du teller. Tell også med varer som er reservert til ordre, så lenge de ligger på lageret. Tomme felt regnes som ikke talt og endres ikke. Avviket føres som en egen bevegelse når tellingen godkjennes - bevegelser som skjer mens du teller, telles ikke dobbelt.</p>
             <div class="lg-tabellramme">
                 <table class="lg-tabell">
                     <thead><tr><th>Vare</th><th>Hylle</th><th class="n">Registrert</th><th class="n">Talt</th><th class="n">Avvik</th></tr></thead>
@@ -1763,6 +1729,7 @@
                     <button type="button" class="lg-knapp lg-knapp-p" disabled="@(_tellLager == 0)" @onclick="@(() => StartTelling(_tellLager))"><Icon Name="plus" />Start telling</button>
                 </span>
             </div>
+            @AppValg()
             <div class="lg-tabellramme">
                 @if (_tellinger.Count == 0)
                 {
@@ -1775,6 +1742,32 @@
             </div>
         }
     </div>;
+
+    // Av som standard: da kan ingen endre antallet på lageret fra mobilen.
+    private bool _registrerIApp;
+    private bool _erAdmin;
+
+    private async Task SettRegistrerIApp(ChangeEventArgs e)
+    {
+        if (!_erAdmin)
+        {
+            return;
+        }
+
+        _registrerIApp = e.Value is true;
+        await ResSvc.SettRegistrerIAppAsync(_registrerIApp);
+    }
+
+    private RenderFragment AppValg() => __builder =>
+    {
+        if (_erAdmin)
+        {
+            <label class="lg-appvalg">
+                <input type="checkbox" checked="@_registrerIApp" @onchange="SettRegistrerIApp" />
+                <span><b>Tillat registrering av antall i mobilappen</b><small>@(_registrerIApp ? "På: varer kan telles, mottas og returneres til lageret fra appen." : "Av: antallet på lageret kan bare endres her i portalen.")</small></span>
+            </label>
+        }
+    };
 
     private RenderFragment TellingTabell() => @<div class="lg-tabellwrap">
         <table class="lg-tabell">
@@ -2946,6 +2939,9 @@
         _behov = await ResSvc.AlleBehovAsync();
         _reservasjoner = await Db.LagerReservasjoner.AsNoTracking().ToListAsync();
         _ledig = await ResSvc.LedigAsync();
+        var ordreIder = _reservasjoner.Where(r => r.ArbeidsordreId != null).Select(r => r.ArbeidsordreId!.Value).Distinct().ToList();
+        _reservertOrdre = await Db.Arbeidsordre.AsNoTracking().Include(a => a.Kunde).Include(a => a.Prosjekt!).ThenInclude(p => p.Kunde)
+            .Where(a => ordreIder.Contains(a.Id)).ToDictionaryAsync(a => a.Id);
         var ider = _behov.SelectMany(b => b.Behov.Keys).Concat(_reservasjoner.Select(r => r.ComponentId)).Distinct().ToList();
         _behovVarer = await Db.Components.AsNoTracking().Where(c => ider.Contains(c.Id))
             .Select(c => new Component { Id = c.Id, Navn = c.Navn, Produktkode = c.Produktkode, Gtin = c.Gtin, Leverandor = c.Leverandor, ILagerstyring = c.ILagerstyring, Enhet = c.Enhet })

@@ -211,6 +211,7 @@
         }
 
         await PlukkSvc.SynkForbrukAsync();
+        _registrerIApp = await ResSvc.RegistrerIAppAsync();
         _hovedId = (await LagerSvc.HovedlagerAsync()).Id;
         _hovedlagre = await Lagerhyller.LagreAsync(Db);
         if (int.TryParse(await VisningPref.HentAsync("app-hovedlager", ""), out var valgt) && _hovedlagre.Any(l => l.Id == valgt))
@@ -311,8 +312,11 @@
         <div class="ml-handling">
             <button type="button" class="hoved" @onclick="ApneSkanner"><span><Icon Name="camera" /></span>Skann</button>
             <button type="button" @onclick="@(() => _bfane = "pafyll")"><span><Icon Name="box" /></span>Fyll på</button>
-            <button type="button" @onclick="@(() => _ark = "retur")"><span><Icon Name="refresh" /></span>Retur</button>
-            <button type="button" @onclick="@(() => StartTelling(_bil.Id))"><span><Icon Name="clipboard" /></span>Tell bilen</button>
+            @if (_registrerIApp)
+            {
+                <button type="button" @onclick="@(() => _ark = "retur")"><span><Icon Name="refresh" /></span>Retur</button>
+                <button type="button" @onclick="@(() => StartTelling(_bil.Id))"><span><Icon Name="clipboard" /></span>Tell bilen</button>
+            }
         </div>
         <div class="ml-faner">
             <button type="button" class="@(_bfane == "beholdning" ? "paa" : "")" @onclick="@(() => _bfane = "beholdning")">Beholdning</button>
@@ -556,7 +560,7 @@
 
     private async Task Retur()
     {
-        if (_bil is null || _bilVarer.FirstOrDefault(v => v.Id == _arkVare) is not { } v || _lagrer)
+        if (_bil is null || _bilVarer.FirstOrDefault(v => v.Id == _arkVare) is not { } v || _lagrer || !await KanRegistrereAsync())
         {
             return;
         }
@@ -597,7 +601,10 @@
             <button type="button" class="hoved" @onclick="@(() => { if (forsteMottak is not null) ApneMottak(forsteMottak.Id); else _melding = "Ingen varer venter på mottak."; })"><span><Icon Name="download" /></span>Ta imot</button>
             <button type="button" @onclick="@(() => { if (forstePlukk is not null) ApnePlukk(forstePlukk.Id); else _hfane = "plukk"; })"><span><Icon Name="clipboard" /></span>Plukk</button>
             <button type="button" @onclick="ApneSkanner"><span><Icon Name="camera" /></span>Skann</button>
-            <button type="button" @onclick="@(() => StartTelling(_hovedId))"><span><Icon Name="list" /></span>Telling</button>
+            @if (_registrerIApp)
+            {
+                <button type="button" @onclick="@(() => StartTelling(_hovedId))"><span><Icon Name="list" /></span>Telling</button>
+            }
         </div>
         <div class="ml-faner">
             <button type="button" class="@(_hfane == "mottak" ? "paa" : "")" @onclick="@(() => _hfane = "mottak")"><span>Varemottak</span>@if (_mottak.Count > 0) {<em>@_mottak.Count</em>}</button>
@@ -712,6 +719,8 @@
     };
 
     private bool _erLeder;
+    // Valgt av admin under Lager → Varetelling. Av: antallet på lageret kan ikke endres fra appen.
+    private bool _registrerIApp;
     private bool _fraSkann;
     private string? _sistSkannet;
     private string? _hoppOver;
@@ -720,10 +729,22 @@
     // Skannet vare uten beholdning. Den står ikke i listen, men skal kunne åpnes og fylles på.
     private HovedVare? _tomVare;
 
+    // Sjekkes på nytt ved lagring, i tilfelle det er slått av mens siden er åpen.
+    private async Task<bool> KanRegistrereAsync()
+    {
+        _registrerIApp = await ResSvc.RegistrerIAppAsync();
+        if (!_registrerIApp)
+        {
+            _melding = "Registrering av antall i appen er slått av.";
+        }
+
+        return _registrerIApp;
+    }
+
     // Leder teller og fyller på rett fra varen: antallet som skrives er det som ligger på hyllen.
     private async Task LagreAntall()
     {
-        if (!_erLeder || _lagrer || _nyttAntall is not (>= 0 and <= 999999) || (_hovedVarer.FirstOrDefault(v => v.Id == _arkVare) ?? _tomVare) is not { } v)
+        if (!_erLeder || !await KanRegistrereAsync() || _lagrer || _nyttAntall is not (>= 0 and <= 999999) || (_hovedVarer.FirstOrDefault(v => v.Id == _arkVare) ?? _tomVare) is not { } v)
         {
             return;
         }
@@ -823,13 +844,13 @@
             }
         </div>
         <div class="ml-bunn">
-            <button type="button" class="ma-knapp" disabled="@(denne == 0 || _lagrer)" @onclick="FullforMottak"><Icon Name="check" />Fullfør mottak (@denne stk)</button>
+            <button type="button" class="ma-knapp" disabled="@(denne == 0 || _lagrer || !(_erLeder || _registrerIApp))" @onclick="FullforMottak"><Icon Name="check" />Fullfør mottak (@denne stk)</button>
         </div>
     };
 
     private async Task FullforMottak()
     {
-        if (_mottakOrdre is null || _lagrer)
+        if (_mottakOrdre is null || _lagrer || !(_erLeder || await KanRegistrereAsync()))
         {
             return;
         }
@@ -1033,7 +1054,7 @@
 
     private async Task FullforTelling()
     {
-        if (_telling is null || _lagrer)
+        if (_telling is null || _lagrer || !await KanRegistrereAsync())
         {
             return;
         }
@@ -1131,8 +1152,11 @@
                                 <button type="button" class="@(_arkOrdre is null ? "paa" : "")" @onclick="@(() => _arkOrdre = null)">Ingen bestemt</button>
                             </div>
                         }
-                        <div class="ma-under" style="grid-template-columns:1fr 1fr">
-                            <button type="button" class="ma-knapp sek" disabled="@_lagrer" @onclick="Retur"><Icon Name="refresh" />Retur</button>
+                        <div class="ma-under" style="grid-template-columns:@(_registrerIApp ? "1fr 1fr" : "1fr")">
+                            @if (_registrerIApp)
+                            {
+                                <button type="button" class="ma-knapp sek" disabled="@_lagrer" @onclick="Retur"><Icon Name="refresh" />Retur</button>
+                            }
                             <button type="button" class="ma-knapp" disabled="@_lagrer" @onclick="Brukt"><Icon Name="check" />Brukt@(_arkOrdre is { } o ? $" på {o}" : "")</button>
                         </div>
                     }
@@ -1156,7 +1180,7 @@
                     {
                         <p class="ml-ark-under">Varen er ikke satt som lagervare, så antallet føres ikke. Endre det på varekortet hvis den skal ligge på lager.</p>
                     }
-                    else if (_erLeder)
+                    else if (_erLeder && _registrerIApp)
                     {
                         <form class="ml-sett" @onsubmit="LagreAntall">
                             <label for="ml-nytt-antall">Antall på @(_hovedlagre.FirstOrDefault(l => l.Id == _hovedId)?.Navn ?? "lageret")</label>

@@ -78,6 +78,10 @@ public class Arbeidsordre
     // (ApplicationDbContext) fra den innloggede brukeren.
     public int? FakturertAvBrukerId { get; set; }
     public string? FakturertAvNavn { get; set; }
+
+    // Når varene på ordren ble trukket fra lageret (skjer når den er fakturert).
+    // Satt = trekkes ikke på nytt.
+    public DateTime? LagerTrukketDato { get; set; }
     public string? KundeInfoForJobb { get; set; }
     public DateTime? DokumentasjonEpostSendtDato { get; set; }
 

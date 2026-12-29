@@ -206,6 +206,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("KundeInfoForJobb")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("LagerTrukketDato")
+                        .HasColumnType("TEXT");
+
                     b.Property<double?>("Latitude")
                         .HasColumnType("REAL");
 
@@ -4877,8 +4880,14 @@ namespace PortalItlock.Web.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("RegistrerIApp")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("ReserverAutomatisk")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ReservertTilFakturertFra")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 

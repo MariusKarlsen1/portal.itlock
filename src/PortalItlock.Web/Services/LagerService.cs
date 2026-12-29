@@ -110,55 +110,6 @@ public class LagerService(ApplicationDbContext db)
         await RegistrerAsync(componentId, lagerId, nyttAntall - naa, LagerBevegelseType.Korrigering, "Rettet antall", brukerId, brukerNavn);
     }
 
-    public Task<bool> HarPagaendeTellingAsync(IReadOnlyCollection<int> lagerIder) =>
-        db.Varetellinger.AnyAsync(t => t.Status == VaretellingStatus.Pagar && lagerIder.Contains(t.LagerId));
-
-    // Setter alle varene på lagrene til 0. Føres som korrigeringer, så historikken
-    // beholdes. Returnerer det som lå der, slik at det kan angres. Alt lagres samlet.
-    public async Task<List<Beholdning>> NullstillAsync(IReadOnlyCollection<int> lagerIder, int? brukerId, string? brukerNavn)
-    {
-        // En telling husker antallet fra da den startet, og ville ført feil avvik etterpå.
-        if (await HarPagaendeTellingAsync(lagerIder))
-        {
-            throw new InvalidOperationException("Lageret har en pågående varetelling.");
-        }
-
-        var for0 = (await BeholdningAsync()).Where(b => b.Antall != 0 && lagerIder.Contains(b.LagerId)).ToList();
-        await KorrigerSamletAsync(for0.Select(b => b with { Antall = -b.Antall }).ToList(), "Alle varer satt til 0", brukerId, brukerNavn);
-        return for0;
-    }
-
-    public Task AngreNullstillingAsync(List<Beholdning> fjernet, int? brukerId, string? brukerNavn) =>
-        KorrigerSamletAsync(fjernet, "Angret: alle varer satt til 0", brukerId, brukerNavn);
-
-    private async Task KorrigerSamletAsync(List<Beholdning> endringer, string notat, int? brukerId, string? brukerNavn)
-    {
-        if (endringer.Count == 0)
-        {
-            return;
-        }
-
-        var ider = endringer.Select(e => e.ComponentId).ToHashSet();
-        var varer = await db.Components.Where(c => db.LagerBevegelser.Any(b => b.ComponentId == c.Id)).ToDictionaryAsync(c => c.Id);
-        var totalt = (await BeholdningAsync()).GroupBy(b => b.ComponentId).ToDictionary(g => g.Key, g => g.Sum(b => b.Antall));
-        var tid = DateTime.Now;
-        foreach (var e in endringer)
-        {
-            db.LagerBevegelser.Add(new LagerBevegelse
-            {
-                ComponentId = e.ComponentId, LagerId = e.LagerId, Antall = e.Antall, Type = LagerBevegelseType.Korrigering,
-                KostPerStk = KostFor(varer[e.ComponentId]), Tidspunkt = tid, Notat = notat, BrukerId = brukerId, BrukerNavn = brukerNavn
-            });
-        }
-
-        foreach (var g in endringer.GroupBy(e => e.ComponentId))
-        {
-            varer[g.Key].Lagerantall = totalt.GetValueOrDefault(g.Key) + g.Sum(e => e.Antall);
-        }
-
-        await db.SaveChangesAsync();
-    }
-
     // Flytter mellom to lagre som to bevegelser med samme FlyttId.
     public async Task FlyttAsync(int componentId, int fraLagerId, int tilLagerId, int antall, string? notat, int? brukerId, string? brukerNavn,
         int? prosjektId = null, int? arbeidsordreId = null)

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using PortalItlock.Web.Data;
 using PortalItlock.Web.Models;
@@ -7,9 +8,11 @@ namespace PortalItlock.Web.Services;
 // Lagerstyring fase 3: materialbehov og reservasjoner.
 //
 // Behovet hentes fra det som allerede finnes i portalen:
-//  - prosjekt: varene på dørene (Levert av F = vi leverer), ikke montert
-//    (verken varen eller hele døren ferdig montert)
-//  - arbeidsordre: varene på arbeidsordren, ikke plukket
+//  - arbeidsordre: varene på ordren og fra tilbudet, også de som er plukket.
+//    De står som reservert til ordren er fakturert, og trekkes da fra lageret
+//    (PlukkService.SynkForbrukAsync).
+//  - prosjekt: varene på dørene (Levert av F = vi leverer) som ikke ligger på
+//    noen arbeidsordre. Når varen kommer på en ordre, overtar ordren den.
 // «Ledig» er beholdningen på hovedlager(ene) minus det som er reservert.
 // Reservasjonen tar det som er ledig, resten blir «venter» og går inn i
 // innkjøpsforslaget. Ved varemottak fylles ventende reservasjoner først.
@@ -23,6 +26,11 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
     private static readonly ArbeidsordreStatus[] AapneArbeidsordre =
         [ArbeidsordreStatus.Ny, ArbeidsordreStatus.Planlagt, ArbeidsordreStatus.Klar, ArbeidsordreStatus.Pagaende,
             ArbeidsordreStatus.Bestilt, ArbeidsordreStatus.Pakket, ArbeidsordreStatus.KlarTilHenting];
+
+    // Ordre som holder på varene sine: alt som ikke er fakturert. Ordre som var
+    // ferdigmeldt før regelen kom, er alt trukket (LagerTrukketDato).
+    private static readonly Expression<Func<Arbeidsordre, bool>> Holder = a =>
+        AapneArbeidsordre.Contains(a.Status) || (a.Status == ArbeidsordreStatus.Ferdig && a.LagerTrukketDato == null);
 
     public sealed record Kilde(int? ProsjektId, int? ArbeidsordreId)
     {
@@ -45,30 +53,17 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
     {
         var montasje = await MontasjedatoerAsync();
 
-        var dorBehov = await db.DorKomponenter.AsNoTracking()
-            .Where(k => k.LevertAv == LevertAv.F && !k.ErOpsjon && !k.Montert && k.Dor!.Status != MontasjeStatus.FerdigMontert && k.ComponentId != 0 && k.Antall > 0)
-            .Where(k => k.Dor!.Prosjekt!.Status == null || AktiveProsjekt.Contains(k.Dor!.Prosjekt!.Status!.Value))
-            .GroupBy(k => new { k.Dor!.ProsjektId, k.ComponentId })
-            .Select(g => new { g.Key.ProsjektId, g.Key.ComponentId, Antall = g.Sum(k => k.Antall) })
-            .ToListAsync();
-
-        var aoBehov = (await db.ArbeidsordreVarer.AsNoTracking()
-            .Where(v => v.ComponentId != null && !v.Plukket && v.Antall > 0 && AapneArbeidsordre.Contains(v.Arbeidsordre!.Status))
-            .Select(v => new { v.ArbeidsordreId, ComponentId = v.ComponentId!.Value, v.Antall })
-            .ToListAsync())
-            .Concat((await TilbudBehovAsync(null)).Select(t => new { t.ArbeidsordreId, t.ComponentId, t.Antall }))
-            .GroupBy(v => new { v.ArbeidsordreId, v.ComponentId })
-            .Select(g => new { g.Key.ArbeidsordreId, g.Key.ComponentId, Antall = g.Sum(v => v.Antall) })
-            .ToList();
+        var dorBehov = await DorBehovAsync(null);
+        var aoBehov = await OrdreBehovAsync(db.Arbeidsordre.Where(Holder));
 
         // Kilder som har reservasjoner, men ikke lenger behov (avsluttet,
         // montert, fjernet) - de skal med så de kan frigis.
         var medReservasjon = await db.LagerReservasjoner.AsNoTracking()
             .Select(r => new { r.ProsjektId, r.ArbeidsordreId }).Distinct().ToListAsync();
 
-        var prosjektIder = dorBehov.Select(d => d.ProsjektId)
+        var prosjektIder = dorBehov.Keys
             .Concat(medReservasjon.Where(r => r.ProsjektId != null).Select(r => r.ProsjektId!.Value)).Distinct().ToList();
-        var aoIder = aoBehov.Select(a => a.ArbeidsordreId)
+        var aoIder = aoBehov.Where(a => a.Value.Count > 0).Select(a => a.Key)
             .Concat(medReservasjon.Where(r => r.ArbeidsordreId != null).Select(r => r.ArbeidsordreId!.Value)).Distinct().ToList();
 
         var prosjekter = await db.Prosjekter.AsNoTracking().Include(p => p.Kunde)
@@ -86,7 +81,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
                 Undertekst = p.Kunde?.Navn,
                 Montasje = montasje.TryGetValue(p.Id, out var m) ? m : null,
                 Aktiv = p.Status is null || AktiveProsjekt.Contains(p.Status.Value),
-                Behov = dorBehov.Where(d => d.ProsjektId == p.Id).ToDictionary(d => d.ComponentId, d => d.Antall)
+                Behov = dorBehov.GetValueOrDefault(p.Id) ?? []
             });
         }
 
@@ -98,8 +93,8 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
                 Navn = a.Tittel,
                 Undertekst = "Arbeidsordre" + (a.Prosjekt is { } p ? $" · {p.Navn}" : a.Kunde is { } k ? $" · {k.Navn}" : ""),
                 Montasje = a.PlanlagtDato,
-                Aktiv = AapneArbeidsordre.Contains(a.Status),
-                Behov = aoBehov.Where(v => v.ArbeidsordreId == a.Id).ToDictionary(v => v.ComponentId, v => v.Antall)
+                Aktiv = aoBehov.ContainsKey(a.Id),
+                Behov = aoBehov.GetValueOrDefault(a.Id) ?? []
             });
         }
 
@@ -129,68 +124,197 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
 
     // ---------- Arbeidsordre ----------
 
-    // Varene fra tilbudet på åpne arbeidsordre som ikke er plukket. Har
-    // prosjektet dører med varer, reserveres de via prosjektet, så da telles
-    // ikke tilbudet med (ellers ble varene satt av to ganger).
-    private async Task<List<(int ArbeidsordreId, int ComponentId, int Antall)>> TilbudBehovAsync(int? arbeidsordreId)
+    private async Task<DateTime> FraAsync() =>
+        await db.LagerInnstillinger.AsNoTracking().Select(i => i.ReservertTilFakturertFra).FirstOrDefaultAsync() ?? DateTime.MinValue;
+
+    // Tilbudene på ordrene. Et tilbud som ligger på flere ordre, telles bare på den første.
+    private async Task<Dictionary<int, List<int>>> TilbudPerOrdreAsync(IEnumerable<(int Id, int? TilbudId)> ordre)
     {
-        var ordre = await db.Arbeidsordre.AsNoTracking()
-            .Where(a => (a.TilbudId != null || a.EkstraTilbud.Any()) && AapneArbeidsordre.Contains(a.Status))
-            .Where(a => arbeidsordreId == null || a.Id == arbeidsordreId)
-            .Where(a => a.ProsjektId == null || !db.DorKomponenter.Any(k => k.Dor!.ProsjektId == a.ProsjektId && k.LevertAv == LevertAv.F && !k.ErOpsjon && k.ComponentId != 0))
-            .Select(a => new { a.Id, a.TilbudId })
-            .ToListAsync();
+        var perOrdre = await ArbeidsordreTilbudHelper.TilbudIderAsync(db, ordre);
+        var ider = perOrdre.Values.SelectMany(x => x).Distinct().ToList();
+        if (ider.Count == 0)
+        {
+            return perOrdre;
+        }
+
+        var eier = (await db.Arbeidsordre.AsNoTracking().Where(a => a.TilbudId != null && ider.Contains(a.TilbudId.Value))
+                .Select(a => new { Tilbud = a.TilbudId!.Value, a.Id }).ToListAsync())
+            .Concat(await db.ArbeidsordreTilbud.AsNoTracking().Where(x => ider.Contains(x.TilbudId))
+                .Select(x => new { Tilbud = x.TilbudId, Id = x.ArbeidsordreId }).ToListAsync())
+            .GroupBy(x => x.Tilbud).ToDictionary(g => g.Key, g => g.Min(x => x.Id));
+        return perOrdre.ToDictionary(p => p.Key, p => p.Value.Where(t => eier[t] == p.Key).ToList());
+    }
+
+    // Det ordrene trenger fra hovedlageret, per ordre og vare: varer på ordren og
+    // fra tilbudet, minus det som alt er trukket. Ikke med: varer tatt fra en bil
+    // (trekkes fra bilen med en gang), varer montøren har kjøpt selv, og varer som
+    // ble plukket før «reservert til fakturert» ble tatt i bruk.
+    public async Task<Dictionary<int, Dictionary<int, int>>> OrdreBehovAsync(IQueryable<Arbeidsordre> utvalg)
+    {
+        var ordre = await utvalg.AsNoTracking().Select(a => new { a.Id, a.TilbudId }).ToListAsync();
         if (ordre.Count == 0)
         {
             return [];
         }
 
-        var perOrdre = await ArbeidsordreTilbudHelper.TilbudIderAsync(db, ordre.Select(o => (o.Id, o.TilbudId)));
-        var tilbudIder = perOrdre.Values.SelectMany(x => x).Distinct().ToList();
-        var linjer = await db.TilbudLinjer.AsNoTracking()
-            .Where(l => tilbudIder.Contains(l.TilbudId) && l.ComponentId != null && !l.ErGruppering && !l.Plukket && l.Antall > 0 && l.LevertAv == LevertAv.F)
-            .Select(l => new { l.TilbudId, ComponentId = l.ComponentId!.Value, l.Antall })
+        var fra = await FraAsync();
+        var ider = ordre.Select(o => o.Id).ToList();
+        var hoved = await db.Lagre.AsNoTracking().Where(l => l.Type == LagerType.Hovedlager).Select(l => l.Id).ToListAsync();
+        var varer = await db.ArbeidsordreVarer.AsNoTracking()
+            .Where(v => ider.Contains(v.ArbeidsordreId) && v.ComponentId != null && v.Antall > 0)
+            .Where(v => !db.MontorKjop.Any(k => k.ArbeidsordreVareId == v.Id))
+            .Select(v => new { v.ArbeidsordreId, ComponentId = v.ComponentId!.Value, v.Antall, v.FraLagerId, v.LagtTilDato, v.Plukket, v.PlukketDato })
             .ToListAsync();
+        var perOrdre = await TilbudPerOrdreAsync(ordre.Select(o => (o.Id, o.TilbudId)));
+        var tilbudIder = perOrdre.Values.SelectMany(x => x).Distinct().ToList();
+        var linjer = tilbudIder.Count == 0 ? [] : await db.TilbudLinjer.AsNoTracking()
+            .Where(l => tilbudIder.Contains(l.TilbudId) && l.ComponentId != null && !l.ErGruppering && l.Antall > 0 && l.LevertAv == LevertAv.F)
+            .Select(l => new { l.TilbudId, ComponentId = l.ComponentId!.Value, l.Antall, l.Plukket, l.PlukketDato })
+            .ToListAsync();
+        var forbruk = await db.LagerBevegelser.AsNoTracking()
+            .Where(b => b.Type == LagerBevegelseType.Forbruk && b.ArbeidsordreId != null && ider.Contains(b.ArbeidsordreId.Value) && b.Tidspunkt >= fra)
+            .Select(b => new { ArbeidsordreId = b.ArbeidsordreId!.Value, b.ComponentId, b.Antall }).ToListAsync();
+        var ikkePaLager = (await db.Components.AsNoTracking().Where(c => c.IkkePaLager).Select(c => c.Id).ToListAsync()).ToHashSet();
 
-        return ordre
-            .SelectMany(o => linjer.Where(l => perOrdre[o.Id].Contains(l.TilbudId)).Select(l => (o.Id, l.ComponentId, l.Antall)))
-            .GroupBy(x => (x.Id, x.ComponentId))
-            .Select(g => (g.Key.Id, g.Key.ComponentId, g.Sum(x => x.Antall)))
-            .ToList();
+        bool Gammel(bool plukket, DateTime? dato) => fra > DateTime.MinValue && plukket && !(dato >= fra);
+        bool FraBil(int? lagerId, DateTime? lagtTil) => lagerId is { } l && (!hoved.Contains(l) || (fra > DateTime.MinValue && !(lagtTil >= fra)));
+
+        var trenger = varer.Where(v => !FraBil(v.FraLagerId, v.LagtTilDato) && !Gammel(v.Plukket, v.PlukketDato))
+            .Select(v => (v.ArbeidsordreId, v.ComponentId, v.Antall))
+            .Concat(perOrdre.SelectMany(o => linjer.Where(l => o.Value.Contains(l.TilbudId) && !Gammel(l.Plukket, l.PlukketDato))
+                .Select(l => (o.Key, l.ComponentId, l.Antall))))
+            .GroupBy(x => (Ordre: x.Item1, Vare: x.Item2)).ToDictionary(g => g.Key, g => g.Sum(x => x.Item3));
+        var bil = varer.Where(v => FraBil(v.FraLagerId, v.LagtTilDato) && v.LagtTilDato >= fra)
+            .GroupBy(v => (v.ArbeidsordreId, v.ComponentId)).ToDictionary(g => g.Key, g => g.Sum(v => v.Antall));
+        var trukket = forbruk.GroupBy(b => (b.ArbeidsordreId, b.ComponentId)).ToDictionary(g => g.Key, g => -g.Sum(b => b.Antall));
+
+        return ordre.ToDictionary(o => o.Id, o => trenger.Where(t => t.Key.Ordre == o.Id && !ikkePaLager.Contains(t.Key.Vare))
+            .Select(t => (t.Key.Vare, Antall: t.Value - Math.Max(0, trukket.GetValueOrDefault((o.Id, t.Key.Vare)) - bil.GetValueOrDefault((o.Id, t.Key.Vare)))))
+            .Where(t => t.Antall > 0).ToDictionary(t => t.Vare, t => t.Antall));
     }
 
-    // Det arbeidsordren trenger fra lageret: varer på ordren og fra tilbudet
-    // som ikke er plukket ennå.
-    public async Task<Dictionary<int, int>> ArbeidsordreBehovAsync(int arbeidsordreId)
+    // Det dørene på prosjektene trenger utover det som ligger på arbeidsordrene.
+    private async Task<Dictionary<int, Dictionary<int, int>>> DorBehovAsync(int? prosjektId)
     {
-        var status = await db.Arbeidsordre.AsNoTracking().Where(a => a.Id == arbeidsordreId).Select(a => (ArbeidsordreStatus?)a.Status).FirstOrDefaultAsync();
-        if (status is null || !AapneArbeidsordre.Contains(status.Value))
+        var fra = await FraAsync();
+        var rader = await db.DorKomponenter.AsNoTracking()
+            .Where(k => prosjektId == null || k.Dor!.ProsjektId == prosjektId)
+            .Where(k => k.LevertAv == LevertAv.F && !k.ErOpsjon && k.ComponentId != 0 && k.Antall > 0)
+            .Where(k => k.Dor!.Prosjekt!.Status == null || AktiveProsjekt.Contains(k.Dor!.Prosjekt!.Status!.Value))
+            .Select(k => new { k.Dor!.ProsjektId, k.ComponentId, k.Antall, k.Montert, k.MontertDato, DorMontert = k.Dor.Status == MontasjeStatus.FerdigMontert, DorDato = k.Dor.MontertDato })
+            .ToListAsync();
+        var paOrdre = await PaOrdreAsync(rader.Select(r => r.ProsjektId).Distinct().ToList());
+        return rader.GroupBy(r => r.ProsjektId).Select(p => (p.Key, Behov: p.GroupBy(r => r.ComponentId)
+                .Select(g => (Vare: g.Key, Antall: g.Sum(r => r.Antall) - Math.Max(paOrdre.GetValueOrDefault((p.Key, g.Key)),
+                    // Montert før regelen kom: alt trukket fra lageret.
+                    fra == DateTime.MinValue ? 0 : g.Where(r => (r.Montert && !(r.MontertDato >= fra)) || (r.DorMontert && !(r.DorDato >= fra))).Sum(r => r.Antall))))
+                .Where(x => x.Antall > 0).ToDictionary(x => x.Vare, x => x.Antall)))
+            .Where(p => p.Behov.Count > 0).ToDictionary(p => p.Key, p => p.Behov);
+    }
+
+    // Hvor mye av hver vare som ligger på prosjektets arbeidsordre, uansett status.
+    public async Task<Dictionary<(int ProsjektId, int ComponentId), int>> PaOrdreAsync(IReadOnlyCollection<int> prosjektIder)
+    {
+        var ordre = await db.Arbeidsordre.AsNoTracking().Where(a => a.ProsjektId != null && prosjektIder.Contains(a.ProsjektId.Value))
+            .Select(a => new { a.Id, a.TilbudId, ProsjektId = a.ProsjektId!.Value }).ToListAsync();
+        if (ordre.Count == 0)
         {
             return [];
         }
 
-        var varer = await db.ArbeidsordreVarer.AsNoTracking()
-            .Where(v => v.ArbeidsordreId == arbeidsordreId && v.ComponentId != null && !v.Plukket && v.Antall > 0)
-            .Select(v => new { ComponentId = v.ComponentId!.Value, v.Antall })
-            .ToListAsync();
+        var ider = ordre.Select(o => o.Id).ToList();
+        var varer = await db.ArbeidsordreVarer.AsNoTracking().Where(v => ider.Contains(v.ArbeidsordreId) && v.ComponentId != null && v.Antall > 0)
+            .Select(v => new { v.ArbeidsordreId, ComponentId = v.ComponentId!.Value, v.Antall }).ToListAsync();
+        var perOrdre = await TilbudPerOrdreAsync(ordre.Select(o => (o.Id, o.TilbudId)));
+        var tilbudIder = perOrdre.Values.SelectMany(x => x).ToList();
+        var linjer = await db.TilbudLinjer.AsNoTracking()
+            .Where(l => tilbudIder.Contains(l.TilbudId) && l.ComponentId != null && !l.ErGruppering && l.Antall > 0 && l.LevertAv == LevertAv.F)
+            .Select(l => new { l.TilbudId, ComponentId = l.ComponentId!.Value, l.Antall }).ToListAsync();
+        return ordre.SelectMany(o => varer.Where(v => v.ArbeidsordreId == o.Id).Select(v => (o.ProsjektId, v.ComponentId, v.Antall))
+                .Concat(linjer.Where(l => perOrdre[o.Id].Contains(l.TilbudId)).Select(l => (o.ProsjektId, l.ComponentId, l.Antall))))
+            .GroupBy(x => (x.Item1, x.Item2)).ToDictionary(g => g.Key, g => g.Sum(x => x.Item3));
+    }
 
-        return varer.Select(v => (v.ComponentId, v.Antall))
-            .Concat((await TilbudBehovAsync(arbeidsordreId)).Select(t => (t.ComponentId, t.Antall)))
-            .GroupBy(x => x.Item1)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.Item2));
+    // Det arbeidsordren trenger fra lageret. Tom når ordren ikke holder på varer lenger.
+    public async Task<Dictionary<int, int>> ArbeidsordreBehovAsync(int arbeidsordreId) =>
+        (await OrdreBehovAsync(db.Arbeidsordre.Where(Holder).Where(a => a.Id == arbeidsordreId))).GetValueOrDefault(arbeidsordreId) ?? [];
+
+    private Task<bool> HolderAsync(int arbeidsordreId) => db.Arbeidsordre.Where(Holder).AnyAsync(a => a.Id == arbeidsordreId);
+
+    // Setter av varer til en ordre. Det prosjektet har reservert av de samme varene
+    // til dørene, går over til ordren, så ingenting settes av to ganger.
+    public async Task<Resultat> ReserverTilOrdreAsync(int arbeidsordreId, IReadOnlyDictionary<int, int> behov, string? brukerNavn)
+    {
+        var prosjektId = await db.Arbeidsordre.AsNoTracking().Where(a => a.Id == arbeidsordreId).Select(a => a.ProsjektId).FirstOrDefaultAsync();
+        if (prosjektId is { } p && await db.LagerReservasjoner.Where(r => r.ProsjektId == p).ToListAsync() is { Count: > 0 } prosjektets)
+        {
+            var dorer = (await DorBehovAsync(p)).GetValueOrDefault(p) ?? [];
+            foreach (var r in prosjektets.Where(r => behov.ContainsKey(r.ComponentId)))
+            {
+                var over = r.Antall + r.Venter - dorer.GetValueOrDefault(r.ComponentId);
+                if (over <= 0)
+                {
+                    continue;
+                }
+
+                var fraAntall = Math.Min(over, r.Antall);
+                r.Antall -= fraAntall;
+                r.Venter -= over - fraAntall;
+                r.Plukket = Math.Min(r.Plukket, r.Antall);
+                r.SistEndret = DateTime.Now;
+                if (r.Antall == 0 && r.Venter == 0)
+                {
+                    db.LagerReservasjoner.Remove(r);
+                }
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        return await ReserverAsync(new Kilde(null, arbeidsordreId), behov, brukerNavn);
+    }
+
+    // Alle ordre som ikke er fakturert får satt av varene sine, uten at noen må åpne
+    // ordren. Kjøres i bakgrunnen og når lageret åpnes. Den som starter først, får først.
+    public async Task<int> SikreAlleAsync(string? brukerNavn)
+    {
+        if (!await ReserverAutomatiskAsync())
+        {
+            return 0;
+        }
+
+        var ledig = await LedigAsync();
+        var har = (await db.LagerReservasjoner.AsNoTracking().Where(r => r.ArbeidsordreId != null)
+            .Select(r => new { Ordre = r.ArbeidsordreId!.Value, r.ComponentId, r.Antall, r.Venter }).ToListAsync()).ToLookup(r => r.Ordre);
+        var endret = 0;
+        var behov = await OrdreBehovAsync(db.Arbeidsordre.Where(Holder));
+        var start = await db.Arbeidsordre.AsNoTracking().Where(a => behov.Keys.Contains(a.Id)).Select(a => new { a.Id, a.PlanlagtDato }).ToListAsync();
+        foreach (var id in start.OrderBy(a => a.PlanlagtDato ?? DateTime.MaxValue).ThenBy(a => a.Id).Select(a => a.Id))
+        {
+            var res = har[id].ToDictionary(r => r.ComponentId);
+            if (behov[id].Keys.Union(res.Keys).All(v => behov[id].GetValueOrDefault(v) == (res.TryGetValue(v, out var r) ? r.Antall + r.Venter : 0))
+                && !res.Values.Any(r => r.Venter > 0 && ledig.GetValueOrDefault(r.ComponentId) > 0))
+            {
+                continue;
+            }
+
+            await ReserverTilOrdreAsync(id, behov[id], brukerNavn);
+            endret++;
+        }
+
+        return endret;
     }
 
     // Setter av det arbeidsordren trenger: det som er ledig på hovedlageret
     // reserveres, resten venter (og kommer med i innkjøpsforslaget). Frigir
     // det som ikke trengs lenger (tilbudet koblet fra, vare fjernet).
-    // Ingenting bestilles herfra. Ferdigmeldte ordre røres ikke: der fører
+    // Ingenting bestilles herfra. Når ordren er fakturert, fører
     // PlukkService.SynkForbrukAsync det som er satt av, som forbruk.
     // Med automatisk reservasjon av (LagerInnstillinger) settes ingenting nytt
     // av herfra - bare det som ikke trengs lenger, frigis.
     public async Task<Resultat?> SikreArbeidsordreAsync(int arbeidsordreId, string? brukerNavn)
     {
-        var status = await db.Arbeidsordre.AsNoTracking().Where(a => a.Id == arbeidsordreId).Select(a => (ArbeidsordreStatus?)a.Status).FirstOrDefaultAsync();
-        if (status is null || !AapneArbeidsordre.Contains(status.Value))
+        if (!await HolderAsync(arbeidsordreId))
         {
             return null;
         }
@@ -203,7 +327,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
             behov = har.ToDictionary(h => h.Key, h => Math.Min(h.Value, behov.GetValueOrDefault(h.Key)));
         }
 
-        return await ReserverAsync(new Kilde(null, arbeidsordreId), behov, brukerNavn);
+        return await ReserverTilOrdreAsync(arbeidsordreId, behov, brukerNavn);
     }
 
     public async Task<bool> ReserverAutomatiskAsync() =>
@@ -226,8 +350,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
     // (componentId) eller alle (null). Andre varer beholder det de har.
     public async Task<Resultat?> ReserverArbeidsordreAsync(int arbeidsordreId, int? componentId, string? brukerNavn)
     {
-        var status = await db.Arbeidsordre.AsNoTracking().Where(a => a.Id == arbeidsordreId).Select(a => (ArbeidsordreStatus?)a.Status).FirstOrDefaultAsync();
-        if (status is null || !AapneArbeidsordre.Contains(status.Value))
+        if (!await HolderAsync(arbeidsordreId))
         {
             return null;
         }
@@ -237,7 +360,22 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
             .GroupBy(r => r.ComponentId).Select(g => new { g.Key, Antall = g.Sum(r => r.Antall + r.Venter) }).ToDictionaryAsync(x => x.Key, x => x.Antall);
         var maal = behov.Keys.Union(har.Keys).ToDictionary(k => k,
             k => componentId is null || k == componentId ? behov.GetValueOrDefault(k) : Math.Min(har.GetValueOrDefault(k), behov.GetValueOrDefault(k)));
-        return await ReserverAsync(new Kilde(null, arbeidsordreId), maal, brukerNavn);
+        return await ReserverTilOrdreAsync(arbeidsordreId, maal, brukerNavn);
+    }
+
+    // Telling og retting av antall i mobilappen (av når ingen har slått det på).
+    public Task<bool> RegistrerIAppAsync() => db.LagerInnstillinger.AsNoTracking().AnyAsync(i => i.RegistrerIApp);
+
+    public async Task SettRegistrerIAppAsync(bool verdi)
+    {
+        var inn = await db.LagerInnstillinger.FirstOrDefaultAsync();
+        if (inn is null)
+        {
+            db.LagerInnstillinger.Add(inn = new LagerInnstillinger());
+        }
+
+        inn.RegistrerIApp = verdi;
+        await db.SaveChangesAsync();
     }
 
     // ---------- Beholdning ----------
@@ -263,6 +401,42 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
             .GroupBy(r => r.ComponentId).ToDictionary(g => g.Key, g => g.Sum(r => r.Rest));
         var ider = paLager.Select(p => p.Key).Union(reservert.Keys);
         return ider.ToDictionary(id => id, id => (paLager.FirstOrDefault(p => p.Key == id)?.Antall ?? 0) - reservert.GetValueOrDefault(id));
+    }
+
+    // Hvor mye av det som ligger på hvert hovedlager som er reservert. Er det for lite på
+    // lageret reservasjonen står på, regnes resten fra de andre hovedlagrene.
+    public async Task<Dictionary<(int ComponentId, int LagerId), int>> ReservertPerLagerAsync()
+    {
+        var ut = new Dictionary<(int, int), int>();
+        var res = await db.LagerReservasjoner.AsNoTracking().Where(r => r.Antall > r.Plukket)
+            .Select(r => new { r.ComponentId, r.LagerId, Antall = r.Antall - r.Plukket }).ToListAsync();
+        if (res.Count == 0)
+        {
+            return ut;
+        }
+
+        var hoved = await HovedlagerIderAsync();
+        var paLager = (await lager.BeholdningAsync()).ToDictionary(b => (b.ComponentId, b.LagerId), b => b.Antall);
+        foreach (var r in res)
+        {
+            var rest = r.Antall;
+            foreach (var l in hoved.OrderByDescending(h => h == r.LagerId))
+            {
+                var ta = Math.Clamp(paLager.GetValueOrDefault((r.ComponentId, l)) - ut.GetValueOrDefault((r.ComponentId, l)), 0, rest);
+                if (ta > 0)
+                {
+                    ut[(r.ComponentId, l)] = ut.GetValueOrDefault((r.ComponentId, l)) + ta;
+                    rest -= ta;
+                }
+            }
+
+            if (rest > 0)
+            {
+                ut[(r.ComponentId, r.LagerId)] = ut.GetValueOrDefault((r.ComponentId, r.LagerId)) + rest;
+            }
+        }
+
+        return ut;
     }
 
     public async Task<Dictionary<int, int>> ReservertAsync() =>

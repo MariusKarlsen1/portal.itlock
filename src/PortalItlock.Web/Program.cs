@@ -2572,6 +2572,15 @@ app.MapGet("/lager/liste/pdf", async (int? lager, int? bilde, string? ider, Http
     return Results.File(pdf, "application/pdf");
 }).RequireAuthorization(p => p.RequireRole("Admin", "Prosjektleder"));
 
+// Lagerlisten som Excel-fil med filter på leverandør, lager osv.
+app.MapGet("/lager/liste/excel", async (int? lager, string? ider, LagerlistePdfService service) =>
+{
+    var bare = ider?.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => int.TryParse(s, out var id) ? id : 0).ToHashSet();
+    return await service.ExcelAsync(lager, bare) is { } fil
+        ? Results.File(fil, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Lagerliste {DateTime.Now:dd.MM.yyyy}.xlsx")
+        : Results.Text("Ingen varer på lager i dette utvalget.", "text/plain; charset=utf-8");
+}).RequireAuthorization(p => p.RequireRole("Admin", "Prosjektleder"));
+
 // Etiketter for valgte varer i komponentregisteret (som "Lag etikett" i Tripletex).
 app.MapGet("/komponenter/etiketter/pdf", async (HttpContext context, EtikettPdfService service) =>
 {

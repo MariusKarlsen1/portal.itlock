@@ -19,9 +19,10 @@
 @* Varene på arbeidsordren i montørappen, med bilde av hver vare til venstre.
    - Varene på ordren hakes av når de er tatt ut, eller skannes. Lagringen
      følger samme regler som varelisten i portalen (ArbeidsordreSkjema):
-     det som tas ut trekkes fra lageret, og reservasjonene oppdateres.
+     varene står som reservert til ordren er fakturert, og trekkes da.
    - «Legg til vare» tar ut andre varer fra bilen eller hovedlageret. De
-     trekkes fra lageret med en gang og føres på ordren (PlukkService.BruktAsync).
+     føres på ordren. Fra bilen trekkes de med en gang, fra hovedlageret
+     blir de reservert til ordren (PlukkService.BruktAsync).
    - Trykk på en vare for å legge den tilbake på lager hvis den ikke ble brukt.
    - Er kameraet blokkert, kan man ta bilde av strekkoden med telefonens
      vanlige kamera eller skrive inn varenummeret. *@
@@ -156,7 +157,7 @@
         }
         @if (_rader.Count > 0)
         {
-            <p class="mpr-hint">@(_kanPlukke ? "Det du tar ut trekkes fra lageret og føres på ordren. Ble noe ikke brukt? Trykk på varen og velg «Legg tilbake»." : "Du har ikke tilgang til å ta ut varer.")</p>
+            <p class="mpr-hint">@(_kanPlukke ? "Det du tar ut føres på ordren. Ble noe ikke brukt? Trykk på varen og velg «Legg tilbake»." : "Du har ikke tilgang til å ta ut varer.")</p>
         }
     }
     else
@@ -713,7 +714,7 @@
         return string.Join(" · ", deler);
     }
 
-    // Som SikreVarerAsync i ArbeidsordreSkjema: forbruket først, så reservasjonene.
+    // Som SikreVarerAsync i ArbeidsordreSkjema.
     private async Task SikreLagerAsync()
     {
         if (!_harLager)
@@ -788,7 +789,11 @@
             await PlukkBestilling.EndrePlukketAsync(Db, _ordre?.ProsjektId, r.Component?.Id, (plukket ? r.Antall : 0) - for_);
             if (plukket)
             {
-                await TrekkUtUtenReservasjonAsync(r.Component, r.Antall);
+                // Plukket vare er reservert til ordren, også når reservasjonen ellers er manuell.
+                if (_harLager && !_reserverAuto && r.Component is { } pc)
+                {
+                    await ResSvc.ReserverArbeidsordreAsync(Id, pc.Id, _brukerNavn);
+                }
             }
 
             await LastAsync();
@@ -797,26 +802,6 @@
         {
             _lagrer = false;
         }
-    }
-
-    // Uten automatisk reservasjon trekkes en plukket vare som ikke er
-    // reservert, rett fra hovedlageret (samme regel som i portalen).
-    private async Task TrekkUtUtenReservasjonAsync(Component? c, int antall)
-    {
-        if (!_harLager || _reserverAuto || c is not { ILagerstyring: true } || _res.ContainsKey(c.Id))
-        {
-            return;
-        }
-
-        var ant = Math.Min(antall, _ledig.GetValueOrDefault(c.Id));
-        if (ant <= 0)
-        {
-            return;
-        }
-
-        await LagerSvc.RegistrerAsync(c.Id, _hovedId, -ant, LagerBevegelseType.Forbruk, $"Plukket på {_ordre!.Tittel}",
-            _brukerId, _brukerNavn, prosjektId: _ordre.ProsjektId, arbeidsordreId: Id);
-        _ledig[c.Id] = _ledig.GetValueOrDefault(c.Id) - ant;
     }
 
     // ---------- Legg tilbake ----------
@@ -888,7 +873,13 @@
                         .SumAsync(b => (int?)b.Antall) ?? 0);
                     var fraLager = await Db.ArbeidsordreVarer.Where(x => x.ArbeidsordreId == Id && x.ComponentId == c.Id && x.FraLagerId != null)
                         .SumAsync(x => (int?)x.Antall) ?? 0;
-                    antall = Math.Min(r.Antall, forbrukt - fraLager);
+                    antall = Math.Clamp(forbrukt - fraLager, 0, r.Antall);
+                    if (antall < r.Antall && tilBil && c.ILagerstyring && _res.GetValueOrDefault(c.Id) is var satt and > 0)
+                    {
+                        // Varen er reservert, ikke trukket: den flyttes til bilen.
+                        var flytt = Math.Min(r.Antall - antall, satt);
+                        await LagerSvc.FlyttAsync(c.Id, _hovedId, tilLager, flytt, $"Ikke brukt på {_ordre!.Tittel}", _brukerId, _brukerNavn);
+                    }
                     if (antall > 0)
                     {
                         await LagerSvc.RegistrerAsync(c.Id, tilLager, antall, LagerBevegelseType.Forbruk, $"Lagt tilbake i {tilNavn} fra {_ordre.Tittel}",
@@ -1071,7 +1062,7 @@
                 await Db.SaveChangesAsync();
             }
 
-            _melding = $"{antall} stk {c.Navn} er lagt på ordren{(_harLager ? (fraBil ? " og trukket fra bilen" : " og trukket fra hovedlageret") : "")}.";
+            _melding = $"{antall} stk {c.Navn} er lagt på ordren{(_harLager ? (fraBil ? " og trukket fra bilen" : " og reservert på hovedlageret") : "")}.";
             _leggTil = false;
             await LastAsync();
         }

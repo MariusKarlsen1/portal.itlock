@@ -170,4 +170,12 @@ public class LagerInnstillinger
     // På: varene på en arbeidsordre settes av på lageret med en gang.
     // Av: de reserveres med «Reserver»-knappen på arbeidsordren.
     public bool ReserverAutomatisk { get; set; } = true;
+
+    // På: antall kan telles og rettes i mobilappen. Av (standard): antallet på
+    // lageret kan bare endres i portalen.
+    public bool RegistrerIApp { get; set; }
+
+    // Fra da varene på en ordre står som reservert til ordren er fakturert.
+    // Varer som ble plukket før dette, er alt trukket fra lageret.
+    public DateTime? ReservertTilFakturertFra { get; set; }
 }

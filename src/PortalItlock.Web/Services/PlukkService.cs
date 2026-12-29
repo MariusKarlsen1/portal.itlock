@@ -9,13 +9,15 @@ namespace PortalItlock.Web.Services;
 //  - Plukk: reserverte varer flyttes fra hovedlageret til montørens bil eller
 //    prosjektlageret (fortsatt bedriftens lagerverdi og fortsatt reservert
 //    til jobben), eller føres rett som forbruk.
-//  - Forbruk: når en dør merkes ferdig montert (eller varen på døren
-//    montert), når en arbeidsordre ferdigmeldes, eller når montøren
-//    registrerer «Brukt» i Min bil. SynkForbrukAsync kjøres i bakgrunnen og
-//    når lagersidene åpnes, så det skjer uten at noen må huske det.
+//  - Forbruk: når arbeidsordren er fakturert, eller når montøren registrerer
+//    «Brukt» fra bilen sin. Fram til da står varene som reservert til ordren,
+//    også når de er plukket. SynkForbrukAsync kjøres i bakgrunnen og når
+//    lagersidene åpnes, så det skjer uten at noen må huske det.
 //  - Påfyll: hver bil kan ha standardbeholdning per vare (VareLagerplass.Minimum).
 public class PlukkService(ApplicationDbContext db, LagerService lager)
 {
+    private readonly ReservasjonService reservasjon = new(db, lager);
+
     private static readonly ArbeidsordreStatus[] FerdigeArbeidsordre = [ArbeidsordreStatus.Ferdig, ArbeidsordreStatus.Fakturert];
 
     // ---------- Plukk ----------
@@ -79,13 +81,19 @@ public class PlukkService(ApplicationDbContext db, LagerService lager)
         if (fraPlukket > 0)
         {
             await lager.RegistrerAsync(r.ComponentId, r.PlukketLagerId ?? r.LagerId, -fraPlukket, LagerBevegelseType.Forbruk, tekst,
-                brukerId, brukerNavn, prosjektId: r.ProsjektId, arbeidsordreId: r.ArbeidsordreId);
+                brukerId, brukerNavn, prosjektId: r.ProsjektId ?? r.Arbeidsordre?.ProsjektId, arbeidsordreId: r.ArbeidsordreId);
         }
 
-        if (antall - fraPlukket > 0)
+        // Med flere hovedlagre (f.eks. to avdelinger) tas varen der den ligger.
+        var rest = antall - fraPlukket;
+        var hoved = rest == 0 ? [] : await db.Lagre.AsNoTracking().Where(l => l.Aktiv && l.Type == LagerType.Hovedlager && l.Id != r.LagerId)
+            .OrderBy(l => l.Id).Select(l => l.Id).ToListAsync();
+        foreach (var lagerId in hoved.Prepend(r.LagerId))
         {
-            await lager.RegistrerAsync(r.ComponentId, r.LagerId, -(antall - fraPlukket), LagerBevegelseType.Forbruk, tekst,
-                brukerId, brukerNavn, prosjektId: r.ProsjektId, arbeidsordreId: r.ArbeidsordreId);
+            var ta = lagerId == hoved.LastOrDefault(r.LagerId) ? rest : Math.Clamp(await lager.AntallAsync(r.ComponentId, lagerId), 0, rest);
+            await lager.RegistrerAsync(r.ComponentId, lagerId, -ta, LagerBevegelseType.Forbruk, tekst,
+                brukerId, brukerNavn, prosjektId: r.ProsjektId ?? r.Arbeidsordre?.ProsjektId, arbeidsordreId: r.ArbeidsordreId);
+            rest -= ta;
         }
 
         r.Plukket -= fraPlukket;
@@ -93,87 +101,108 @@ public class PlukkService(ApplicationDbContext db, LagerService lager)
         r.SistEndret = DateTime.Now;
     }
 
-    // Fører forbruk for det som er montert / brukt siden varen ble reservert.
-    // Telles mot det som allerede er ført som forbruk på samme prosjekt eller
-    // arbeidsordre, så ingenting trekkes to ganger (heller ikke når montøren
-    // har registrert «Brukt» fra bilen først). Returnerer antall stk ført.
-    // arbeidsordreId: bare reservasjonene til den arbeidsordren (brukes når
-    // noe hakes av som plukket på ordren, så lageret oppdateres med en gang).
+    // Trekker varene på fakturerte ordre fra lageret, én gang per ordre
+    // (LagerTrukketDato). Det som er reservert trekkes, og det som mangler
+    // reservasjon tas fra det som er ledig. Finnes ikke varen på lageret, trekkes
+    // den ikke, så antallet blir aldri mindre enn 0. Returnerer antall stk ført.
     public async Task<int> SynkForbrukAsync(int? arbeidsordreId = null)
     {
-        var reservasjoner = await db.LagerReservasjoner.Include(r => r.Arbeidsordre)
-            .Where(r => arbeidsordreId == null || r.ArbeidsordreId == arbeidsordreId).ToListAsync();
+        // Åpnet igjen etter fakturering: varene som kommer til, trekkes neste gang.
+        await db.Arbeidsordre
+            .Where(a => a.LagerTrukketDato != null && a.Status != ArbeidsordreStatus.Ferdig && a.Status != ArbeidsordreStatus.Fakturert)
+            .Where(a => arbeidsordreId == null || a.Id == arbeidsordreId)
+            .ExecuteUpdateAsync(u => u.SetProperty(a => a.LagerTrukketDato, (DateTime?)null));
+
+        var totalt = 0;
+        var fakturerte = await db.Arbeidsordre.AsNoTracking()
+            .Where(a => a.Status == ArbeidsordreStatus.Fakturert && a.LagerTrukketDato == null)
+            .Where(a => arbeidsordreId == null || a.Id == arbeidsordreId)
+            .Select(a => new { a.Id, a.Tittel }).ToListAsync();
+        foreach (var ao in fakturerte)
+        {
+            await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync() : null;
+            // Den som setter datoen først, trekker varene. Da skjer det ikke to ganger
+            // når siden og bakgrunnsjobben kjører samtidig.
+            var min = await db.Arbeidsordre.Where(a => a.Id == ao.Id && a.LagerTrukketDato == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(a => a.LagerTrukketDato, (DateTime?)DateTime.Now));
+            if (min == 1)
+            {
+                var behov = (await reservasjon.OrdreBehovAsync(db.Arbeidsordre.Where(a => a.Id == ao.Id)))[ao.Id];
+                await reservasjon.ReserverTilOrdreAsync(ao.Id, behov, null);
+                totalt += await TrekkReservasjonerAsync(ao.Id, $"Fakturert: {ao.Tittel}");
+            }
+
+            if (tx is not null)
+            {
+                await tx.CommitAsync();
+            }
+        }
+
+        // Ordre som var ferdigmeldt før regelen kom, men ikke rakk å bli trukket.
+        var gamle = await db.LagerReservasjoner.AsNoTracking()
+            .Where(r => r.ArbeidsordreId != null && r.Arbeidsordre!.LagerTrukketDato != null && FerdigeArbeidsordre.Contains(r.Arbeidsordre.Status))
+            .Where(r => arbeidsordreId == null || r.ArbeidsordreId == arbeidsordreId)
+            .Select(r => new { Id = r.ArbeidsordreId!.Value, r.Arbeidsordre!.Tittel }).Distinct().ToListAsync();
+        foreach (var ao in gamle)
+        {
+            totalt += await TrekkReservasjonerAsync(ao.Id, $"Brukt på {ao.Tittel} (ferdigmeldt)");
+        }
+
+        if (arbeidsordreId is null)
+        {
+            totalt += await AvsluttedeProsjekterAsync();
+        }
+
+        return totalt;
+    }
+
+    private async Task<int> TrekkReservasjonerAsync(int arbeidsordreId, string tekst)
+    {
+        var antall = 0;
+        foreach (var r in await db.LagerReservasjoner.Include(r => r.Arbeidsordre).Where(r => r.ArbeidsordreId == arbeidsordreId).ToListAsync())
+        {
+            antall += r.Antall;
+            await ForbrukFraReservasjonAsync(r, r.Antall, tekst, null, null);
+            db.LagerReservasjoner.Remove(r);
+        }
+
+        await db.SaveChangesAsync();
+        return antall;
+    }
+
+    // Avsluttet prosjekt: varer som er montert uten å ligge på noen ordre, trekkes.
+    // Resten av det som er reservert til dørene, blir ledig igjen.
+    private async Task<int> AvsluttedeProsjekterAsync()
+    {
+        var reservasjoner = await db.LagerReservasjoner.Include(r => r.Prosjekt)
+            .Where(r => r.ProsjektId != null && r.Prosjekt!.Status == ProsjektStatus.Avsluttet).ToListAsync();
         if (reservasjoner.Count == 0)
         {
             return 0;
         }
 
-        var forbrukt = (await db.LagerBevegelser.AsNoTracking()
-                .Where(b => b.Type == LagerBevegelseType.Forbruk && (b.ProsjektId != null || b.ArbeidsordreId != null))
-                .Where(b => arbeidsordreId == null || b.ArbeidsordreId == arbeidsordreId)
-                .Select(b => new { b.ProsjektId, b.ArbeidsordreId, b.ComponentId, b.Antall, b.Tidspunkt }).ToListAsync());
-
+        var paOrdre = await reservasjon.PaOrdreAsync(reservasjoner.Select(r => r.ProsjektId!.Value).Distinct().ToList());
         var totalt = 0;
         foreach (var r in reservasjoner)
         {
-            int montert;
-            string tekst;
-            if (r.ProsjektId is { } p)
-            {
-                var fra = r.Opprettet;
-                montert = await db.DorKomponenter.AsNoTracking()
-                    .Where(k => k.Dor!.ProsjektId == p && k.ComponentId == r.ComponentId && k.LevertAv == LevertAv.F && !k.ErOpsjon)
-                    .Where(k => (k.Montert && k.MontertDato >= fra) || (k.Dor!.Status == MontasjeStatus.FerdigMontert && k.Dor!.MontertDato >= fra))
-                    .SumAsync(k => (int?)k.Antall) ?? 0;
-                tekst = "Montert (dør ferdigmeldt)";
-            }
-            else if (r.Arbeidsordre is { } ao && FerdigeArbeidsordre.Contains(ao.Status))
-            {
-                // Ferdigmeldt arbeidsordre: alt som er reservert er brukt.
-                var brukt = r.Antall;
-                await ForbrukFraReservasjonAsync(r, brukt, $"Brukt på {ao.Tittel} (ferdigmeldt)", null, null);
-                totalt += brukt;
-                r.Venter = 0;
-                db.LagerReservasjoner.Remove(r);
-                continue;
-            }
-            else
-            {
-                var fra = r.Opprettet;
-                montert = await db.ArbeidsordreVarer.AsNoTracking()
-                    .Where(v => v.ArbeidsordreId == r.ArbeidsordreId && v.ComponentId == r.ComponentId && v.Plukket && v.PlukketDato >= fra)
-                    .SumAsync(v => (int?)v.Antall) ?? 0;
-                // Varene fra tilbudet som er hakt av som plukket på arbeidsordren.
-                var tilbudIder = r.ArbeidsordreId is { } aoId
-                    ? await ArbeidsordreTilbudHelper.TilbudIderAsync(db, aoId, r.Arbeidsordre?.TilbudId)
-                    : [];
-                montert += tilbudIder.Count == 0 ? 0 : await db.TilbudLinjer.AsNoTracking()
-                    .Where(l => tilbudIder.Contains(l.TilbudId) && l.ComponentId == r.ComponentId && l.Plukket && l.PlukketDato >= fra)
-                    .SumAsync(l => (int?)l.Antall) ?? 0;
-                tekst = "Plukket på arbeidsordren";
-            }
-
-            var alleredeFort = -forbrukt
-                .Where(b => b.ComponentId == r.ComponentId && b.Tidspunkt >= r.Opprettet
-                    && (r.ProsjektId is { } pid ? b.ProsjektId == pid : b.ArbeidsordreId == r.ArbeidsordreId))
-                .Sum(b => b.Antall);
-            var nytt = Math.Min(montert - alleredeFort, r.Antall);
-            if (nytt <= 0)
-            {
-                continue;
-            }
-
-            await ForbrukFraReservasjonAsync(r, nytt, tekst, null, null);
-            totalt += nytt;
-            if (r.Antall == 0 && r.Venter == 0)
-            {
-                db.LagerReservasjoner.Remove(r);
-            }
+            var montert = await db.DorKomponenter.AsNoTracking()
+                .Where(k => k.Dor!.ProsjektId == r.ProsjektId && k.ComponentId == r.ComponentId && k.LevertAv == LevertAv.F && !k.ErOpsjon)
+                .Where(k => (k.Montert && k.MontertDato >= r.Opprettet) || (k.Dor!.Status == MontasjeStatus.FerdigMontert && k.Dor!.MontertDato >= r.Opprettet))
+                .SumAsync(k => (int?)k.Antall) ?? 0;
+            var antall = Math.Clamp(montert - paOrdre.GetValueOrDefault((r.ProsjektId!.Value, r.ComponentId)), 0, r.Antall);
+            await ForbrukFraReservasjonAsync(r, antall, $"Montert på {r.Prosjekt!.Navn} (avsluttet)", null, null);
+            totalt += antall;
+            db.LagerReservasjoner.Remove(r);
         }
 
         await db.SaveChangesAsync();
         return totalt;
     }
+
+    // Tatt fra hovedlageret til en ordre som ikke er fakturert: varen blir
+    // reservert til ordren, og trekkes ikke fra lageret før den er fakturert.
+    private async Task<bool> ReserveresAsync(int lagerId) =>
+        await db.Lagre.AsNoTracking().AnyAsync(l => l.Id == lagerId && l.Type == LagerType.Hovedlager);
 
     // Montøren registrerer at varer fra bilen er brukt. Er det valgt en
     // arbeidsordre som ikke er ferdig, legges varen også på arbeidsordren
@@ -209,8 +238,11 @@ public class PlukkService(ApplicationDbContext db, LagerService lager)
             }
         }
 
-        await lager.RegistrerAsync(componentId, bilLagerId, -antall, LagerBevegelseType.Forbruk, tekst, brukerId, brukerNavn,
-            prosjektId: prosjektId, arbeidsordreId: arbeidsordreId);
+        if (ao is null || FerdigeArbeidsordre.Contains(ao.Status) || !await ReserveresAsync(bilLagerId))
+        {
+            await lager.RegistrerAsync(componentId, bilLagerId, -antall, LagerBevegelseType.Forbruk, tekst, brukerId, brukerNavn,
+                prosjektId: prosjektId, arbeidsordreId: arbeidsordreId);
+        }
 
         ArbeidsordreVare? aoVare = null;
         if (ao is not null && !FerdigeArbeidsordre.Contains(ao.Status))
@@ -252,6 +284,12 @@ public class PlukkService(ApplicationDbContext db, LagerService lager)
         if (v is not { FraLagerId: { } lagerId, ComponentId: { } componentId })
         {
             return;
+        }
+
+        var fra = await db.LagerInnstillinger.AsNoTracking().Select(i => i.ReservertTilFakturertFra).FirstOrDefaultAsync();
+        if (await ReserveresAsync(lagerId) && (fra is null || v.LagtTilDato >= fra))
+        {
+            return; // reservasjonen følger antallet på ordren
         }
 
         var lagerNavn = (await db.Lagre.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lagerId))?.Navn ?? "lageret";

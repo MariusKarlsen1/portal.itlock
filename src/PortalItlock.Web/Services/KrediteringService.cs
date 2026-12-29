@@ -92,6 +92,11 @@ public class KrediteringService(ApplicationDbContext db, LagerService lager)
 
     public async Task<Grunnlag?> HentAsync(int ordreId, bool harLager, TripletexService? tripletex, CancellationToken ct = default)
     {
+        if (harLager)
+        {
+            // Varene må være trukket fra lageret før de kan legges tilbake.
+            await new PlukkService(db, lager).SynkForbrukAsync(ordreId);
+        }
         var ordre = await OrdreAsync(ordreId);
         return ordre is null ? null : await ByggAsync(ordre, harLager, tripletex, ct);
     }

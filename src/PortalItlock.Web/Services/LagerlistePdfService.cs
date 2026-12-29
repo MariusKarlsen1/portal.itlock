@@ -1,4 +1,5 @@
 using System.Globalization;
+using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using PortalItlock.Web.Data;
 using PortalItlock.Web.Models;
@@ -10,9 +11,12 @@ namespace PortalItlock.Web.Services;
 
 // Lagerliste som PDF (lagerliste-pdf-forslag.html, nr. 8): hvert lager og hver bil for seg
 // med egen sum, og alt lagt sammen nederst. Prisen er varens nettopris eks. mva.
+// Varer som er reservert til en ordre, står i en egen gruppe og ikke på lageret.
+// ExcelAsync gir det samme som én tabell med filter.
 public class LagerlistePdfService(ApplicationDbContext db, LagerService lagerSvc, PdfLogo logo, ITenantContext tenantContext)
 {
-    public sealed record Linje(Component Vare, int Antall)
+    // Til: ordren eller prosjektet varen er reservert til (bare i gruppen «Reservert»).
+    public sealed record Linje(Component Vare, int Antall, string? Til = null)
     {
         public decimal? Netto => Vare.PrisNetto;
         public decimal Sum => Antall * (Netto ?? 0m);
@@ -23,22 +27,133 @@ public class LagerlistePdfService(ApplicationDbContext db, LagerService lagerSvc
         public decimal Sum => Linjer.Sum(l => l.Sum);
     }
 
+    private readonly ReservasjonService reservasjon = new(db, lagerSvc);
     private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
 
     /// Varene som ligger på hvert lager. Varer og lagre uten beholdning er ikke med.
     public async Task<List<Gruppe>> HentAsync(int? lagerId = null, IReadOnlyCollection<int>? bareVarer = null)
     {
         var varer = await db.Components.AsNoTracking().Where(c => c.ILagerstyring && c.Aktiv).ToDictionaryAsync(c => c.Id);
+        var reservert = await reservasjon.ReservertPerLagerAsync();
         var beholdning = (await lagerSvc.BeholdningAsync(lagerId: lagerId))
             .Where(b => b.Antall != 0 && varer.ContainsKey(b.ComponentId) && (bareVarer is null || bareVarer.Contains(b.ComponentId)))
+            .Select(b => b with { Antall = b.Antall - reservert.GetValueOrDefault((b.ComponentId, b.LagerId)) })
+            .Where(b => b.Antall != 0)
             .ToLookup(b => b.LagerId);
         var lagre = await db.Lagre.AsNoTracking().Where(l => lagerId == null || l.Id == lagerId).ToListAsync();
-        return lagre.Where(l => beholdning[l.Id].Any())
+        var grupper = lagre.Where(l => beholdning[l.Id].Any())
             .OrderBy(l => l.Type switch { LagerType.Hovedlager => 0, LagerType.Prosjektlager => 1, _ => 2 })
             .ThenBy(l => l.Navn, StringComparer.Create(Kultur, true))
             .Select(l => new Gruppe(l, beholdning[l.Id].Select(b => new Linje(varer[b.ComponentId], b.Antall))
                 .OrderBy(x => x.Vare.Navn, StringComparer.Create(Kultur, true)).ToList()))
             .ToList();
+        if (lagerId is null && await ReservertAsync(varer, bareVarer) is { Count: > 0 } linjer)
+        {
+            grupper.Add(new Gruppe(new Lager { Navn = "Reservert til ordre", Type = LagerType.Hovedlager }, linjer));
+        }
+
+        return grupper;
+    }
+
+    private async Task<List<Linje>> ReservertAsync(Dictionary<int, Component> varer, IReadOnlyCollection<int>? bareVarer) =>
+        (await db.LagerReservasjoner.AsNoTracking().Include(r => r.Arbeidsordre).Include(r => r.Prosjekt).Where(r => r.Antall > r.Plukket).ToListAsync())
+            .Where(r => varer.ContainsKey(r.ComponentId) && (bareVarer is null || bareVarer.Contains(r.ComponentId)))
+            .Select(r => new Linje(varer[r.ComponentId], r.Antall - r.Plukket,
+                r.Arbeidsordre is { } a ? $"{a.Nr} {a.Tittel}" : r.Prosjekt?.Navn))
+            .OrderBy(l => l.Til, StringComparer.Create(Kultur, true)).ThenBy(l => l.Vare.Navn, StringComparer.Create(Kultur, true)).ToList();
+
+    // Én rad per vare per lager, så det kan filtreres og sorteres på alle kolonnene.
+    // Summen øverst følger filteret.
+    public async Task<byte[]?> ExcelAsync(int? lagerId = null, IReadOnlyCollection<int>? bareVarer = null)
+    {
+        var grupper = await HentAsync(lagerId, bareVarer);
+        if (grupper.Count == 0)
+        {
+            return null;
+        }
+
+        var plasser = (await db.VareLagerplasser.AsNoTracking().ToListAsync()).ToDictionary(p => (p.ComponentId, p.LagerId), p => p.Hylle);
+        var typer = await db.ComponentTypes.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Navn);
+        var rader = grupper.SelectMany(g => g.Linjer.Select(l => (g.Lager, Linje: l))).ToList();
+
+        using var bok = new XLWorkbook();
+        var ark = bok.AddWorksheet("Lagerliste");
+        ark.Style.Font.FontName = "Arial";
+        ark.Style.Font.FontSize = 10;
+        ark.Cell(1, 1).SetValue("Lagerliste").Style.Font.SetBold().Font.SetFontSize(14);
+        ark.Cell(2, 1).SetValue($"{(grupper.Count == 1 && lagerId is not null ? grupper[0].Lager.Navn : "Alle lagre")} · per {DateTime.Now:dd.MM.yyyy} · nettopriser uten mva.")
+            .Style.Font.SetFontColor(XLColor.FromHtml("#6B7385"));
+
+        const int hode = 5;
+        string[] titler = ["Lager", "Leverandør", "Produsent", "Komponenttype", "Varenr.", "Varenavn", "EAN", "Hylle", "Antall", "Netto", "Sum", "Reservert til"];
+        const int antallKol = 9, nettoKol = 10, sumKol = 11;
+        var siste = hode + rader.Count;
+        for (var k = 0; k < titler.Length; k++)
+        {
+            ark.Cell(hode, k + 1).SetValue(titler[k]);
+        }
+
+        for (var i = 0; i < rader.Count; i++)
+        {
+            var (lager, l) = rader[i];
+            var v = l.Vare;
+            var r = hode + 1 + i;
+            string?[] tekster =
+            [
+                lager.Navn, v.Leverandor, v.Produsent, v.ComponentTypeId is { } t ? typer.GetValueOrDefault(t) : null, v.Produktkode,
+                string.IsNullOrWhiteSpace(v.Navn2) ? v.Navn : $"{v.Navn} {v.Navn2}", v.Gtin, plasser.GetValueOrDefault((v.Id, lager.Id))
+            ];
+            for (var k = 0; k < tekster.Length; k++)
+            {
+                if (!string.IsNullOrWhiteSpace(tekster[k]))
+                {
+                    ark.Cell(r, k + 1).SetValue(tekster[k]);
+                }
+            }
+
+            ark.Cell(r, antallKol).SetValue(l.Antall);
+            if (l.Netto is { } netto)
+            {
+                ark.Cell(r, nettoKol).SetValue(netto);
+            }
+
+            ark.Cell(r, sumKol).SetFormulaA1($"I{r}*J{r}");
+            if (l.Til is not null)
+            {
+                ark.Cell(r, titler.Length).SetValue(l.Til);
+            }
+        }
+
+        // 109: teller bare radene som vises.
+        ark.Cell(3, antallKol - 1).SetValue("Sum");
+        ark.Cell(3, antallKol).SetFormulaA1($"SUBTOTAL(109,I{hode + 1}:I{siste})");
+        ark.Cell(3, sumKol).SetFormulaA1($"SUBTOTAL(109,K{hode + 1}:K{siste})");
+        ark.Range(3, antallKol - 1, 3, sumKol).Style.Font.SetBold();
+        ark.Column(antallKol).Style.NumberFormat.Format = "#,##0";
+        ark.Columns(nettoKol, sumKol).Style.NumberFormat.Format = "#,##0.00";
+
+        ark.Range(hode, 1, hode, titler.Length).Style.Font.SetBold().Fill.SetBackgroundColor(XLColor.FromHtml("#E9ECF0"))
+            .Border.SetBottomBorder(XLBorderStyleValues.Thin);
+        ark.Range(hode, antallKol, hode, sumKol).Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Right);
+        var tabell = ark.Range(hode, 1, siste, titler.Length);
+        tabell.Style.Border.SetInsideBorder(XLBorderStyleValues.Hair);
+        tabell.SetAutoFilter();
+        double[] bredder = [20, 22, 18, 20, 18, 44, 17, 12, 11, 12, 14, 34];
+        for (var k = 0; k < bredder.Length; k++)
+        {
+            ark.Column(k + 1).Width = bredder[k];
+        }
+
+        ark.SheetView.Freeze(hode, 0);
+        ark.PageSetup.PageOrientation = XLPageOrientation.Landscape;
+        ark.PageSetup.PaperSize = XLPaperSize.A4Paper;
+        ark.PageSetup.FitToPages(1, 0);
+        ark.PageSetup.SetRowsToRepeatAtTop(hode, hode);
+
+        bok.RecalculateAllFormulas();
+        using var ut = new MemoryStream();
+        bok.SaveAs(ut);
+        return ut.ToArray();
     }
 
     public async Task<byte[]?> GenerateAsync(bool medBilde, int? lagerId = null, IReadOnlyCollection<int>? bareVarer = null)
@@ -145,7 +260,11 @@ public class LagerlistePdfService(ApplicationDbContext db, LagerService lagerSvc
                 if (bilder.TryGetValue(v.Id, out var bilde)) celle.Image(bilde).FitArea();
             }
             ListePdfStil.RadTynn(t.Cell()).Text(v.Produktkode ?? "–").FontSize(8.5f).FontColor(ListePdfStil.Mut);
-            ListePdfStil.RadTynn(t.Cell()).Text(string.IsNullOrWhiteSpace(v.Navn2) ? v.Navn : $"{v.Navn} {v.Navn2}");
+            ListePdfStil.RadTynn(t.Cell()).Text(x =>
+            {
+                x.Span(string.IsNullOrWhiteSpace(v.Navn2) ? v.Navn : $"{v.Navn} {v.Navn2}");
+                if (l.Til is not null) x.Span($"  {l.Til}").FontSize(8).FontColor(ListePdfStil.Mut);
+            });
             ListePdfStil.RadTynn(t.Cell()).AlignRight().Text(l.Antall.ToString("N0", Kultur));
             ListePdfStil.RadTynn(t.Cell()).AlignRight().Text(l.Netto is { } n ? Kr(n) : "–");
             ListePdfStil.RadTynn(t.Cell()).AlignRight().Text(l.Netto is null ? "–" : Kr(l.Sum)).SemiBold();

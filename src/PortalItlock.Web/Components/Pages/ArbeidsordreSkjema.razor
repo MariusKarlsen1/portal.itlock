@@ -4470,7 +4470,8 @@ else if (_ordre is not null)
         _ordre!.Status = ArbeidsordreStatus.Fakturert;
         _ordre.FakturertDato = DateTime.Now;
         await Db.SaveChangesAsync();
-        _ferdigmeldtMelding = "Ordren er markert som fakturert.";
+        await SikreVarerAsync();
+        _ferdigmeldtMelding = "Ordren er markert som fakturert." + (_harLager ? " Varene er trukket fra lageret." : "");
     }
 
     private async Task BrukMalAsync(int malId)
@@ -5165,8 +5166,7 @@ else if (_ordre is not null)
             return;
         }
 
-        // Først forbruket for det som er plukket, så reservasjonene - ellers
-        // ville det plukkede blitt frigitt i stedet for trukket fra lageret.
+        // Er ordren fakturert, trekkes varene fra lageret. Ellers settes de av.
         await PlukkSvc.SynkForbrukAsync(Id);
         _reserverAuto = await ResSvc.ReserverAutomatiskAsync();
         await ResSvc.SikreArbeidsordreAsync(Id, _naverendeBruker?.Navn);
@@ -5665,8 +5665,8 @@ else if (_ordre is not null)
         return rader;
     }
 
-    // Teller og «Alt»: lagrer hvor mange som er plukket. Det som plukkes i tillegg
-    // trekkes fra lageret; tas det ned igjen, legges det ikke tilbake (som før).
+    // Teller og «Alt»: lagrer hvor mange som er plukket. Varene står som reservert
+    // til ordren er fakturert, og trekkes da fra lageret.
     private async Task EndrePlukket(DbRad r, int nytt)
     {
         if (!KanEndreOrdre || r.FraBil)
@@ -5701,7 +5701,11 @@ else if (_ordre is not null)
         await PlukkBestilling.EndrePlukketAsync(Db, _ordre?.ProsjektId, r.ComponentId, okning);
         if (okning > 0)
         {
-            await TrekkUtUtenReservasjonAsync(r.ComponentId, okning, r.Linje?.Component ?? r.Vare?.Component);
+            // Plukket vare er reservert til ordren, også når reservasjonen ellers er manuell.
+            if (_harLager && !_reserverAuto && r.ComponentId is not null)
+            {
+                await ResSvc.ReserverArbeidsordreAsync(Id, r.ComponentId, _naverendeBruker?.Navn);
+            }
             await SikreVarerAsync();
         }
     }
@@ -5721,24 +5725,4 @@ else if (_ordre is not null)
         await SikreVarerAsync();
     }
 
-    // Uten automatisk reservasjon: hakes en vare som ikke er reservert av som
-    // plukket, trekkes den rett fra hovedlageret (så langt det er nok der).
-    private async Task TrekkUtUtenReservasjonAsync(int? componentId, int antall, Component? c)
-    {
-        if (!_harLager || _reserverAuto || componentId is not { } cid || c is not { ILagerstyring: true } || _res.ContainsKey(cid))
-        {
-            return;
-        }
-
-        var ant = Math.Min(antall, _ledig.GetValueOrDefault(cid));
-        if (ant <= 0)
-        {
-            return;
-        }
-
-        var hoved = await LagerSvc.HovedlagerAsync();
-        await LagerSvc.RegistrerAsync(cid, hoved.Id, -ant, LagerBevegelseType.Forbruk, $"Plukket på {_ordre!.Tittel}",
-            _naverendeBrukerId, _naverendeBruker?.Navn, prosjektId: _ordre.ProsjektId, arbeidsordreId: Id);
-        _ledig[cid] = _ledig.GetValueOrDefault(cid) - ant;
-    }
 }

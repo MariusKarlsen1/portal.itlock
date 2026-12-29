@@ -62,6 +62,27 @@ public class LagerlistePdfTests : IDisposable
     }
 
     [Fact]
+    public async Task ExcelMedFilterOgReservert()
+    {
+        var ordre = new Arbeidsordre { Tittel = "Bytte lås" };
+        _las.Leverandor = "Testgrossisten";
+        _db.Add(ordre);
+        await _db.SaveChangesAsync();
+        _db.Add(new LagerReservasjon { ComponentId = _las.Id, LagerId = _hoved.Id, ArbeidsordreId = ordre.Id, Antall = 4 });
+        await _db.SaveChangesAsync();
+
+        using var bok = new ClosedXML.Excel.XLWorkbook(new MemoryStream((await Svc().ExcelAsync())!));
+        var ark = bok.Worksheet(1);
+        Assert.True(ark.AutoFilter.IsEnabled);
+        Assert.Equal("Leverandør", ark.Cell(5, 2).GetString());
+        Assert.Equal(("Hovedlager", "Testgrossisten", 6), (ark.Cell(6, 1).GetString(), ark.Cell(6, 2).GetString(), ark.Cell(6, 9).GetValue<int>()));
+        Assert.Equal(("Reservert til ordre", 4), (ark.Cell(9, 1).GetString(), ark.Cell(9, 9).GetValue<int>()));
+        Assert.Contains("Bytte lås", ark.Cell(9, 12).GetString());
+        Assert.Equal(4950m, ark.Cell(3, 11).GetValue<decimal>()); // 12 stk, også de reserverte
+        Assert.Null(await Svc().ExcelAsync(_mandal.Id));
+    }
+
+    [Fact]
     public async Task PdfMedOgUtenBilde()
     {
         using var bmp = new SKBitmap(400, 300);

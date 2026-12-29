@@ -76,7 +76,7 @@
                             }
                         </div>
                     }
-                    <p class="mb-hint">Varene trekkes automatisk når døren eller arbeidsordren ferdigmeldes. Bruker du noe til en annen jobb, trykk «Brukt».</p>
+                    <p class="mb-hint">Bruker du noe fra bilen, trykk «Brukt» og velg jobben. Da trekkes det fra bilen.</p>
                 </section>
             }
 
@@ -99,7 +99,10 @@
                             <span class="mb-antall @(v.Standard is { } st && v.Antall - v.TilJobber < st ? "lav" : "")">@v.Antall</span>
                             <span class="mb-knapper">
                                 <button type="button" class="mb-knapp @(_aapen == v.ComponentId && _handling == "brukt" ? "aktiv" : "")" @onclick="@(() => Apne(v, "brukt"))">Brukt</button>
-                                <button type="button" class="mb-knapp @(_aapen == v.ComponentId && _handling == "retur" ? "aktiv" : "")" @onclick="@(() => Apne(v, "retur"))">Retur</button>
+                                @if (_kanReturnere)
+                                {
+                                    <button type="button" class="mb-knapp @(_aapen == v.ComponentId && _handling == "retur" ? "aktiv" : "")" @onclick="@(() => Apne(v, "retur"))">Retur</button>
+                                }
                             </span>
                         </div>
                         @if (_aapen == v.ComponentId)
@@ -205,6 +208,9 @@
             || (v.Produktkode?.Contains(_sok, StringComparison.OrdinalIgnoreCase) ?? false) || v.Gtin == _sok.Trim())
         .ToList();
 
+    // Retur endrer antallet på hovedlageret: ledere, eller alle når det er tillatt i appen.
+    private bool _kanReturnere;
+
     protected override async Task OnInitializedAsync()
     {
         if (!await Tilleggsmoduler.HarAsync(TilleggsModuler.Lager))
@@ -214,11 +220,13 @@
         }
 
         var erLeder = false;
+        _kanReturnere = await ResSvc.RegistrerIAppAsync();
         if (AuthStateTask is not null)
         {
             var state = await AuthStateTask;
             _brukerNavn = state.User.Identity?.Name;
             erLeder = state.User.IsInRole("Admin") || state.User.IsInRole("Prosjektleder");
+            _kanReturnere |= erLeder;
             if (int.TryParse(state.User.FindFirst("BrukerId")?.Value, out var id))
             {
                 _brukerId = id;
@@ -340,7 +348,7 @@
             var hvor = aoId is { } x ? _arbeidsordre.FirstOrDefault(o => o.Id == x)?.Tittel : prosjektId is { } y ? _prosjekter.FirstOrDefault(o => o.Id == y)?.Navn : null;
             _melding = $"{_antall} × {v.Navn} registrert som brukt" + (hvor is null ? "." : $" på {hvor}.") + (aoId is not null ? " Varen er lagt på arbeidsordren." : "");
         }
-        else
+        else if (_kanReturnere)
         {
             await PlukkSvc.ReturAsync(v.ComponentId, _bilId, _returTil, _antall, _notat, _brukerId, _brukerNavn);
             _melding = $"{_antall} × {v.Navn} returnert til {_lagre.FirstOrDefault(l => l.Id == _returTil)?.Navn}.";

@@ -27,7 +27,7 @@ public class LagerRapportService(ApplicationDbContext db)
         var forbruk = await db.LagerBevegelser.AsNoTracking()
             .Where(b => b.Type == LagerBevegelseType.Forbruk && (b.ProsjektId != null || b.ArbeidsordreId != null))
             .Select(b => new { b.ProsjektId, b.ArbeidsordreId, b.Antall, b.KostPerStk, b.Tidspunkt }).ToListAsync();
-        var reservasjoner = await db.LagerReservasjoner.AsNoTracking().Include(r => r.Component)
+        var reservasjoner = await db.LagerReservasjoner.AsNoTracking().Include(r => r.Component).Include(r => r.Arbeidsordre)
             .Where(r => r.Antall > 0).ToListAsync();
 
         // Forbruk på en arbeidsordre som hører til et prosjekt, regnes på
@@ -35,7 +35,7 @@ public class LagerRapportService(ApplicationDbContext db)
         string Nokkel(int? prosjektId, int? arbeidsordreId) => prosjektId is { } p ? $"p{p}" : $"a{arbeidsordreId}";
 
         var nokler = forbruk.Select(f => Nokkel(f.ProsjektId, f.ArbeidsordreId))
-            .Concat(reservasjoner.Select(r => Nokkel(r.ProsjektId, r.ArbeidsordreId))).Distinct().ToList();
+            .Concat(reservasjoner.Select(r => Nokkel(r.ProsjektId ?? r.Arbeidsordre?.ProsjektId, r.ArbeidsordreId))).Distinct().ToList();
         var prosjektIder = nokler.Where(n => n[0] == 'p').Select(n => int.Parse(n[1..])).ToList();
         var aoIder = nokler.Where(n => n[0] == 'a').Select(n => int.Parse(n[1..])).ToList();
         var prosjekter = await db.Prosjekter.AsNoTracking().Include(p => p.Kunde).Where(p => prosjektIder.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
@@ -46,7 +46,7 @@ public class LagerRapportService(ApplicationDbContext db)
         {
             var id = int.Parse(n[1..]);
             var f = forbruk.Where(x => Nokkel(x.ProsjektId, x.ArbeidsordreId) == n).ToList();
-            var r = reservasjoner.Where(x => Nokkel(x.ProsjektId, x.ArbeidsordreId) == n).ToList();
+            var r = reservasjoner.Where(x => Nokkel(x.ProsjektId ?? x.Arbeidsordre?.ProsjektId, x.ArbeidsordreId) == n).ToList();
             decimal Kost(LagerReservasjon x) => x.Component is { } c ? LagerService.KostFor(c) : 0m;
 
             string navn, lenke;
