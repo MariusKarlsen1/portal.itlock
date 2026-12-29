@@ -117,6 +117,7 @@ builder.Services.AddScoped<TimeoversiktService>();
 builder.Services.AddScoped<FdvPdfService>();
 builder.Services.AddScoped<DorBeslagslistePdfService>();
 builder.Services.AddScoped<DorskjemaPdfService>();
+builder.Services.AddScoped<DorSkisser>();
 builder.Services.AddScoped<PrinsippskissePdf>();
 builder.Services.AddScoped<VareimportMal>();
 builder.Services.AddScoped<PlukklistePdfService>();
@@ -1661,7 +1662,7 @@ app.MapGet("/tilbud/{id:int}/tripletex-csv", async (int id, ApplicationDbContext
     return Results.File(data, "text/csv", filnavn);
 }).RequireAuthorization();
 
-app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetrinn, string? oppsett, HttpContext context, ApplicationDbContext db, DorBeslagslistePdfService beslagslisteService) =>
+app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetrinn, string? oppsett, string? skisser, HttpContext context, ApplicationDbContext db, DorBeslagslistePdfService beslagslisteService, DorSkisser dorSkisser) =>
 {
     var prosjekt = await db.Prosjekter.FindAsync(id);
     if (prosjekt is null)
@@ -1669,7 +1670,13 @@ app.MapGet("/prosjekt/{id:int}/beslagsliste/pdf", async (int id, string? byggetr
         return Results.NotFound();
     }
 
-    var pdf = await beslagslisteService.GenerateAsync(id, byggetrinn, oppsett == "tabell");
+    var tegnet = dorSkisser.Hent(skisser);
+    if (skisser is not null && tegnet is null)
+    {
+        return SkisserUtlopt();
+    }
+
+    var pdf = await beslagslisteService.GenerateAsync(id, byggetrinn, oppsett == "tabell", tegnet);
     if (pdf is null)
     {
         return Results.NotFound();
@@ -1709,6 +1716,10 @@ app.MapGet("/komponenter/importmal.xlsx", () =>
     Results.File(VareimportMal.Excel(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Mal for vareimport.xlsx"))
     .RequireAuthorization(ModulTildeling.KomponentPrisPolicy);
 
+// Skissene ligger bare i minnet en kort stund. Er de borte, sies det fra i stedet for å utelate dem.
+static IResult SkisserUtlopt() =>
+    Results.Text("Prinsippskissene er ikke lenger tilgjengelige. Lukk vinduet og trykk Generer på nytt.", "text/plain; charset=utf-8", statusCode: StatusCodes.Status410Gone);
+
 // Dørskjema: én dør per side, for hele prosjektet (valgfritt byggetrinn) eller én dør.
 static IResult DorskjemaFil(HttpContext context, byte[] pdf, string navn)
 {
@@ -1723,10 +1734,15 @@ static IResult DorskjemaFil(HttpContext context, byte[] pdf, string navn)
     return Results.File(pdf, "application/pdf");
 }
 
-app.MapGet("/prosjekt/{id:int}/dorskjema/pdf", async (int id, string? byggetrinn, HttpContext context, ApplicationDbContext db, DorskjemaPdfService service) =>
+app.MapGet("/prosjekt/{id:int}/dorskjema/pdf", async (int id, string? byggetrinn, string? skisser, HttpContext context, ApplicationDbContext db, DorskjemaPdfService service, DorSkisser dorSkisser) =>
 {
+    var tegnet = dorSkisser.Hent(skisser);
+    if (skisser is not null && tegnet is null)
+    {
+        return SkisserUtlopt();
+    }
     var prosjekt = await db.Prosjekter.FindAsync(id);
-    var pdf = prosjekt is null ? null : await service.GenerateAsync(id, $"{context.Request.Scheme}://{context.Request.Host}", byggetrinn);
+    var pdf = prosjekt is null ? null : await service.GenerateAsync(id, $"{context.Request.Scheme}://{context.Request.Host}", byggetrinn, skisser: tegnet);
     return pdf is null ? Results.NotFound() : DorskjemaFil(context, pdf, prosjekt!.Navn);
 }).RequireAuthorization();
 

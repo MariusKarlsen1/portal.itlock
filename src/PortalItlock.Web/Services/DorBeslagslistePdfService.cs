@@ -31,7 +31,7 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
 
     // tabell = true: én rad per dør og én kolonne per beslagstype (A3 liggende).
     // Ellers dørkort som før: ett kort per dør.
-    public async Task<byte[]?> GenerateAsync(int prosjektId, string? byggetrinn = null, bool tabell = false)
+    public async Task<byte[]?> GenerateAsync(int prosjektId, string? byggetrinn = null, bool tabell = false, DorSkisser.Samling? skisser = null)
     {
         var prosjekt = await db.Prosjekter.FindAsync(prosjektId);
         if (prosjekt is null)
@@ -73,7 +73,7 @@ public class DorBeslagslistePdfService(ApplicationDbContext db, PdfLogo pdfLogo,
                     {
                         var dor = dorer[i];
                         col.Item().PaddingTop(i == 0 ? 0 : 16).PreventPageBreak().Column(inner =>
-                            DorPdfSeksjoner.RenderDorKortF5(inner, dor, org.Aksent));
+                            DorPdfSeksjoner.RenderDorKortF5(inner, dor, org.Aksent, skisser?.Dorer.GetValueOrDefault(dor.Id), skisser?.Forklaring));
                     }
                 });
 

@@ -227,6 +227,72 @@ public class PlukkBestillingTests : IDisposable
         }
     }
 
+    // Tegner ingenting, men teller hvor mange skisser som blir bestilt.
+    private sealed class SkisseJs(string png) : Microsoft.JSInterop.IJSRuntime
+    {
+        public int Tegnet { get; private set; }
+
+        public ValueTask<T> InvokeAsync<T>(string navn, object?[]? args)
+        {
+            if (navn == "prinsippskisse.forklaringTilDokument")
+            {
+                return ValueTask.FromResult((T)(object)new List<DorSkisser.Forklaring> { new("Innfelt", png) });
+            }
+            var antall = ((IEnumerable<PrinsippskisseTegning>)args![0]!).Count();
+            Tegnet += antall;
+            return ValueTask.FromResult((T)(object)Enumerable.Repeat(new DorSkisser.Par(png, png), antall).ToList());
+        }
+
+        public ValueTask<T> InvokeAsync<T>(string navn, CancellationToken stopp, object?[]? args) => InvokeAsync<T>(navn, args);
+    }
+
+    [Fact]
+    public async Task PrinsippskisseKommerMedPaaValgteDorer()
+    {
+        QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+        var type = new ComponentType { Navn = "Låskasse 1" };
+        var laas = new Component { Navn = "Skisselås", Type = type, Overflate = "Rst" };
+        Dor Ny(string nr, bool medLaas)
+        {
+            var d = new Dor { Dornummer = nr, ProsjektId = _prosjekt.Id, DorTil = "Sluse", Notater = "Merk" };
+            d.Komponenter.Add(medLaas ? new DorKomponent { Component = laas, Antall = 1 } : new DorKomponent { ComponentId = _sylinder.Id, Antall = 1 });
+            _db.Dorer.Add(d);
+            return d;
+        }
+        var (a, b, uten) = (Ny("S-1", true), Ny("S-2", true), Ny("S-3", false));
+        await _db.SaveChangesAsync();
+
+        using var bilde = new SkiaSharp.SKBitmap(30, 60);
+        var js = new SkisseJs(Convert.ToBase64String(bilde.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100).ToArray()));
+        var minne = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        var skisser = new DorSkisser(_db, minne, new FastTenant(), js);
+
+        // Alle: like dører tegnes én gang, og døra uten beslag som kan tegnes får ingen.
+        var alle = skisser.Hent(await skisser.TegnAsync(_prosjekt.Id, null, null))!;
+        Assert.Equal(1, js.Tegnet);
+        Assert.True(alle.Dorer.ContainsKey(a.Id) && alle.Dorer.ContainsKey(b.Id));
+        Assert.False(alle.Dorer.ContainsKey(uten.Id));
+
+        // Valgte: bare den som er huket av. Ukjent nøkkel gir ingenting.
+        var nokkel = await skisser.TegnAsync(_prosjekt.Id, new HashSet<int> { b.Id }, null);
+        var valgte = skisser.Hent(nokkel)!;
+        Assert.Equal([b.Id], valgte.Dorer.Keys);
+        Assert.Null(skisser.Hent("finnes-ikke"));
+        Assert.Null(new DorSkisser(_db, minne, new AnnenTenant(), js).Hent(nokkel));
+
+        var webRoot = Directory.CreateTempSubdirectory().FullName;
+        File.WriteAllText(Path.Combine(webRoot, "itlock-logo.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"10\"/>");
+        var kort = await new DorBeslagslistePdfService(_db, new PdfLogo(new TestMiljo(webRoot)), new FastTenant()).GenerateAsync(_prosjekt.Id, skisser: valgte);
+        var skjema = await new DorskjemaPdfService(_db, new FastTenant()).GenerateAsync(_prosjekt.Id, "https://test.invalid", skisser: valgte);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(kort!, 0, 4));
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(skjema!, 0, 4));
+    }
+
+    private sealed class AnnenTenant : ITenantContext
+    {
+        public Tenant? Current { get; } = new() { Id = 987, Navn = "Annen", ConnectionString = "" };
+    }
+
     [Fact]
     public async Task ImportmalenGjenkjennesAvImportenOgKanSkrivesUt()
     {

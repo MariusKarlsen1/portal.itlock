@@ -19,7 +19,7 @@ public class DorskjemaPdfService(ApplicationDbContext db, ITenantContext tenantC
     private static readonly Color Lys = Color.FromHex("#9AA0A6");
     private static readonly Color Strek = Color.FromHex("#1E2329");
 
-    public async Task<byte[]?> GenerateAsync(int prosjektId, string baseUrl, string? byggetrinn = null, int? dorId = null)
+    public async Task<byte[]?> GenerateAsync(int prosjektId, string baseUrl, string? byggetrinn = null, int? dorId = null, DorSkisser.Samling? skisser = null)
     {
         var prosjekt = await db.Prosjekter.FindAsync(prosjektId);
         if (prosjekt is null)
@@ -44,11 +44,11 @@ public class DorskjemaPdfService(ApplicationDbContext db, ITenantContext tenantC
 
         var valg = await db.TilbudForsideOppsett.AsNoTracking().FirstOrDefaultAsync(o => o.Dokument == Dokument);
         var org = RapportProfil.Fra(tenantContext.Current, valg?.Farge);
-        return Lag(prosjekt.Navn, dorer, org, d => $"{baseUrl}/dor/{d.Id}");
+        return Lag(prosjekt.Navn, dorer, org, d => $"{baseUrl}/dor/{d.Id}", skisser);
     }
 
     // Brukes også av forhåndsvisningen under Maler, med en eksempeldør.
-    public static byte[] Lag(string prosjektnavn, List<Dor> dorer, RapportProfil org, Func<Dor, string?> lenke)
+    public static byte[] Lag(string prosjektnavn, List<Dor> dorer, RapportProfil org, Func<Dor, string?> lenke, DorSkisser.Samling? skisser = null)
     {
         var dato = DateTime.Now.ToString("dd.MM.yyyy");
         return Document.Create(doc =>
@@ -77,7 +77,7 @@ public class DorskjemaPdfService(ApplicationDbContext db, ITenantContext tenantC
                         {
                             col.Item().PageBreak();
                         }
-                        Dor(col, dorer[i], org, lenke(dorer[i]));
+                        Dor(col, dorer[i], lenke(dorer[i]), skisser);
                     }
                 });
                 ListePdfStil.Bunn(page, org, "Dørskjema");
@@ -85,7 +85,7 @@ public class DorskjemaPdfService(ApplicationDbContext db, ITenantContext tenantC
         }).GeneratePdf();
     }
 
-    private static void Dor(ColumnDescriptor col, Dor dor, RapportProfil org, string? lenke)
+    private static void Dor(ColumnDescriptor col, Dor dor, string? lenke, DorSkisser.Samling? skisser)
     {
         var funksjoner = string.Join(" · ", dor.Funksjoner.IFastRekkefolge().Select(f => f.Navn));
         var underlinje = string.Join(" · ", new[] { dor.DorTil, string.IsNullOrWhiteSpace(dor.Romnr) ? null : "rom " + dor.Romnr }
@@ -112,6 +112,30 @@ public class DorskjemaPdfService(ApplicationDbContext db, ITenantContext tenantC
             }
         });
 
+        // Med prinsippskisse: Døra, Beslag og Merknader til venstre, skissen i egen spalte til høyre.
+        if (skisser?.Dorer.GetValueOrDefault(dor.Id) is { } skisse)
+        {
+            col.Item().PaddingTop(16).Row(r =>
+            {
+                r.RelativeItem(1.75f).Column(c =>
+                {
+                    Overskrift(c, "Døra");
+                    Felter(c, DorFelter(dor), 92);
+                    c.Item().Height(16);
+                    Overskrift(c, "Beslag");
+                    Beslag(c, dor);
+                    Merknader(c, dor);
+                });
+                r.ConstantItem(24);
+                r.RelativeItem().Column(c =>
+                {
+                    Overskrift(c, "Prinsippskisse");
+                    DorSkisser.Spalte(c, skisse, skisser.Forklaring, 190);
+                });
+            });
+            return;
+        }
+
         col.Item().PaddingTop(16).Row(r =>
         {
             r.RelativeItem(1f).Column(c =>
@@ -127,7 +151,12 @@ public class DorskjemaPdfService(ApplicationDbContext db, ITenantContext tenantC
             });
         });
 
-        // MK1: merknadene som egen del under en tynn strek.
+        Merknader(col, dor);
+    }
+
+    // MK1: merknadene som egen del under en tynn strek.
+    private static void Merknader(ColumnDescriptor col, Dor dor)
+    {
         var merknader = new List<(string, string?)> { ("Merknad", dor.Notater), ("Info til montør", dor.MontorInfo) };
         if (merknader.Any(m => !string.IsNullOrWhiteSpace(m.Item2)))
         {

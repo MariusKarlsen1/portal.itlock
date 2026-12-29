@@ -252,7 +252,7 @@ public static class DorPdfSeksjoner
     private static readonly Color F5Mut = Color.FromHex("#6B7385");
     private static readonly Color F5Lys = Color.FromHex("#9AA0A6");
 
-    public static void RenderDorKortF5(ColumnDescriptor col, Dor dor, Color aksent)
+    public static void RenderDorKortF5(ColumnDescriptor col, Dor dor, Color aksent, DorSkisser.Skisse? skisse = null, IReadOnlyList<DorSkisser.Tegn>? forklaring = null)
     {
         var komponenter = dor.Komponenter.Where(k => k.Component is not null).OrderBy(k => k.Type?.Navn).ThenBy(k => k.Component!.Navn).ToList();
 
@@ -272,14 +272,35 @@ public static class DorPdfSeksjoner
                 });
             });
 
-            kort.Item().PaddingHorizontal(12).PaddingTop(10).PaddingBottom(12).Column(inner =>
+            // Med prinsippskisse: dørinfo og beslag til venstre, skissen i egen spalte til høyre.
+            var smal = skisse is not null;
+            var omraade = kort.Item().PaddingHorizontal(12).PaddingTop(10).PaddingBottom(12);
+            if (skisse is null)
+            {
+                omraade.Column(Innhold);
+            }
+            else
+            {
+                omraade.Row(rad =>
+                {
+                    rad.RelativeItem(1.9f).Column(Innhold);
+                    rad.ConstantItem(16);
+                    rad.RelativeItem().Column(c =>
+                    {
+                        F5Overskrift(c, "Prinsippskisse", aksent);
+                        DorSkisser.Spalte(c, skisse, forklaring ?? [], 178);
+                    });
+                });
+            }
+
+            void Innhold(ColumnDescriptor inner)
             {
                 F5Overskrift(inner, "Info om døren", aksent);
-                F5Info(inner, dor);
+                F5Info(inner, dor, smal ? 3 : 4);
 
                 inner.Item().PaddingTop(12);
                 F5Overskrift(inner, "Dørbeslag", aksent);
-                F5Beslag(inner, komponenter);
+                F5Beslag(inner, komponenter, smal);
 
                 if (!string.IsNullOrWhiteSpace(dor.Notater))
                 {
@@ -289,7 +310,7 @@ public static class DorPdfSeksjoner
                         m.Item().PaddingTop(2).Text(dor.Notater).FontSize(9);
                     });
                 }
-            });
+            }
         });
     }
 
@@ -299,7 +320,7 @@ public static class DorPdfSeksjoner
         col.Item().PaddingTop(3).PaddingBottom(6).Width(20).Height(2).CornerRadius(1).Background(aksent);
     }
 
-    private static void F5Info(ColumnDescriptor col, Dor dor)
+    private static void F5Info(ColumnDescriptor col, Dor dor, int kolonner)
     {
         var funksjoner = string.Join(", ", dor.Funksjoner.IFastRekkefolge()
             .Select(f => string.IsNullOrWhiteSpace(f.Forkortelse) ? f.Navn : $"{f.Forkortelse} {f.Navn}"));
@@ -328,10 +349,10 @@ public static class DorPdfSeksjoner
         {
             table.ColumnsDefinition(c =>
             {
-                c.RelativeColumn();
-                c.RelativeColumn();
-                c.RelativeColumn();
-                c.RelativeColumn();
+                for (var i = 0; i < kolonner; i++)
+                {
+                    c.RelativeColumn();
+                }
             });
 
             foreach (var (etikett, verdi) in felter)
@@ -345,7 +366,7 @@ public static class DorPdfSeksjoner
         });
     }
 
-    private static void F5Beslag(ColumnDescriptor col, List<DorKomponent> komponenter)
+    private static void F5Beslag(ColumnDescriptor col, List<DorKomponent> komponenter, bool smal)
     {
         if (komponenter.Count == 0)
         {
@@ -353,7 +374,8 @@ public static class DorPdfSeksjoner
             return;
         }
 
-        var visOverflate = komponenter.Any(k => !string.IsNullOrWhiteSpace(k.Component!.Overflate));
+        // Smal liste (ved siden av skissen): overflaten står bak varenavnet og enheten bak antallet.
+        var visOverflate = !smal && komponenter.Any(k => !string.IsNullOrWhiteSpace(k.Component!.Overflate));
 
         col.Item().Table(table =>
         {
@@ -365,8 +387,11 @@ public static class DorPdfSeksjoner
                 {
                     c.RelativeColumn(1.2f);
                 }
-                c.RelativeColumn(0.9f);
-                c.RelativeColumn(0.9f);
+                if (!smal)
+                {
+                    c.RelativeColumn(0.9f);
+                }
+                c.RelativeColumn(smal ? 1.15f : 0.9f);
                 c.RelativeColumn(1.3f);
             });
 
@@ -378,7 +403,10 @@ public static class DorPdfSeksjoner
                 {
                     ListePdfStil.HodeTynn(h.Cell(), "Overflate");
                 }
-                ListePdfStil.HodeTynn(h.Cell(), "Enhet");
+                if (!smal)
+                {
+                    ListePdfStil.HodeTynn(h.Cell(), "Enhet");
+                }
                 ListePdfStil.HodeTynn(h.Cell(), "Antall", hoyre: true);
                 ListePdfStil.HodeTynn(h.Cell(), "Levering");
             });
@@ -390,17 +418,28 @@ public static class DorPdfSeksjoner
                 IContainer Rad() => table.Cell().BorderBottom(0.5f).BorderColor(F5Linje).PaddingVertical(4.5f).PaddingHorizontal(5);
 
                 Rad().Text(k.Type?.Navn ?? "").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
-                var besk = Rad().Text(k.Component!.NavnPaaBeslagsliste).FontSize(8.5f).FontColor(tekst);
-                if (!ld)
+                Rad().Text(x =>
                 {
-                    besk.SemiBold();
-                }
+                    var besk = x.Span(k.Component!.NavnPaaBeslagsliste).FontSize(8.5f).FontColor(tekst);
+                    if (!ld)
+                    {
+                        besk.SemiBold();
+                    }
+                    if (smal && !string.IsNullOrWhiteSpace(k.Component.Overflate))
+                    {
+                        x.Span("  " + k.Component.Overflate.Trim()).FontSize(8).FontColor(F5Lys);
+                    }
+                });
                 if (visOverflate)
                 {
-                    Rad().Text(k.Component.Overflate ?? "").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
+                    Rad().Text(k.Component!.Overflate ?? "").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
                 }
-                Rad().Text(k.Enhet ?? k.Component.Enhet ?? "Stk").FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
-                var antall = Rad().AlignRight().Text(k.Antall.ToString()).FontSize(8.5f).FontColor(tekst);
+                var enhet = k.Enhet ?? k.Component!.Enhet ?? "Stk";
+                if (!smal)
+                {
+                    Rad().Text(enhet).FontSize(8.5f).FontColor(ld ? F5Lys : F5Mut);
+                }
+                var antall = Rad().AlignRight().Text(smal ? $"{k.Antall} {enhet.ToLowerInvariant()}" : k.Antall.ToString()).FontSize(8.5f).FontColor(tekst);
                 if (!ld)
                 {
                     antall.Bold();

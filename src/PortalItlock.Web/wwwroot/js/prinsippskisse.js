@@ -54,7 +54,7 @@ function tegn0(v){const bare=S.bare;
   mal.filter(m=>Math.abs(m[0]-c0)<=cb).forEach(([u,p])=>rorL([[u,-74],...p]));
   if(brann){rorL([[c0,-118],[c0,-135]]);t('v24',c0,-146)}}
  o+=cur;
- if(mal.length){g('knode',()=>{R(c0-cb,-118,cb*2,44,S.st=='sh'?'#fff':'#d3d3d1',2);cur+=`<text x="${X(c0)}" y="${Y-92}" text-anchor="middle">Koblingsnode</text>`});t('knode',c0-cb+2,-118);
+ if(mal.length){g('knode',()=>{R(c0-cb,-118,cb*2,44,S.st=='sh'?'#fff':'#d3d3d1',2);cur+=S.dok?`<text x="${X(c0)}" text-anchor="middle" style="font-size:16px"><tspan x="${X(c0)}" y="${Y-99}">Koblings-</tspan><tspan x="${X(c0)}" y="${Y-81}">node</tspan></text>`:`<text x="${X(c0)}" y="${Y-92}" text-anchor="middle">Koblingsnode</text>`});t('knode',c0-cb+2,-118);
   if(inne){const q=sens?12:0;g('stikk',()=>{R(q-4,-90,28,17,'#fff',2);C(q+4,-81.5,4.2,'#fff');C(q+16,-81.5,4.2,'#fff')});if(sens)t('stikk',q+10,-59);else t('stikk',-16,-81.5);
    if(har('port')){g('nett',()=>{R(51,-90,17,17,'#fff',2);R(56,-84,7,6,'#222',0)});t('nett',39,-81.5)}}}
  cur='';
@@ -150,7 +150,7 @@ function tegn0(v){const bare=S.bare;
   if(k=='kinn'||k=='kut'){R(u-12,y+5,24,24,'#fff');for(let a=0;a<3;a++)for(let b=0;b<3;b++)R(u-8+a*6,y+9+b*6,3.5,3.5,'#222',0)}
   else if(k[0]=='i')R(u-10,y+7,20,20,'#fff');else if(k=='node')C(u,y+17,9,'#d93a2b');else if(k=='nokb'){C(u,y+17,10,'#fff');L([[u,y+12],[u,y+22]],'#222')}
   else cur+=`<path d="M${X(u)-9} ${Y+y+13}h6l8-6v20l-8-6h-6z" fill="#fff" stroke="#222"/>`}
-  cur+='</g>';if(S.vh)cur+=`<text x="${X(us+20)}" y="${Y+yc}" dy=".36em" text-anchor="${sp?'end':'start'}" style="font-size:${to?12.5:11}px;font-weight:500">${hoyde(k)} cm senter</text>`});t(k,us+(S.vh?to?118:107:to?32:28),yc)});
+  cur+='</g>';if(S.vh)cur+=`<text x="${X(us+20)}" y="${Y+yc}" dy=".36em" text-anchor="${sp?'end':'start'}" style="font-size:${S.dok?to?25:20:to?12.5:11}px;font-weight:500">${hoyde(k)} cm${S.dok?'':' senter'}</text>`});t(k,us+(S.vh?to?118:107:to?32:28),yc)});
  bokser.forEach(k=>g(k,()=>{const u=bu(k);R(u-35,-60,70,20);t(k,u+20,-50)}));
  // merking
  const hb=har('handtak'),hh=hb&&!panE,ov=-51;
@@ -171,7 +171,7 @@ function sn2(){return S.sn?S.sn=='2':har('autop')}
 
 function bygg(t,merke) {
   S={k:new Set(t.deler),el:new Set(t.elektriske),typ:t.laas||{},fu:t.funksjoner||[],h:t.alleHoyder||{},navn:t.navn||{},fl:t.toFloyet?'2':'1',he:t.hengsler,sl:t.slaar,
-    st:t.svartHvitt?'sh':'gra',au:t.automatikkside,pt:t.panikktype,sn:t.sensorBegge==null?'':t.sensorBegge?'2':'1',mrk:!!t.merking,vh:!!t.visHoyder,bare:!!t.bareDora};
+    st:t.svartHvitt?'sh':'gra',au:t.automatikkside,pt:t.panikktype,sn:t.sensorBegge==null?'':t.sensorBegge?'2':'1',mrk:!!t.merking,vh:!!t.visHoyder,bare:!!t.bareDora,dok:!!t.dokument};
   uid=merke;nr=[];
   let inn=tegn('inn'),ut=tegn('ut');
   if(S.mrk){const o=Object.keys(S.navn),ix=k=>{const i=o.indexOf(k);return i<0?999:i};nr.sort((a,b)=>ix(a)-ix(b));inn=tegn('inn');ut=tegn('ut')}
@@ -233,6 +233,21 @@ return {
     const [inn, ut] = d.querySelectorAll('figure svg');
     const tegn = [...d.querySelectorAll('.ps-tn')].map(async x => ({ navn: x.textContent.trim(), bilde: await png(x.querySelector('svg'), 108) }));
     return { inn: await png(inn, 1900), ut: await png(ut, 1900), deler: [...d.querySelectorAll('.ps-tl li')].map(x => x.lastChild.textContent), funksjoner: [...d.querySelectorAll('.ps-fu')].map(x => x.textContent), forklaring: await Promise.all(tegn) };
+  },
+  // Skissene som står i dørskjemaet og på dørkortene (Services/DorSkisser.cs). Mindre bilder,
+  // uten tall, og med større tekst så høydene kan leses på utskrift.
+  tilDokument: async function (tegninger) {
+    const ut = [];
+    for (const t of tegninger) {
+      const d = document.createElement('div'); d.innerHTML = innhold({ ...t, merking: false, dokument: true }, 'd' + (++teller), true);
+      const [a, b] = d.querySelectorAll('figure svg');
+      ut.push({ inn: await png(a, 760), ut: await png(b, 760) });
+    }
+    return ut;
+  },
+  forklaringTilDokument: async function () {
+    const d = document.createElement('div'); d.innerHTML = innhold({ deler: ['laas1'], funksjoner: [] }, 'd' + (++teller), false);
+    return Promise.all([...d.querySelectorAll('.ps-tn')].map(async x => ({ navn: x.textContent.trim(), bilde: await png(x.querySelector('svg'), 72) })));
   },
   vis: function (el, tegning, liten) { if (el) el.innerHTML = innhold(tegning, 'p' + (++teller), liten); },
   // Skriver ut eller lagrer som PDF via nettleseren. topp: tittel, under, firma, logo (data-URL), dato
