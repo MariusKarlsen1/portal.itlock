@@ -244,7 +244,8 @@
     private async Task LastAsync()
     {
         _lagre = await Db.Lagre.OrderBy(l => l.Type).ThenBy(l => l.Navn).ToListAsync();
-        _varer = await Db.Components.Where(c => c.ILagerstyring && c.Aktiv).OrderBy(c => c.Navn).ToListAsync();
+        _varer = await Db.Components.Include(c => c.Type).Where(c => c.ILagerstyring && c.Aktiv).OrderBy(c => c.Navn).ToListAsync();
+        _fastListe = null;
         _medBilde = await Db.KomponenterMedFilAsync("BildeData", _varer.Select(v => v.Id).ToList());
         _beholdning = (await LagerSvc.BeholdningAsync()).ToDictionary(b => (b.ComponentId, b.LagerId), b => b.Antall);
         _reservertPaa = await ResSvc.ReservertPerLagerAsync();
@@ -595,9 +596,9 @@
 
     // V5 (Prototype lager varer.html): status regnes ut fra på lager mot minimum.
     private static readonly (string Kode, string Navn)[] VareFiltre =
-        [("alle", "Alle varer"), ("r", "Må bestilles / tomt"), ("y", "Snart under min"), ("b", "Bestilt"), ("g", "OK")];
+        [("alle", "Alle varer"), ("har", "Har på lager"), ("r", "Må bestilles / tomt"), ("y", "Snart under min"), ("b", "Bestilt"), ("g", "OK")];
 
-    private bool IFilter(Component c, string filter) => filter == "alle" || LagerStatus(c).Kode == filter;
+    private bool IFilter(Component c, string filter) => filter == "alle" || (filter == "har" ? AntallVist(c) > 0 : LagerStatus(c).Kode == filter);
 
     private (string Tekst, string Farge, string Kode) LagerStatus(Component c)
     {
@@ -695,15 +696,94 @@
         }
     }
 
-    private List<Component> FiltrerteVarer => _varer
+    // Sortering og filtre på varelisten. Når en hylle endres, står rekkefølgen fast til
+    // brukeren sorterer eller filtrerer på nytt, så varen ikke hopper bort mens de skriver.
+    private const string UtenHylle = "-";
+    private string _filterType = "";
+    private string _filterLeverandor = "";
+    private string _filterHylle = "";
+    private string _sortering = "navn";
+    private bool _synkende;
+    private (string Valg, List<int> Varer)? _fastListe;
+
+    private string ListeValg => string.Join('\u001f', _sok, _varefilter, _filterLager, _filterType, _filterLeverandor, _filterHylle, _sortering, _synkende);
+
+    private List<Component> FiltrerteVarer
+    {
+        get
+        {
+            if (_fastListe is { } fast && fast.Valg == ListeValg)
+            {
+                var varer = _varer.ToDictionary(v => v.Id);
+                return fast.Varer.Where(varer.ContainsKey).Select(id => varer[id]).ToList();
+            }
+
+            var treff = Treff();
+            var snu = _synkende ? -1 : 1;
+            Comparison<Component> sammenlign = _sortering switch
+            {
+                "type" => (a, b) => Tekst(a.Type?.Navn, b.Type?.Navn),
+                "lev" => (a, b) => Tekst(a.Leverandor, b.Leverandor),
+                "hylle" => (a, b) => Tekst(HylleVist(a.Id), HylleVist(b.Id)),
+                "antall" => (a, b) => snu * AntallVist(a).CompareTo(AntallVist(b)),
+                "reservert" => (a, b) => snu * IReservert(a.Id).CompareTo(IReservert(b.Id)),
+                "status" => (a, b) => snu * "rybg".IndexOf(LagerStatus(a).Kode).CompareTo("rybg".IndexOf(LagerStatus(b).Kode)),
+                "verdi" => (a, b) => snu * (AntallVist(a) * Kost(a)).CompareTo(AntallVist(b) * Kost(b)),
+                _ => (a, b) => Tekst(a.Navn, b.Navn)
+            };
+            return [.. treff.Order(Comparer<Component>.Create(sammenlign)).ThenBy(c => c.Navn, NaturligSammenligner.Instans)];
+
+            // De som mangler verdien, står alltid nederst.
+            int Tekst(string? a, string? b) => (string.IsNullOrWhiteSpace(a), string.IsNullOrWhiteSpace(b)) switch
+            {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, true) => -1,
+                _ => snu * NaturligSammenligner.Instans.Compare(a, b)
+            };
+        }
+    }
+
+    private bool HarListefilter => _varefilter != "alle" || _filterType != "" || _filterLeverandor != "" || _filterHylle != "";
+
+    private void NullstillListe()
+    {
+        _varefilter = "alle";
+        _filterType = _filterLeverandor = _filterHylle = "";
+    }
+
+    private void Sorter(string kolonne)
+    {
+        _fastListe = null;
+        (_sortering, _synkende) = (kolonne, _sortering == kolonne && !_synkende);
+    }
+
+    // Lagrene som har hyller. Bilene har ikke det.
+    private IEnumerable<Lager> HylleLagre => AktiveLagre.Where(l => l.Type != LagerType.Bil);
+    private bool BilValgt => _filterLager is { } id && _lagre.Any(l => l.Id == id && l.Type == LagerType.Bil);
+
+    // Lageret hylla skrives rett inn på: det valgte, eller hovedlageret når det bare er ett.
+    private int? HylleLager => _filterLager is { } id
+        ? HylleLagre.FirstOrDefault(l => l.Id == id)?.Id
+        : AktiveLagre.Where(l => l.Type == LagerType.Hovedlager).ToList() is [var ett] ? ett.Id : null;
+
+    private IEnumerable<string> HyllerVist(int vare) => (HylleLager is { } id ? HylleLagre.Where(l => l.Id == id) : BilValgt ? [] : HylleLagre)
+        .Select(l => Hylle(vare, l.Id)).Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h!);
+
+    private string? HylleVist(int vare) => HyllerVist(vare).FirstOrDefault();
+
+    private IEnumerable<Component> Treff() => _varer
         .Where(c => string.IsNullOrWhiteSpace(_sok)
             || c.Navn.Contains(_sok, StringComparison.OrdinalIgnoreCase)
             || (c.Produktkode?.Contains(_sok, StringComparison.OrdinalIgnoreCase) ?? false)
             || (c.Leverandor?.Contains(_sok, StringComparison.OrdinalIgnoreCase) ?? false)
             || (c.Gtin?.Contains(_sok, StringComparison.OrdinalIgnoreCase) ?? false))
         .Where(c => IFilter(c, _varefilter))
-        .Where(c => _filterLager is null || Antall(c.Id, _filterLager.Value) != 0)
-        .ToList();
+        .Where(c => _filterType == "" || (c.Type?.Navn ?? "") == _filterType)
+        .Where(c => _filterLeverandor == "" || (c.Leverandor ?? "").Trim() == _filterLeverandor)
+        .Where(c => _filterHylle == "" || (_filterHylle == UtenHylle ? !HyllerVist(c.Id).Any() : HyllerVist(c.Id).Contains(_filterHylle)))
+        // På en bil vises det som ligger der. På et lager med hyller vises alle varene, så tomme også kan få plass.
+        .Where(c => !BilValgt || Antall(c.Id, _filterLager!.Value) != 0);
 
     private int AntallVist(Component c) => _filterLager is { } l ? Antall(c.Id, l) : Totalt(c.Id);
 
@@ -711,7 +791,7 @@
 
     private RenderFragment Varer() => @<div class="lg-fane">
         <div class="lg-fane-topp">
-            <span><h2>Varer</h2><p>Trykk på en vare for å fylle på, ta ut eller rette antallet</p></span>
+            <span><h2>Varer</h2><p>Trykk på en vare for å fylle på, ta ut eller rette antallet. @(BilValgt ? "" : HylleLager is { } hid ? $"Skriv hylla rett i listen, den gjelder {LagerNavn(hid)}." : "Trykk på hylla for å sette plass på hvert lager.")</p></span>
             <button type="button" class="lg-knapp" @onclick="@(() => _visLagerliste = true)" disabled="@(_varer.Count == 0)"><Icon Name="file-text" />Lagerliste</button>
             <button type="button" class="lg-knapp" @onclick="@(() => { _visLeggTil = !_visLeggTil; _leggTilSok = ""; _leggTilTreff = []; })"><Icon Name="plus" />Lagerfør vare</button>
         </div>
@@ -737,8 +817,12 @@
             </div>
         }
 
-        <div class="lg-brikker">
-            <label class="lg-vis">Vis
+        @{
+            var vises = FiltrerteVarer;
+            var hylleLager = HylleLager;
+        }
+        <div class="lg-filtre">
+            <label>Vis
                 <select class="lg-velg" @bind="_varefilter" aria-label="Vis varer">
                     @foreach (var (kode, navn) in VareFiltre)
                     {
@@ -746,13 +830,50 @@
                     }
                 </select>
             </label>
-            <select class="lg-velg lg-brikker-lager" @bind="_filterLager" aria-label="Velg lager">
-                <option value="">Alle lagre</option>
-                @foreach (var l in AktiveLagre)
-                {
-                    <option value="@l.Id">@l.Navn</option>
-                }
-            </select>
+            <label>Komponenttype
+                <select class="lg-velg" @bind="_filterType">
+                    <option value="">Alle typer</option>
+                    @foreach (var t in _varer.Select(v => v.Type?.Navn).Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().Order(NaturligSammenligner.Instans))
+                    {
+                        <option value="@t">@t</option>
+                    }
+                </select>
+            </label>
+            <label>Leverandør
+                <select class="lg-velg" @bind="_filterLeverandor">
+                    <option value="">Alle leverandører</option>
+                    @foreach (var l in _varer.Select(v => v.Leverandor?.Trim()).Where(l => !string.IsNullOrEmpty(l)).Distinct().Order(NaturligSammenligner.Instans))
+                    {
+                        <option value="@l">@l</option>
+                    }
+                </select>
+            </label>
+            @if (!BilValgt)
+            {
+                <label>Hylle
+                    <select class="lg-velg" @bind="_filterHylle">
+                        <option value="">Alle hyller</option>
+                        <option value="@UtenHylle">Uten hylle</option>
+                        @foreach (var h in _varer.SelectMany(v => HyllerVist(v.Id)).Append(_filterHylle is "" or UtenHylle ? null : _filterHylle).Where(h => h is not null).Distinct().Order(NaturligSammenligner.Instans))
+                        {
+                            <option value="@h">@h</option>
+                        }
+                    </select>
+                </label>
+            }
+            @if (HarListefilter)
+            {
+                <button type="button" class="lg-lenkeknapp lg-nullstill" @onclick="NullstillListe">Nullstill</button>
+            }
+            <label class="lg-filtre-lager">Lager
+                <select class="lg-velg" @bind="_filterLager" @bind:after="@(() => { if (BilValgt) _filterHylle = ""; })">
+                    <option value="">Alle lagre</option>
+                    @foreach (var l in AktiveLagre)
+                    {
+                        <option value="@l.Id">@l.Navn</option>
+                    }
+                </select>
+            </label>
         </div>
         @if (!string.IsNullOrWhiteSpace(_sok))
         {
@@ -767,8 +888,29 @@
             @* Valgte varer: lag etiketter for alle på en gang. *@
             <div class="lg-etikettlinje">
                 <span><b>@_etikettValgt.Count</b> @(_etikettValgt.Count == 1 ? "vare" : "varer") valgt</span>
-                <button type="button" class="lg-knapp lg-knapp-p" @onclick="@(() => _visEtikett = true)"><Icon Name="tag" />Lag etiketter</button>
+                <form class="lg-setthylle" @onsubmit="SettHyllePaValgte">
+                    @if (HylleLagre.Skip(1).Any())
+                    {
+                        <select class="lg-velg" value="@FlereLager" @onchange="@(e => _flereLager = int.Parse($"{e.Value}"))" aria-label="Lager hylla gjelder">
+                            @foreach (var l in HylleLagre)
+                            {
+                                <option value="@l.Id">@l.Navn</option>
+                            }
+                        </select>
+                    }
+                    <input class="lg-velg lg-hyllefelt" maxlength="40" placeholder="A-02" @bind="_flereHylle" @bind:event="oninput" aria-label="Hylle på de valgte varene" />
+                    <button type="submit" class="lg-knapp lg-knapp-p" disabled="@string.IsNullOrWhiteSpace(_flereHylle)">Sett hylle</button>
+                </form>
+                <button type="button" class="lg-knapp" @onclick="@(() => _visEtikett = true)"><Icon Name="tag" />Lag etiketter</button>
                 <button type="button" class="lg-knapp" @onclick="@(() => _etikettValgt.Clear())">Fjern valg</button>
+            </div>
+        }
+        else if (_angreHylle is { } angre)
+        {
+            <div class="lg-etikettlinje" role="status">
+                <span>@angre.Tekst</span>
+                <button type="button" class="lg-knapp" @onclick="AngreHylle">Angre</button>
+                <button type="button" class="lg-lenkeknapp" @onclick="@(() => _angreHylle = null)">Lukk</button>
             </div>
         }
 
@@ -780,33 +922,62 @@
                 }
                 else
                 {
-                    var hovedId = AktiveLagre.FirstOrDefault(l => l.Type == LagerType.Hovedlager)?.Id ?? 0;
-                    <table class="lg-tabell">
+                    <table class="lg-tabell lg-varetabell">
                         <thead>
-                            <tr><th class="lg-velgkol"><input type="checkbox" title="Velg alle varene i listen for etikett" aria-label="Velg alle for etikett"
-                                       checked="@(FiltrerteVarer.Count > 0 && FiltrerteVarer.All(v => _etikettValgt.Contains(v.Id)))" @onchange="VelgAlleForEtikett" /></th><th>Vare</th><th class="lg-ekstra">Hylle</th><th class="n">På lager</th><th class="n" title="Flyttet til ordre som ikke er fakturert">Reservert</th><th class="n">Minimum</th><th>Status</th><th class="n">Verdi</th></tr>
+                            <tr><th class="lg-velgkol"><input type="checkbox" title="Velg alle varene i listen" aria-label="Velg alle varene i listen"
+                                       checked="@(vises.Count > 0 && vises.All(v => _etikettValgt.Contains(v.Id)))" @onchange="VelgAlleForEtikett" /></th>@Kolonne("navn", "Vare")@Kolonne("type", "Komponenttype", "lg-kol-type")@Kolonne("lev", "Leverandør", "lg-kol-lev")@Kolonne("hylle", "Hylle")@Kolonne("antall", "På lager", "n")@Kolonne("reservert", "Reservert", "n", "Flyttet til ordre som ikke er fakturert")@Kolonne("status", "Status")@Kolonne("verdi", "Verdi", "n")</tr>
                         </thead>
                         <tbody>
-                            @foreach (var c in FiltrerteVarer)
+                            @if (vises.Count == 0)
+                            {
+                                <tr><td colspan="9" class="lg-svak">Ingen varer passer med valgene.</td></tr>
+                            }
+                            @foreach (var c in vises)
                             {
                                 var vareId = c.Id;
                                 var antall = AntallVist(c);
                                 var status = LagerStatus(c);
-                                <tr class="lg-klikkrad @(c.Id == _valgtVareId ? "valgt" : "")" @onclick="@(() => VelgVare(vareId))">
-                                    <td class="lg-velgkol" @onclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Velg {c.Navn} for etikett")" checked="@_etikettValgt.Contains(vareId)"
+                                <tr @key="vareId" class="lg-klikkrad @(c.Id == _valgtVareId ? "valgt" : "")" @onclick="@(() => VelgVare(vareId))">
+                                    <td class="lg-velgkol" @onclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Velg {c.Navn}")" checked="@_etikettValgt.Contains(vareId)"
                                                @onchange="@(() => { if (!_etikettValgt.Remove(vareId)) _etikettValgt.Add(vareId); })" /></td>
-                                    <td><div class="lg-vare">@VareBilde(c.Id)<span><b>@c.Navn</b><small>@c.Produktkode@(string.IsNullOrWhiteSpace(c.Leverandor) ? "" : $" · {c.Leverandor}")</small></span></div></td>
-                                    <td class="mono lg-ekstra">@(Hylle(c.Id, _filterLager ?? hovedId) ?? "–")</td>
+                                    <td><div class="lg-vare">@VareBilde(c.Id)<span><b>@c.Navn</b><small>@c.Produktkode@if (!string.IsNullOrWhiteSpace(c.Leverandor)) {<span class="lg-lev-liten"> · @c.Leverandor</span>}</small></span></div></td>
+                                    <td class="lg-kol-type">@(c.Type?.Navn ?? "–")</td>
+                                    <td class="lg-kol-lev">@(string.IsNullOrWhiteSpace(c.Leverandor) ? "–" : c.Leverandor)</td>
+                                    <td class="lg-hyllecelle" @onclick:stopPropagation="true">
+                                        @if (hylleLager is { } hl)
+                                        {
+                                            <input class="lg-velg lg-hyllefelt" data-hylle maxlength="40" value="@Hylle(vareId, hl)" placeholder="Hylle" aria-label="@($"Hylle for {c.Navn}")" @onchange="@(e => SkrivHylle(vareId, hl, $"{e.Value}"))" />
+                                        }
+                                        else if (BilValgt)
+                                        {
+                                            <span class="lg-svak">–</span>
+                                        }
+                                        else
+                                        {
+                                            <button type="button" class="lg-hylleknapp" title="Sett hylle på hvert lager" @onclick="@(e => ApneHyller(vareId, e))">
+                                                @if (HyllerVist(vareId).Any())
+                                                {
+                                                    @foreach (var l in HylleLagre.Where(l => !string.IsNullOrWhiteSpace(Hylle(vareId, l.Id))))
+                                                    {
+                                                        <span>@l.Navn <b>@Hylle(vareId, l.Id)</b></span>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    <span>Sett hylle</span>
+                                                }
+                                            </button>
+                                        }
+                                    </td>
                                     <td class="n"><b class="@(status.Kode == "r" ? "lg-rod" : "")">@antall</b> <span class="lg-svak">@(c.Enhet ?? "stk")</span></td>
                                     <td class="n">@if (IReservert(c.Id) is var rs && rs > 0) { <b class="lg-lilla">@rs</b> } else { <span class="lg-svak">–</span> }</td>
-                                    <td class="n lg-svak">@(c.Minimumsbeholdning?.ToString() ?? "–")</td>
                                     <td><span class="lg-chip lg-chip-@status.Farge">@status.Tekst</span></td>
                                     <td class="n">@Kr(antall * Kost(c))</td>
                                 </tr>
                             }
                         </tbody>
                     </table>
-                    <p class="lg-fot">@FiltrerteVarer.Count av @_varer.Count varer · verdi @Kr(FiltrerteVarer.Sum(c => AntallVist(c) * Kost(c)))</p>
+                    <p class="lg-fot">@vises.Count av @_varer.Count varer · verdi @Kr(vises.Sum(c => AntallVist(c) * Kost(c)))</p>
                 }
             </div>
 
@@ -819,9 +990,8 @@
 
         @if (_visLagerliste)
         {
-            var vist = FiltrerteVarer;
             <LagerlisteDialog Lagre="@AktiveLagre.ToList()" ValgtLager="_filterLager" OnLukk="@(() => _visLagerliste = false)"
-                              Utvalg="@((!string.IsNullOrWhiteSpace(_sok) || _varefilter != "alle") && vist.Count is > 0 and <= 1000 ? vist.Select(v => v.Id).ToList() : null)" />
+                              Utvalg="@((!string.IsNullOrWhiteSpace(_sok) || HarListefilter) && vises.Count is > 0 and <= 1000 ? vises.Select(v => v.Id).ToList() : null)" />
         }
 
         @if (_visEtikett)
@@ -829,7 +999,106 @@
             var valgte = _varer.Where(v => _etikettValgt.Contains(v.Id)).ToList();
             <EtikettDialog Varer="@valgte.Select(v => new EtikettDialog.Vare(v.Id, v.Gtin, v.Produktkode, v.PrisVeiledende is not null)).ToList()" OnLukk="@(() => _visEtikett = false)" />
         }
+
+        @if (_hyllerApen is { } apen && _varer.FirstOrDefault(v => v.Id == apen.Vare) is { } hv)
+        {
+            <div class="lg-hyllebak" @onclick="@(() => _hyllerApen = null)"></div>
+            <form class="lg-hyllepop" style="@(FormattableString.Invariant($"left:min({apen.X:0}px, calc(100vw - 290px));top:min({apen.Y:0}px, calc(100vh - {110 + 46 * _nyeHyller.Count}px))"))" @onsubmit="LagreHyller" @onkeydown="@(e => { if (e.Key == "Escape") _hyllerApen = null; })">
+                <b>@hv.Navn</b>
+                @foreach (var l in HylleLagre.Where(l => _nyeHyller.ContainsKey(l.Id)))
+                {
+                    var id = l.Id;
+                    <label @key="id">@l.Navn<input class="lg-velg lg-hyllefelt" maxlength="40" placeholder="Hylle" value="@_nyeHyller[id]" @onchange="@(e => _nyeHyller[id] = $"{e.Value}")" /></label>
+                }
+                <button type="submit" class="lg-knapp lg-knapp-p">Lagre</button>
+            </form>
+        }
     </div>;
+
+    private RenderFragment Kolonne(string kode, string navn, string klasse = "", string? tips = null) =>
+        @<th class="lg-sort @klasse @(_sortering == kode ? "pa" : "")" aria-sort="@(_sortering != kode ? "none" : _synkende ? "descending" : "ascending")">
+            <button type="button" title="@(tips ?? $"Sorter på {navn.ToLowerInvariant()}")" @onclick="@(() => Sorter(kode))">@navn<i>@(_sortering == kode ? _synkende ? "↓" : "↑" : "")</i></button>
+        </th>;
+
+    // ---------- Hyller rett fra varelisten ----------
+    private readonly SemaphoreSlim _hylleLaas = new(1, 1);
+    private (int Vare, double X, double Y)? _hyllerApen;
+    private Dictionary<int, string?> _nyeHyller = [];
+    private int? _flereLager;
+    private string _flereHylle = "";
+    private (string Tekst, int Lager, Dictionary<int, string?> Gamle)? _angreHylle;
+
+    private int FlereLager => HylleLagre.FirstOrDefault(l => l.Id == _flereLager)?.Id ?? HylleLager ?? HylleLagre.FirstOrDefault()?.Id ?? 0;
+
+    // Ett lagringskall om gangen: når noen skriver fort, kommer neste hylle før den forrige er ferdig.
+    private async Task<Dictionary<int, string?>> SettHyllerAsync(int lager, Dictionary<int, string?> hyller)
+    {
+        _fastListe = (ListeValg, FiltrerteVarer.Select(v => v.Id).ToList());
+        await _hylleLaas.WaitAsync();
+        try
+        {
+            var (plasser, gamle) = await LagerSvc.SettHyllerAsync(lager, hyller);
+            foreach (var p in plasser)
+            {
+                _plasser[(p.ComponentId, p.LagerId)] = p;
+            }
+            return gamle;
+        }
+        finally
+        {
+            _hylleLaas.Release();
+        }
+    }
+
+    private Task SkrivHylle(int vare, int lager, string hylle)
+    {
+        _angreHylle = null;
+        return SettHyllerAsync(lager, new() { [vare] = hylle });
+    }
+
+    private void ApneHyller(int vare, MouseEventArgs e)
+    {
+        _nyeHyller = HylleLagre.Where(l => l.Type == LagerType.Hovedlager || Hylle(vare, l.Id) is not null || Antall(vare, l.Id) != 0)
+            .ToDictionary(l => l.Id, l => Hylle(vare, l.Id));
+        _hyllerApen = (vare, Math.Max(8, e.ClientX - 60), e.ClientY + 18);
+    }
+
+    private async Task LagreHyller()
+    {
+        if (_hyllerApen is not { } apen)
+        {
+            return;
+        }
+        _hyllerApen = null;
+        _angreHylle = null;
+        foreach (var (lager, hylle) in _nyeHyller.Where(h => (h.Value ?? "") != (Hylle(apen.Vare, h.Key) ?? "")).ToList())
+        {
+            await SettHyllerAsync(lager, new() { [apen.Vare] = hylle });
+        }
+    }
+
+    private async Task SettHyllePaValgte()
+    {
+        var varer = _varer.Where(v => _etikettValgt.Contains(v.Id)).Select(v => v.Id).ToList();
+        var (lager, hylle) = (FlereLager, _flereHylle.Trim().ToUpperInvariant());
+        if (varer.Count == 0 || lager == 0 || hylle.Length == 0)
+        {
+            return;
+        }
+        var gamle = await SettHyllerAsync(lager, varer.ToDictionary(v => v, _ => (string?)hylle));
+        _angreHylle = ($"{varer.Count} {(varer.Count == 1 ? "vare" : "varer")} har fått hylle {hylle} ({LagerNavn(lager)}).", lager, gamle);
+        _etikettValgt.Clear();
+        _flereHylle = "";
+    }
+
+    private async Task AngreHylle()
+    {
+        if (_angreHylle is { } angre)
+        {
+            _angreHylle = null;
+            await SettHyllerAsync(angre.Lager, angre.Gamle);
+        }
+    }
 
     // ---------- Etiketter for valgte varer ----------
     private readonly HashSet<int> _etikettValgt = [];
@@ -1044,15 +1313,7 @@
 
     private async Task LagreHylle(int vare, int lager, string? hylle)
     {
-        if (!_plasser.TryGetValue((vare, lager), out var plass))
-        {
-            plass = new VareLagerplass { ComponentId = vare, LagerId = lager };
-            Db.VareLagerplasser.Add(plass);
-            _plasser[(vare, lager)] = plass;
-        }
-
-        plass.Hylle = string.IsNullOrWhiteSpace(hylle) ? null : hylle.Trim().ToUpperInvariant();
-        await Db.SaveChangesAsync();
+        await SettHyllerAsync(lager, new() { [vare] = hylle });
     }
 
     private async Task Avlagerfor(Component c)

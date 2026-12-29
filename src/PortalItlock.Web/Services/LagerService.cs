@@ -51,6 +51,34 @@ public class LagerService(ApplicationDbContext db)
     public async Task<int> AntallAsync(int componentId, int lagerId) =>
         await db.LagerBevegelser.Where(b => b.ComponentId == componentId && b.LagerId == lagerId).SumAsync(b => (int?)b.Antall) ?? 0;
 
+    // Setter hylla for flere varer på ett lager. Tom tekst fjerner hylla.
+    // Gir tilbake det som sto der før, så endringen kan angres.
+    public async Task<(List<VareLagerplass> Plasser, Dictionary<int, string?> Gamle)> SettHyllerAsync(int lagerId, IReadOnlyDictionary<int, string?> hyller)
+    {
+        var ider = hyller.Keys.ToList();
+        var plasser = await db.VareLagerplasser.Where(p => p.LagerId == lagerId && ider.Contains(p.ComponentId)).ToListAsync();
+        var gamle = new Dictionary<int, string?>();
+        foreach (var (vare, tekst) in hyller)
+        {
+            var hylle = string.IsNullOrWhiteSpace(tekst) ? null : tekst.Trim().ToUpperInvariant();
+            var plass = plasser.FirstOrDefault(p => p.ComponentId == vare);
+            gamle[vare] = plass?.Hylle;
+            if (plass is null)
+            {
+                if (hylle is null)
+                {
+                    continue;
+                }
+                plass = new VareLagerplass { ComponentId = vare, LagerId = lagerId };
+                db.VareLagerplasser.Add(plass);
+                plasser.Add(plass);
+            }
+            plass.Hylle = hylle;
+        }
+        await db.SaveChangesAsync();
+        return (plasser, gamle);
+    }
+
     public static decimal KostFor(Component c) => c.Snittkost ?? c.PrisNetto ?? 0m;
 
     // Legger til eller trekker fra på ett lager. Positivt antall = inn.
