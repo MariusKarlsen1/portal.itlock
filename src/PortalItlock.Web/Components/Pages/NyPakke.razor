@@ -591,7 +591,7 @@ else
                                 @foreach (var c in _components)
                                 {
                                     <tr>
-                                        <td>@ComponentTypeName(c.ComponentTypeId)</td>
+                                        <td>@TypeCelle(c)</td>
                                         <td>@c.Navn</td>
                                         <td>@c.Produsent</td>
                                         <td>
@@ -855,6 +855,9 @@ else
     {
         public int? ExistingComponentId { get; set; }
         public int ComponentTypeId { get; set; }
+        // Varens vanlige type og de andre typene den kan være (varekortet).
+        public int VanligTypeId { get; set; }
+        public List<int> AndreTyper { get; set; } = [];
         public string Navn { get; set; } = "";
         public string? Produsent { get; set; }
         public string? Produktkode { get; set; }
@@ -870,6 +873,7 @@ else
         public string Navn { get; set; } = "";
         public string TypeName { get; set; } = "";
         public int? ComponentTypeId { get; set; }
+        public string? AndreTypeIder { get; set; }
         public string? Leverandor { get; set; }
         public string? Produktkode { get; set; }
         public string? Enhet { get; set; }
@@ -1028,7 +1032,9 @@ else
         _components = package.Komponenter.Select(pc => new ComponentDraft
         {
             ExistingComponentId = pc.ComponentId,
-            ComponentTypeId = pc.Component!.ComponentTypeId ?? 0,
+            ComponentTypeId = pc.ComponentTypeId ?? pc.Component!.ComponentTypeId ?? 0,
+            VanligTypeId = pc.Component!.ComponentTypeId ?? 0,
+            AndreTyper = pc.Component.AndreTyper,
             Navn = pc.Component.Navn,
             Produsent = pc.Component.Produsent,
             Produktkode = pc.Component.Produktkode,
@@ -1128,6 +1134,7 @@ else
                 Navn = c.Navn,
                 TypeName = c.Type != null ? c.Type.Navn : "Ikke satt",
                 ComponentTypeId = c.ComponentTypeId,
+                AndreTypeIder = c.AndreTypeIder,
                 Leverandor = c.Leverandor,
                 Produktkode = c.Produktkode,
                 Enhet = c.Enhet,
@@ -1136,12 +1143,45 @@ else
             .ToListAsync();
     }
 
+    // Typene varen kan være i pakken: den vanlige først, så de som er lagt til på varekortet.
+    private List<ComponentType> TypeValg(ComponentDraft c) => c.ExistingComponentId is null ? [] :
+        [.. _componentTypes.Where(t => t.Id == c.VanligTypeId),
+         .. _componentTypes.Where(t => t.Id != c.VanligTypeId && (c.AndreTyper.Contains(t.Id) || t.Id == c.ComponentTypeId))];
+
+    private RenderFragment TypeCelle(ComponentDraft c) => @<text>
+        @if (_redigerer && TypeValg(c) is { Count: > 1 } valg)
+        {
+            <select class="pk-lev pk-type" value="@c.ComponentTypeId" @onchange="@(e => c.ComponentTypeId = int.TryParse(e.Value?.ToString(), out var id) ? id : c.ComponentTypeId)" aria-label="Komponenttype" title="Hva varen er i denne pakken. Styrer prinsippskissen og følger med til dørene">
+                @foreach (var t in valg)
+                {
+                    <option value="@t.Id">@t.Navn</option>
+                }
+            </select>
+        }
+        else
+        {
+            @ComponentTypeName(c.ComponentTypeId)
+        }
+    </text>;
+
     private void AddFromSearch(SearchResult r)
     {
+        // Samme vare står bare én gang i pakken.
+        if (_components.FirstOrDefault(c => c.ExistingComponentId == r.Id) is { } finnes)
+        {
+            finnes.Antall++;
+            _componentSearch = "";
+            _searchResults = [];
+            _error = null;
+            return;
+        }
+
         _components.Add(new ComponentDraft
         {
             ExistingComponentId = r.Id,
             ComponentTypeId = r.ComponentTypeId ?? 0,
+            VanligTypeId = r.ComponentTypeId ?? 0,
+            AndreTyper = new Component { Navn = r.Navn, ComponentTypeId = r.ComponentTypeId, AndreTypeIder = r.AndreTypeIder }.AndreTyper,
             Navn = r.Navn,
             Produsent = r.Leverandor,
             Produktkode = r.Produktkode,
@@ -1260,6 +1300,7 @@ else
             package.Komponenter.Add(new PackageComponent
             {
                 Component = component,
+                ComponentTypeId = draft.ExistingComponentId is not null && draft.ComponentTypeId > 0 && draft.ComponentTypeId != component.ComponentTypeId ? draft.ComponentTypeId : null,
                 Antall = draft.Antall,
                 LevertAv = draft.LevertAv
             });
@@ -1339,7 +1380,7 @@ else
 
         foreach (var k in original.Komponenter)
         {
-            kopi.Komponenter.Add(new PackageComponent { ComponentId = k.ComponentId, Antall = k.Antall, LevertAv = k.LevertAv });
+            kopi.Komponenter.Add(new PackageComponent { ComponentId = k.ComponentId, ComponentTypeId = k.ComponentTypeId, Antall = k.Antall, LevertAv = k.LevertAv });
         }
 
         foreach (var f in original.DorFunksjoner)
@@ -1450,10 +1491,14 @@ else
                         {
                             <small>@string.Join(" · ", new[] { c.Produsent, c.Produktkode }.Where(s => !string.IsNullOrWhiteSpace(s)))</small>
                         }
+                        @if (_redigerer && TypeValg(c).Count > 1)
+                        {
+                            <span class="pk-bare-m">@TypeCelle(c)</span>
+                        }
                     </div>
                 </div>
             </td>
-            <td class="pk-skjul-m pk-dempet-celle">@ComponentTypeName(c.ComponentTypeId)</td>
+            <td class="pk-skjul-m pk-dempet-celle">@TypeCelle(c)</td>
             <td class="n">
                 @if (_redigerer)
                 {

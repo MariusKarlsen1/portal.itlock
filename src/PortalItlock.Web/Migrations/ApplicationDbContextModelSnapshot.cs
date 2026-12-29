@@ -5782,12 +5782,17 @@ namespace PortalItlock.Web.Migrations
                     b.Property<int>("Antall")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("ComponentTypeId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("LevertAv")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("PackageId", "ComponentId");
 
                     b.HasIndex("ComponentId");
+
+                    b.HasIndex("ComponentTypeId");
 
                     b.ToTable("PackageComponents");
                 });
@@ -11007,6 +11012,11 @@ namespace PortalItlock.Web.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("PortalItlock.Web.Models.ComponentType", "ValgtType")
+                        .WithMany()
+                        .HasForeignKey("ComponentTypeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PortalItlock.Web.Models.Package", "Package")
                         .WithMany("Komponenter")
                         .HasForeignKey("PackageId")
@@ -11016,6 +11026,8 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Component");
 
                     b.Navigation("Package");
+
+                    b.Navigation("ValgtType");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.PackageRequirement", b =>

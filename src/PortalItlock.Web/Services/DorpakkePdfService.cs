@@ -87,7 +87,7 @@ public class DorpakkePdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenan
                             {
                                 var alt = j++ % 2 == 1;
                                 IContainer Rad() => PdfStil.TabellRad(table.Cell(), alt);
-                                Rad().Text(k.Component?.Type?.Navn ?? "").FontSize(8.5f);
+                                Rad().Text(k.Type?.Navn ?? "").FontSize(8.5f);
                                 Rad().Text(k.Component?.Navn ?? "").FontSize(8.5f);
                                 Rad().Text(k.Antall.ToString()).FontSize(8.5f);
                             }

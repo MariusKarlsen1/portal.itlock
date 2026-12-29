@@ -932,6 +932,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             entity.HasOne(pc => pc.Component)
                 .WithMany(c => c.Pakker)
                 .HasForeignKey(pc => pc.ComponentId);
+
+            entity.HasOne(pc => pc.ValgtType)
+                .WithMany()
+                .HasForeignKey(pc => pc.ComponentTypeId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.Navigation(pc => pc.ValgtType).AutoInclude();
         });
 
         modelBuilder.Entity<ComponentLeverandor>(entity =>

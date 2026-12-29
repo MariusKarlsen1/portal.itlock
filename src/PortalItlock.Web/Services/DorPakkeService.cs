@@ -65,6 +65,12 @@ public static class DorPakkeService
             else if (existing is not null)
             {
                 existing.Antall = pk.Antall;
+                // Bruker pakken varens vanlige type, beholdes det som eventuelt er valgt på døren.
+                if (pk.ComponentTypeId is not null)
+                {
+                    existing.ComponentTypeId = pk.ComponentTypeId;
+                    existing.ValgtType = pk.ValgtType;
+                }
                 if (pk.LevertAv is { } lev && existing.LevertAv != lev)
                 {
                     existing.LevertAv = lev;
@@ -79,7 +85,7 @@ public static class DorPakkeService
             }
             else
             {
-                var dk = new DorKomponent { DorId = dor.Id, ComponentId = pk.ComponentId, Component = pk.Component, Antall = pk.Antall, Enhet = pk.Component?.Enhet, LevertAv = pk.LevertAv ?? LevertAv.F };
+                var dk = new DorKomponent { DorId = dor.Id, ComponentId = pk.ComponentId, Component = pk.Component, ComponentTypeId = pk.ComponentTypeId, ValgtType = pk.ValgtType, Antall = pk.Antall, Enhet = pk.Component?.Enhet, LevertAv = pk.LevertAv ?? LevertAv.F };
                 dor.Komponenter.Add(dk);
                 db.DorKomponenter.Add(dk);
             }
