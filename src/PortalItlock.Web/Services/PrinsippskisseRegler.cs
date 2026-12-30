@@ -620,6 +620,9 @@ public static partial class PrinsippskisseRegler
         }
     }
 
+    /// Motorlås og solenoidlås har alltid karmoverføring på aktiv fløy.
+    public static bool MaaHaKarm(PrinsippskisseTegning t) => Laaskasser.Any(t.ErElektrisk);
+
     /// Tofløyet dør med elektrisk sluttstykke må ha karmoverføring på passiv fløy.
     public static bool LeggPassivKarm(PrinsippskisseTegning t) =>
         t.ToFloyet && Elsluttstykker.Any(t.ErElektrisk) && !t.Har("karmp") && !t.Har("karmp2") && t.Deler.Add("karmp");
@@ -679,6 +682,7 @@ public static partial class PrinsippskisseRegler
             if (kode == "auto") t.Deler.Remove("autop");
             if (Laaskasser.Contains(kode)) FjernLaastype(t, kode);
             if (kode is "auto" or "autop" or "drei" or "dreip") RettDorlukkere(t);
+            if (kode is "karm" or "karm2" && MaaHaKarm(t) && !t.Har("karm") && !t.Har("karm2")) t.Deler.Add("karm");
             return;
         }
 

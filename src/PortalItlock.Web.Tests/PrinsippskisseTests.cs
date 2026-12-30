@@ -355,6 +355,25 @@ public class PrinsippskisseTests
         Assert.All(PrinsippskisseRegler.Koblinger, d => Assert.Contains(PrinsippskisseRegler.Valgbare, v => v.Kode == PrinsippskisseRegler.ValgbarKode(d.Kode)));
     }
 
+    [Theory]
+    [InlineData(false, "Motorlås")]
+    [InlineData(true, "Motorlås")]
+    [InlineData(false, "Låskasse 1", "Motorlås")]
+    [InlineData(true, "Låskasse 1", "Låskasse 2", "Motorlås")]
+    [InlineData(true, "Motorlås", "Karmoverføring 1 passiv fløy")]
+    public void Motorlaas_har_alltid_karmoverforing(bool toFloyet, params string[] typer)
+    {
+        var (t, _) = Fra(Dor(toFloyet, typer));
+        Assert.True(t.Har("karm"));
+        PrinsippskisseRegler.Veksle(t, "karm", false);
+        Assert.True(t.Har("karm"));
+
+        // Varen er motorlås, men komponenttypen er bare låskasse.
+        var d = Dor(toFloyet);
+        d.Komponenter = [Beslag("Låskasse 2", 1, "Motorlås EL520")];
+        Assert.True(Fra(d).T.Har("karm"));
+    }
+
     [Fact]
     public void Dreielager_kan_komme_frem_naar_to_valgte_typer_er_sammen()
     {
