@@ -89,7 +89,7 @@ public static partial class PrinsippskisseRegler
     public static readonly string[] Sensorer = ["sen", "senh", "senk"];
     private static readonly string[] Laaskasser = ["laas1", "laas2", "laas3"];
     private static readonly string[] Elsluttstykker = ["esl", "slutt2", "slutt3"];
-    private static readonly string[] BareTofloyet = ["autop", "lukp", "koor", "pana", "medb", "skaate", "karmp", "karmp2", "mk2"];
+    private static readonly string[] BareTofloyet = ["autop", "lukp", "koor", "pana", "panp", "medb", "skaate", "karmp", "karmp2", "mk2"];
 
     /// Utstyr på vegg. Utvendig: kinn, nokb, port, impu og albu. Resten sitter innvendig.
     public static readonly IReadOnlyList<string> Vegg = ["kinn", "kut", "nokb", "node", "impi", "impu", "albi", "albu", "port", "sir"];
@@ -150,6 +150,8 @@ public static partial class PrinsippskisseRegler
         new("koor", "Dørkoordinator", "Dørlukker", "Koordinator", "Dørkoordinator m/dreielager", "Dørlukker koordinator"),
         new("pan", "Panikkbeslag/Skåte", "Panikkbeslag", "Panikkbeslag", "Rømningsbeslag", "Panikkbeslag passiv fløy", "Exit pad"),
         new("pana", "Panikkbeslag aktiv fløy", "Panikkbeslag", "Panikkbeslag gangfløy", "Panikkbeslag aktivfelt", "Panikkbeslag aktivt felt"),
+        new("panp", "Panikkbeslag trykkpute passiv fløy", "Panikkbeslag", "Panikkbeslag trykkpute", "Panikkbeslag utstyr 5"),
+        new("panu", "Panikkbeslag utvendig håndtak", "Panikkbeslag", "Panikkbeslag utv", "Panikkbeslag utvendig betjening", "Panikkbeslag utvendig vrider", "Panikkbeslag utstyr 6"),
         new("skaate", "Automatskåte", "Panikkbeslag", "Automatskåter"),
         new("medb", "Medbringer", "Panikkbeslag"),
         new("maga", "Magnetlås aktiv fløy", "Magnetlås og nødutstyr", "Magnetlås"),
@@ -369,6 +371,8 @@ public static partial class PrinsippskisseRegler
         regler ??= [];
         var treff = Treff(beslag, regler);
         var brukt = treff.SelectMany(r => r.Typer.Keys).ToHashSet();
+        // Bare en regel som gir selve panikkbeslaget, erstatter panikkbeslaget typen gir alene.
+        var bruktTilPanikk = treff.Where(r => ErPanikk(r.Del)).SelectMany(r => r.Typer.Keys).ToHashSet();
         foreach (var r in treff)
         {
             if (Panikkvarianter.FirstOrDefault(p => p.Kode == r.Del) is { } samlet)
@@ -387,7 +391,7 @@ public static partial class PrinsippskisseRegler
             var vare = (k.Component?.Navn ?? "").ToLowerInvariant();
             var del = DelFor(type, k.Type?.SkisseDel);
             // Typen er med i en regel som slo til. Da gjelder regelen i stedet for det typen gir alene.
-            if (k.Type is not null && brukt.Contains(k.Type.Id) && (del is null || ErPanikk(del)))
+            if (k.Type is not null && (del is null && brukt.Contains(k.Type.Id) || ErPanikk(del) && bruktTilPanikk.Contains(k.Type.Id)))
             {
                 continue;
             }
@@ -517,6 +521,10 @@ public static partial class PrinsippskisseRegler
         if (t.Har("handtak") && t.Deler.Remove("vrider"))
         {
             merknader.Add("Døra har både håndtak og dørvrider. Skissen viser håndtaket.");
+        }
+        if (t.Har("panu") && (t.Har("handtak") || t.Har("vrider")))
+        {
+            merknader.Add("Panikkbeslaget har eget håndtak på utsiden. Dørvrider eller håndtak er ikke tegnet der.");
         }
         if (t.ErSolenoid && t.Deler.Remove("esl"))
         {

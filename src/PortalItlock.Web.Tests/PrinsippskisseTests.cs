@@ -166,6 +166,31 @@ public class PrinsippskisseTests
         Assert.DoesNotContain(PrinsippskisseRegler.Koblinger, k => k.Kode == "autop");
     }
 
+    [Fact]
+    public void Utvendig_haandtak_kommer_i_tillegg_til_panikkbeslaget()
+    {
+        var (t, m) = Fra(Dor(false, "Panikkbeslag/Skåte", "Panikkbeslag utstyr 6"));
+        Assert.Equal(["pan", "panu"], t.Deler.Order());
+        Assert.Empty(m);
+        Assert.Contains("eget håndtak", Assert.Single(Fra(Dor(false, "Panikkbeslag/Skåte", "Panikkbeslag utstyr 6", "Dørvrider")).M));
+
+        // Også når typen er med i en regel, og når en regel gir håndtaket.
+        var d = DorMedTyper(true, (101, "Panikkbeslag utstyr", "pana", 1), (106, "Panikkbeslag utstyr 6", null, 1));
+        PrinsippskisseTegning Med(string del) => PrinsippskisseRegler.FraDor(d, new(), [new(del, new Dictionary<int, int> { [101] = 1, [106] = 1 })]).Tegning;
+        Assert.Equal(["pan", "pana", "panu"], Med("pan-begge-opp").Deler.Order());
+        Assert.Equal(["pana", "panu"], Med("panu").Deler.Order());
+    }
+
+    [Fact]
+    public void Trykkpute_paa_passiv_floy_kommer_i_tillegg_til_panikkbeslaget()
+    {
+        var (t, m) = Fra(Dor(true, "Panikkbeslag/Skåte", "Panikkbeslag utstyr 5"));
+        Assert.Equal(["pan", "panp"], t.Deler.Order());
+        Assert.Empty(m);
+        Assert.Contains("bare på tofløyet", string.Join(' ', Fra(Dor(false, "Panikkbeslag/Skåte", "Panikkbeslag utstyr 5")).M));
+        Assert.True(PrinsippskisseRegler.Eksempel("panp").ToFloyet);
+    }
+
     private static Dor DorMedTyper(bool toFloyet, params (int Id, string Navn, string? Del, int Antall)[] typer)
     {
         var d = Dor(toFloyet, [.. typer.Select(t => t.Navn)]);
@@ -396,8 +421,8 @@ public class PrinsippskisseTests
         Assert.DoesNotContain("Karmoverføring aktiv fløy", typer);
         Assert.Contains("Låskasse 3", typer);
         Assert.Empty(Fra(Dor(true, [.. typer])).M.Where(m => m.StartsWith("Ikke tegnet")));
-        // Alt som kan tegnes finnes som type.
-        Assert.Empty(PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
+        // Alt som kan tegnes finnes som type, bortsett fra utvendig håndtak til panikkbeslag, som kobles.
+        Assert.Equal(["panu"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
     }
 
     [Theory]
