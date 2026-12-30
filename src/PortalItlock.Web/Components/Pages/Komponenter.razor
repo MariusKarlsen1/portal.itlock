@@ -644,7 +644,11 @@
     {
         var utenType = _components.Where(c => MatchesFilter(c, medType: false)).ToList();
         _typeAntall = utenType.GroupBy(c => c.ComponentTypeId ?? -1).ToDictionary(g => g.Key, g => g.Count());
-        _filtered = utenType.Where(MatchesType).OrderBy(c => c.TypeName).ThenBy(c => c.Navn).ToList();
+        // Samme rekkefølge som komponenttypene, så låskassene samles først. Varer uten type står sist.
+        var plass = _types.Select((t, i) => (t.Id, i)).ToDictionary(x => x.Id, x => x.i);
+        _filtered = utenType.Where(MatchesType)
+            .OrderBy(c => c.ComponentTypeId is int id ? plass.GetValueOrDefault(id, int.MaxValue) : int.MaxValue)
+            .ThenBy(c => c.Navn, StringComparer.Create(Nb, true)).ToList();
         _filteredCount = _filtered.Count;
         _page = Math.Clamp(_page, 0, Math.Max(0, TotalPages - 1));
     }
@@ -1308,7 +1312,9 @@
             return;
         }
 
-        Db.ComponentTypes.Add(new ComponentType { Navn = navn, Sortering = _nyTypeSortering });
+        // Uten tall havner den nye typen nederst, ikke foran alle de andre.
+        var plass = _nyTypeSortering > 0 ? _nyTypeSortering : _types.Select(t => t.Sortering).DefaultIfEmpty().Max() + 1;
+        Db.ComponentTypes.Add(new ComponentType { Navn = navn, Sortering = plass });
         await Db.SaveChangesAsync();
 
         _typerPanelMessage = $"Komponenttypen \"{navn}\" er opprettet.";
@@ -1338,10 +1344,13 @@
         SorterTyper();
     }
 
-    private void SorterTyper() =>
+    private void SorterTyper()
+    {
         _types = _types.OrderBy(t => t.Sortering).ThenBy(t => t.Navn).ToList();
+        RefreshFiltered();
+    }
 
-    // Pil opp/ned: bytter plass og nummererer alle på nytt (10, 20, 30 …), lagres med en gang.
+    // Pil opp/ned: bytter plass og nummererer alle på nytt (1, 2, 3 …), lagres med en gang.
     private async Task FlyttType(ComponentType t, int retning)
     {
         SorterTyper();
@@ -1355,13 +1364,14 @@
         for (var n = 0; n < _types.Count; n++)
         {
             var entity = await Db.ComponentTypes.FindAsync(_types[n].Id);
-            _types[n].Sortering = (n + 1) * 10;
+            _types[n].Sortering = n + 1;
             if (entity is not null)
             {
                 entity.Sortering = _types[n].Sortering;
             }
         }
         await Db.SaveChangesAsync();
+        RefreshFiltered();
         _typerPanelMessage = $"\"{t.Navn}\" er flyttet {(retning < 0 ? "opp" : "ned")}.";
     }
 
