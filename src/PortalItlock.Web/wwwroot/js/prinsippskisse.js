@@ -14,7 +14,8 @@ function tegn(v){if(!S.bare)return tegn0(v);const k=S.k,sn=S.sn,bort=[...VI,...V
 function tegn0(v){const bare=S.bare;
  const to=S.fl=='2',W=235,P=!to?0:har('pan')&&pad()?150:har('pan')||har('pana')?235:192,T=W+P,H=440,brann=S.fu.includes('Brann')&&(har('mag')||har('maga')||SLU.some(el)),sens=['sen','senh','senk'].some(har),rorNoen=sens||[...VI,...VU,'styr','gren','auto','autop','mag','maga','karm','karm2'].some(har)||SLU.some(el),Y=bare?44:!rorNoen?56:brann?160:138,nV=Math.max(VI.filter(har).length,VU.filter(har).length),rB=38,mH=bare?to?72:120:85,mV=bare?to?72:120:nV?rB+(nV-1)*7+30+(S.vh?to?S.mrk?134:106:S.mrk?122:96:S.mrk?48:20):85,CW=mH+T+mV,CH=Y+H+23,sp=(v=='inn')!=(S.he=='H'),x0=sp?mV:mH,X=u=>sp?x0+T-u:x0+u,far=F[S.st],id=v+uid;
  // magnetlåsen flyttes innover på fløyen når panikkbeslaget eller automatskåten har stang opp i samme hjørne
- const mgP=har('pan')&&S.pt!='bort'||har('skaate')?28:10,mgA=har(to?'pana':'pan')&&S.pa!='bort'?28:10,mgB=mgP>10&&P<160&&har('mk2')?44:56;
+ // og litt inn når magnetkontakten sitter ytterst ved siden av den
+ const mgP=har('skaate')&&har('mk2')?30:har('pan')&&S.pt!='bort'||har('skaate')?28:har('mk2')?17:10,mgA=har(to?'pana':'pan')&&S.pa!='bort'?28:10;
  const slag=S.sl==v,inne=v=='inn',HS=S.au=='HS',aS=HS?slag:!slag,lk1=har('luk')&&!har('auto')&&!har('drei'),lk2=to&&har('lukp')&&!har('autop')&&!har('dreip');let o='',cur='';const y1=214,y2=92,y3=.8*H,yk=250,yo=sens?66:56,koor=to&&har('koor'),pS=koor&&HS&&(har('auto')||har('autop'))?!slag:slag,drei=koor&&har('auto')||har('drei'),dreip=koor&&har('autop')||to&&har('dreip'),dS=HS&&(har('auto')||to&&har('autop'))?!slag:slag,stP=to&&har('pan')&&!pad(),panE=inne&&har(to?'pana':'pan'),snk=har('sen')?'sen':slag?'senh':'senk',her=har(snk),sy=pS&&(koor||lk1||lk2)||dS&&(drei||dreip)||slag&&HS&&(har('auto')||to&&har('autop'))?26:6,kp=k=>har(k)||har(k+'2'),opp=(k,l)=>har(k+'2')&&(l.endsWith('2')||!har(k)),topp2=har('karm2')||to&&har('karmp2');
  const fyll=s=>s=='m'?`url(#s${id})`:s=='i'?INN():far[0];
  const g=(k,f)=>{cur='';f();o+=`<g data-k="${k}"><title>${esc(navn(k))}</title>${cur}</g>`};
@@ -129,14 +130,13 @@ function tegn0(v){const bare=S.bare;
  if(pS||dS){
   // dørkoordinator: én lang glideskinne over begge fløyene. Fløyen med dørautomatikk på andre siden får dreielager i stedet for dørlukker
   if(pS&&koor)g('koor',()=>{R(4,-13,T-8,7);R(4,-14,5,9);R(T-9,-14,5,9);L([[W,-13],[W,-6]],'#222')});
-  const trang=P<160&&har('mk2'); // smal passiv fløy: armen stopper før magnetkontakten
   // flat arm tett under skinnen: fra pumpa og langt forbi den, nesten vannrett
   const lukarm=(u,m,a,b)=>cur+=`<path d="M${X(u+m*a)} ${Y-3.6}L${X(u+m*b)} ${Y-6}V${Y-3.2}L${X(u+m*a)} ${Y+1.4}Z" fill="${S.st=='sh'?'#fff':'#c9c9c6'}" stroke="#222" stroke-width=".9" stroke-linejoin="round"/>`;
   // dreielager: som en dørlukker, bare mye mindre
-  const lager=(u,m)=>{lukarm(u,m,16,m<0&&trang?70:92);R(m>0?u+10:u-36,2,26,12,'d',2)};
+  const lager=(u,m)=>{lukarm(u,m,16,92);R(m>0?u+10:u-36,2,26,12,'d',2)};
   if(dS&&drei)g('drei',()=>{if(!koor)R(4,-13,116,7);lager(0,1)});if(dS&&dreip)g('dreip',()=>{if(!koor)R(T-108,-13,104,7);lager(T,-1)});
   if(pS&&lk1)g('luk',()=>{if(!koor)R(4,-13,116,7);lukarm(0,1,22,112);R(10,2,58,17,'d',2)});
-  if(pS&&lk2)g('lukp',()=>{if(!koor)R(T-108,-13,104,7);lukarm(T,-1,22,trang?70:100);R(T-66,2,56,17,'d',2)});}
+  if(pS&&lk2)g('lukp',()=>{if(!koor)R(T-108,-13,104,7);lukarm(T,-1,22,100);R(T-66,2,56,17,'d',2)});}
  // arm: kloss ned fra automatikken, nærmest hengslene uten å gå borti sensoren, flat arm og bolt.
  // KS: bolten går i et feste på dørbladet. HS: bolten går i en glideskinne
  const arm=(a,m)=>{const s0=sens&&her&&(m>0||sn2())?66:46,sh=S.st=='sh',n=id+(m>0?'a':'p'),V=sh?'#fff':`url(#av${n})`,Z=sh?'#fff':`url(#az${n})`,Pl=sh?'#fff':`url(#ap${n})`,
@@ -144,7 +144,7 @@ function tegn0(v){const bare=S.bare;
    D=(d,c='#222',sw=.6,f='none')=>cur+=`<path d="${d}" fill="${f}" stroke="${c}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
   if(!sh)cur+=`<defs><linearGradient id="av${n}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8f8f8c"/><stop offset=".3" stop-color="#f4f4f2"/><stop offset=".6" stop-color="#bcbcb9"/><stop offset="1" stop-color="#767673"/></linearGradient><linearGradient id="az${n}"><stop offset="0" stop-color="#7a7a77"/><stop offset=".35" stop-color="#f2f2f0"/><stop offset=".65" stop-color="#b5b5b2"/><stop offset="1" stop-color="#6f6f6c"/></linearGradient><linearGradient id="ap${n}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f3f1"/><stop offset="1" stop-color="#cfcfcc"/></linearGradient></defs>`;
   // HS: flat arm tett under automatikken og to bolter ned i en lang, slett skinne på dørbladet. Skinnen starter ved hengslene, og sensoren sitter under den
-  if(HS){const q0=14,q1=Math.min(to&&har('mag')?123:134,m<0?P-(har('mag')?mgP+mgB+4:14):999),l=q1-q0,a0=q0+l*.2,a1=q0+l*.82;
+  if(HS){const q0=14,q1=Math.min(to&&har('mag')?123:134,m<0?P-(har('mag')?mgP+60:14):999),l=q1-q0,a0=q0+l*.2,a1=q0+l*.82;
    B(a1-9.6,3,3,10,Z,.3,.8);B(a1-5,3,3.6,10,Z,.3,.8);B(a0,-4,8,5.5,Z,.4,.8);
    B(a0-1.5,.8,a1-a0+1.5,3.6,V,1,.8);B(q0,12,l,6.8,Pl,.7,1);
    if(!sh)D(`M${x(q0+3.4)} ${y(13.6)}H${x(q1-1.4)}`,'#fff',1);B(q0,12,2.6,6.8,sh?'#fff':'#8d8d8a',.6,1);return}
@@ -170,9 +170,9 @@ function tegn0(v){const bare=S.bare;
   if(her)g(snk,()=>{sensor(0,1);if(nb)sensor(T,-1)});
   const ly=her?sy+42:30;t('karms',22,ly);if(her)t(snk,49,ly);if(nb){t('karms',T-22,ly);if(her)t(snk,T-49,ly)}}
  if(har('klemf'))g('klemf',()=>{if(HS&&aS&&har('auto'))R(W*.5,22,48,7,'d',3);else R(W*.5,4,W*.45-24,7,'d',3)});
- // magnetkontakt sitter øverst, men flyttes ned under låskasse 1 når døra har magnetlås: én del i dørbladet og én rett overfor
- const mkL=har('mag')||har('maga'),ym=har('panp')?y1+78:y1+52,mx=har(to?'pana':'pan')&&S.pa!='bort'?W-40:W-20;if(har('mk'))g('mk',()=>{if(mkL){R(W-11,ym,10,10,'i');R(W+4,ym,10,10,'i');return}R(mx,1,10,10,'i');R(mx,-11,10,10,'i')});const mx2=W+(har('mag')?mgP+mgB+(mgP>10?1:6):har('pan')||har('skaate')?30:10);if(to&&har('mk2'))g('mk2',()=>{R(mx2,1,10,10,'i');R(mx2,-11,10,10,'i')});
- if(har('mag'))g('mag',()=>R(to?W+mgP:W-mgA-56,0,to?mgB:56,20,inne?'d':'m'));if(har('maga'))g('maga',()=>R(W-mgA-56,0,56,20,inne?'d':'m'));
+ // magnetkontakt sitter øverst og helt ute ved låskanten, men flyttes ned under låskasse 1 når døra har magnetlås: én del i dørbladet og én rett overfor
+ const mkL=har('mag')||har('maga'),ym=har('panp')?y1+78:y1+52,mx=W-12;if(har('mk'))g('mk',()=>{if(mkL){R(W-11,ym,10,10,'i');R(W+4,ym,10,10,'i');return}R(mx,1,10,10,'i');R(mx,-11,10,10,'i')});const mx2=W+(har('skaate')?17:5);if(to&&har('mk2'))g('mk2',()=>{R(mx2,1,10,10,'i');R(mx2,-11,10,10,'i')});
+ if(har('mag'))g('mag',()=>R(to?W+mgP:W-mgA-56,0,56,20,inne?'d':'m'));if(har('maga'))g('maga',()=>R(W-mgA-56,0,56,20,inne?'d':'m'));
  // karmoverføring: smal, innfelt list på hengselkanten, som i håndboken
  const kov=(u,y)=>{R(u?u-9:0,y,9,104,'i',.5);rund(u?u+7:-7,y+94)}; // i dørbladet, kant i kant med døra
  for(const [k,u,y] of [['karm',0,yk-24],['karm2',0,yo-4],['karmp',T,yk-24],['karmp2',T,yo-4]])if(har(k)&&(!u||to))g(k,()=>kov(u,y));
@@ -196,8 +196,8 @@ function tegn0(v){const bare=S.bare;
   t('syl'+n+(inne?'i':'u'),b?W-72:W-50,ub&&n==1?y+20:y-18,b&&[W-27,y-18]);if(n==1?skL:!har('laas'+n))t('skilt'+n,b?W-72:W-50,n==1?y+(hh?7:panE?41:38):y+22,b&&[W-24,y+31])}
  if(ub)t('panu',W-92,y1-18);if(!panE&&!ub)t('vrider',W-84,y1+16);if(!panE&&!ub)t('handtak',W-83,y1-36);if(inne)t('nodm',hb?W-94:W-80,hb?y1-11:y1-13,hb&&[W-74,y1+3]);if(hh)t('stolpe1',W-50,y1+33,[W-2,y1+33]);else t('stolpe1',har('slutt3')||har('laas3')?W-50:W-2,y1+(har('slutt3')||har('laas3')?65:55),(har('slutt3')||har('laas3'))&&[W-2,y1+41]);
  if(inne&&to)t('panp',W+106,pc+(pv?-38:38));if(inne){if(!to)t('pan',W*.45,y1+40);else if(pad())t('pan',W+40,365);else t('pan',W+P*.55,y1+40);if(to)t('pana',W*.45,y1+40);t('medb',W+37,.17*H+4)}if(aS){{const b=to&&har('auto')&&har('autop');t('auto',b?100:182,-14.5);if(to)t('autop',b?T-100:T-148,-14.5)}}
- if(dS){if(drei)t('drei',50,9);if(dreip)t('dreip',T-50,9)}if(pS){if(koor)t('koor',W-95,-9.5);if(lk1)t('luk',80,11);if(lk2)t('lukp',P<160&&har('mk2')?T-30:T-78,11);}if(slag)t('klemb',24,H-60);
- t('klemf',W*.6,HS&&aS&&har('auto')?41:24);if(mkL)t('mk',W-24,ym+5);else t('mk',mx==W-20?W-9:mx+5,mx==W-20?29:24);if(to)t('mk2',mx2==W+10?W+15:mx2+5,har('mag')?24:29);t('mag',to?W+mgP+mgB/2:W-mgA-28,32);t('maga',W-mgA-28,32);if(to)t('skaate',W+24,H-26);t('kikk',W*.5-17,.3*H);
+ if(dS){if(drei)t('drei',50,9);if(dreip)t('dreip',T-50,9)}if(pS){if(koor)t('koor',W-95,-9.5);if(lk1)t('luk',80,11);if(lk2)t('lukp',T-30,11);}if(slag)t('klemb',24,H-60);
+ t('klemf',W*.6,HS&&aS&&har('auto')?41:24);if(mkL)t('mk',W-24,ym+5);else t('mk',W-14,24);if(to)t('mk2',har('skaate')?W+22:W+17,24);t('mag',to?W+mgP+30:W-mgA-28,32);t('maga',W-mgA-28,32);if(to)t('skaate',W+24,H-26);t('kikk',W*.5-17,.3*H);
  t('karm',23,yk-10);t('karm2',23,sens?yo+90:yo+8);if(to){t('karmp',T-23,yk-10);t('karmp2',T-23,sens?yo+90:yo+8)}
  o+=tall;
  return `<svg class="ps${id}" viewBox="0 0 ${CW} ${CH}" role="img" aria-label="Skisse sett fra ${inne?'innsiden':'utsiden'}"><defs>${monstre(id,far)}</defs><style>.ps${id} text{font:600 ${to?13:11}px "Inter Tight","Segoe UI",sans-serif;fill:#222}</style>${o}</svg>`}

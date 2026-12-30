@@ -1,7 +1,10 @@
 @page "/prinsippskisser"
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
 @using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
 
 <PageTitle>Prinsippskisser - Full Kontroll</PageTitle>
 
@@ -14,7 +17,7 @@
 </div>
 
 <div class="ps-faner" role="tablist">
-    <button type="button" role="tab" aria-selected="@(!_kobling ? "true" : "false")" @onclick="@(() => _kobling = false)">Se skisser</button>
+    <button type="button" role="tab" aria-selected="@(!_kobling ? "true" : "false")" @onclick="VisSkisser">Se skisser</button>
     <button type="button" role="tab" aria-selected="@(_kobling ? "true" : "false")" @onclick="@(() => _kobling = true)">Koble komponenttyper</button>
 </div>
 
@@ -44,13 +47,13 @@
     <ChildContent>
         <div class="ps-sok"><input type="search" placeholder="Søk i komponenttypene" aria-label="Søk i komponenttypene" @bind="_sok" @bind:event="oninput" /></div>
         <div class="ps-liste">
-            @foreach (var gruppe in PrinsippskisseRegler.Deler.Where(d => d.Navn.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(d => d.Gruppe))
+            @foreach (var gruppe in PrinsippskisseRegler.Valgbare.Where(d => Finnes(d.Navn) || EgneTreff(d).Any()).GroupBy(d => d.Gruppe))
             {
                 <h4>@gruppe.Key</h4>
                 @foreach (var d in gruppe)
                 {
                     <div class="ps-r" @key="d.Kode">
-                        <label><input type="checkbox" checked="@Paa(d.Kode)" @onchange="@(e => Endre(() => PrinsippskisseRegler.Veksle(_t, d.Kode, e.Value is true)))" />@d.Navn</label>
+                        <label><input type="checkbox" checked="@Paa(d.Kode)" @onchange="@(e => Endre(() => PrinsippskisseRegler.Veksle(_t, d.Kode, e.Value is true)))" /><span>@d.Navn@if (!Finnes(d.Navn)) {<small>@string.Join(", ", EgneTreff(d))</small>}</span></label>
                         @if (d.Kode is "laas1" or "laas2" or "laas3")
                         {
                             <select aria-label="Type for @d.Navn" value="@(_t.Laas.GetValueOrDefault(d.Kode) == "mot" ? "mot" : "mek")" @onchange="@(e => Endre(() => PrinsippskisseRegler.SettLaas(_t, d.Kode, $"{e.Value}")))">
@@ -118,12 +121,34 @@
     private string _sok = "";
     private bool _kobling;
 
-    protected override void OnInitialized() => PrinsippskisseRegler.BrukMal(_t, PrinsippskisseRegler.Maler[1]);
+    // Egne komponenttyper og delen de er koblet til, så søket også finner dem.
+    private List<(string Navn, string Del)> _egne = [];
+
+    private bool Finnes(string navn) => navn.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase);
+    private IEnumerable<string> EgneTreff(PrinsippskisseRegler.Del d) => _egne.Where(x => x.Del == d.Kode && Finnes(x.Navn)).Select(x => x.Navn).Distinct();
+
+    protected override async Task OnInitializedAsync()
+    {
+        PrinsippskisseRegler.BrukMal(_t, PrinsippskisseRegler.Maler[1]);
+        await HentEgne();
+    }
+
+    private async Task VisSkisser()
+    {
+        await HentEgne();
+        _kobling = false;
+    }
+
+    private async Task HentEgne() =>
+        _egne = [.. (await Db.ComponentTypes.AsNoTracking().Select(t => new { t.Navn, t.SkisseDel }).ToListAsync())
+            .Select(t => (t.Navn, Del: PrinsippskisseRegler.DelFor(t.Navn, t.SkisseDel)))
+            .Where(t => t.Del is not null).Select(t => (t.Navn, PrinsippskisseRegler.ValgbarKode(t.Del!)))];
 
     // Solenoidlås er egen type, men sitter der låskasse 1 sitter.
     private bool Paa(string kode) => kode switch
     {
         "solen" => _t.ErSolenoid,
+        PrinsippskisseRegler.Motorlaas => _t.Laas.ContainsValue("mot"),
         "laas1" => _t.Har("laas1") && !_t.ErSolenoid,
         _ => _t.Har(kode)
     };

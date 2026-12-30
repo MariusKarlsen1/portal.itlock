@@ -256,6 +256,19 @@ public static partial class PrinsippskisseRegler
             .. Automatikksider, .. Deler.SkipWhile(d => d.Kode != "sen").TakeWhile(d => d.Kode != "skaate"),
             .. Panikkvarianter.Select(p => new Del(p.Kode, p.Navn, "Panikkbeslag")), .. Deler.SkipWhile(d => d.Kode != "skaate")];
 
+    /// Listen under «Se skisser»: alt som kan tegnes, og motorlås som egen type.
+    public static readonly IReadOnlyList<Del> Valgbare =
+        [.. Deler.TakeWhile(d => d.Kode != "slutt1"), new(Motorlaas, "Motorlås", "Lås 1"), .. Deler.SkipWhile(d => d.Kode != "slutt1")];
+
+    /// Delen i «Se skisser» som en kobling hører til, f.eks. automatikk HS under Dørautomatikk.
+    public static string ValgbarKode(string del) => del switch
+    {
+        AutoHs or AutoKs => "auto",
+        _ when del.StartsWith("pana-") => "pana",
+        _ when del.StartsWith("pan-") => "pan",
+        _ => del
+    };
+
     /// Delen typen tegnes som: valgt for hånd, ellers etter navnet. Null når den ikke tegnes.
     public static string? DelFor(string? navn, string? valgt)
     {
@@ -639,6 +652,20 @@ public static partial class PrinsippskisseRegler
         {
             if (paa) SettLaas(t, "laas1", "sol");
             else { FjernLaastype(t, "laas1"); t.Deler.Remove("laas1"); }
+            return;
+        }
+        if (kode == Motorlaas)
+        {
+            // Samme som på dørene: den første låskassen som er ledig.
+            if (paa && Laaskasser.FirstOrDefault(l => !t.Har(l)) is { } ledig) SettLaas(t, ledig, "mot");
+            if (!paa)
+            {
+                foreach (var l in Laaskasser.Where(l => t.Laas.GetValueOrDefault(l) == "mot").ToList())
+                {
+                    FjernLaastype(t, l);
+                    t.Deler.Remove(l);
+                }
+            }
             return;
         }
         if (kode == "laas1" && paa && t.ErSolenoid)

@@ -342,6 +342,20 @@ public class PrinsippskisseTests
     }
 
     [Fact]
+    public void Motorlaas_kan_velges_i_listen_og_blir_den_forste_ledige_laaskassen()
+    {
+        Assert.Contains(PrinsippskisseRegler.Valgbare, d => d.Kode == PrinsippskisseRegler.Motorlaas);
+        var t = new PrinsippskisseTegning { Deler = ["laas1", "slutt1"] };
+        PrinsippskisseRegler.Veksle(t, PrinsippskisseRegler.Motorlaas, true);
+        Assert.Equal("mot", t.Laas["laas2"]);
+        Assert.True(t.Har("karm") && t.ErElektrisk("laas2"));
+
+        PrinsippskisseRegler.Veksle(t, PrinsippskisseRegler.Motorlaas, false);
+        Assert.Equal(["laas1", "slutt1"], t.Deler.Order());
+        Assert.All(PrinsippskisseRegler.Koblinger, d => Assert.Contains(PrinsippskisseRegler.Valgbare, v => v.Kode == PrinsippskisseRegler.ValgbarKode(d.Kode)));
+    }
+
+    [Fact]
     public void Dreielager_kan_komme_frem_naar_to_valgte_typer_er_sammen()
     {
         var d = Dor(false, "Dørautomatikk", "Glideskinne spesial");
