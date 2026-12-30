@@ -66,13 +66,17 @@ function tegn0(v){const bare=S.bare;
  o+=cur;
  // lås
  const ub=!inne&&har('panu'); // utvendig håndtak til panikkbeslaget: skilt med vrider og sylinder i ett
- const skL=har('skilt1')&&!ub&&(!har('laas1')||!har('handtak')&&!panE);
+ const skL=har('skilt1')&&!ub&&(!har('laas1')||!har('handtak')&&!panE),wc=skL&&har('wc');
  const laas=(n,y,u2)=>{const a='laas'+n,s=n==1&&har('esl')?'esl':'slutt'+n;if(har(a))g(a,()=>{R(W-37,y-39,34,78,'i',1);R(W-4,y-44,4,88,'#5f5f5c',0);C(W-20,y-18,10,'#fff');if(n==1&&!har('handtak'))C(W-20,y+16,10,'#fff')});if(har(s))g(s,()=>R(W+4,y-44,13,88,'i',1));
   if(n==1&&har('stolpe1'))g('stolpe1',()=>R(W-4,y-42,4,84));
   // skilt til vrideren: langskilt bak vrideren. Blindt, men med rundt hull når døra også har sylinder
-  if(n==1&&skL)g('skilt1',()=>{R(W-32,y-36,24,72,'d',4);if(har('syl1u')||har('syl1i'))C(W-20,y-18,9,'#fff')});
+  if(n==1&&skL)g('skilt1',()=>{R(W-32,y-36,24,72,'d',4);if(!wc&&(har('syl1u')||har('syl1i')))C(W-20,y-18,9,'#fff')});
+  // WC-skilt: ledig (grønn) og opptatt (rød) på utsiden, låsevrider på innsiden
+  if(n==1&&wc)g('wc',()=>{const x=X(W-20),v=Y+y-18,sh=S.st=='sh';C(W-20,y-18,9,'#fff');
+   cur+=inne?`<rect x="${x-2.4}" y="${v-7}" width="4.8" height="14" rx="2.4" fill="${sh?'#fff':'#5e5e5c'}" stroke="#222" stroke-width="1.1"/>`
+    :`<path d="M${x} ${v-6.8}A6.8 6.8 0 0 0 ${x} ${v+6.8}Z" fill="${sh?'#fff':'#1f9d55'}"/><path d="M${x} ${v-6.8}A6.8 6.8 0 0 1 ${x} ${v+6.8}Z" fill="${sh?'#222':'#c8322b'}"/><circle cx="${x}" cy="${v}" r="6.8" fill="none" stroke="#222" stroke-width=".8"/>`});
   else if(n>1&&har('skilt'+n)&&!har(a))g('skilt'+n,()=>R(W-27,y-34,18,68,'d',4)); // skiltet skal ikke dekke låskassen
-  const c='syl'+n+(inne?'i':'u');if(har(c)&&!(ub&&n==1))g(c,()=>n==1&&skL?C(W-20,y-18,9,'#fff'):C(W-20,y-18,10,har(a)?'#fff':0))};
+  const c='syl'+n+(inne?'i':'u');if(har(c)&&!((ub||wc)&&n==1))g(c,()=>n==1&&skL?C(W-20,y-18,9,'#fff'):C(W-20,y-18,10,har(a)?'#fff':0))};
  laas(1,y1);laas(2,y2);laas(3,y3);
  if(har('handtak')&&!panE&&!ub)g('handtak',()=>{ // bøylehåndtak: rundt rør med myke bøyer, festene på midtlinjen til sylinderhullet, med lik avstand over og under låskassen
   const m=X(W-21)-X(W-20),q=(u,v)=>`${X(u)} ${Y+y1+v}`,d=`M${q(W-20,-53)}L${q(W-56,-53)}Q${q(W-66,-53)} ${q(W-66,-43)}L${q(W-66,43)}Q${q(W-66,53)} ${q(W-56,53)}L${q(W-20,53)}`,sh=S.st=='sh';
@@ -193,7 +197,7 @@ function tegn0(v){const bare=S.bare;
  // merking
  const hb=har('handtak'),hh=hb&&!panE,ov=-51;
  for(const [n,y] of [[1,y1],[2,y2],[3,y3]]){const b=0;t(n==1&&har('esl')?'esl':'slutt'+n,W+16,y-55);t('laas'+n,W-20,hh||n>1?y+14:y+ov);
-  t('syl'+n+(inne?'i':'u'),b?W-72:W-50,ub&&n==1?y+20:y-18,b&&[W-27,y-18]);if(n==1?skL:!har('laas'+n))t('skilt'+n,b?W-72:W-50,n==1?y+(hh?7:panE?41:38):y+22,b&&[W-24,y+31])}
+  if(n==1&&wc)t('wc',W-50,y-18);else t('syl'+n+(inne?'i':'u'),b?W-72:W-50,ub&&n==1?y+20:y-18,b&&[W-27,y-18]);if(n==1?skL:!har('laas'+n))t('skilt'+n,b?W-72:W-50,n==1?y+(hh?7:panE?41:38):y+22,b&&[W-24,y+31])}
  if(ub)t('panu',W-92,y1-18);if(!panE&&!ub)t('vrider',W-84,y1+16);if(!panE&&!ub)t('handtak',W-83,y1-36);if(inne)t('nodm',hb?W-94:W-80,hb?y1-11:y1-13,hb&&[W-74,y1+3]);if(hh)t('stolpe1',W-50,y1+33,[W-2,y1+33]);else t('stolpe1',har('slutt3')||har('laas3')?W-50:W-2,y1+(har('slutt3')||har('laas3')?65:55),(har('slutt3')||har('laas3'))&&[W-2,y1+41]);
  if(inne&&to)t('panp',W+106,pc+(pv?-38:38));if(inne){if(!to)t('pan',W*.45,y1+40);else if(pad())t('pan',W+40,365);else t('pan',W+P*.55,y1+40);if(to)t('pana',W*.45,y1+40);t('medb',W+37,.17*H+4)}if(aS){{const b=to&&har('auto')&&har('autop');t('auto',b?100:182,-14.5);if(to)t('autop',b?T-100:T-148,-14.5)}}
  if(dS){if(drei)t('drei',50,9);if(dreip)t('dreip',T-50,9)}if(pS){if(koor)t('koor',W-95,-9.5);if(lk1)t('luk',80,11);if(lk2)t('lukp',T-30,11);}if(slag)t('klemb',24,H-60);

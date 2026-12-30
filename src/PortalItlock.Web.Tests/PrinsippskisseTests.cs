@@ -203,6 +203,26 @@ public class PrinsippskisseTests
         return d;
     }
 
+    [Theory]
+    [InlineData("Langskilt 530D Vrider/Wc Sis Rstm", true)]
+    [InlineData("WC-skilt 530D", true)]
+    [InlineData("Langskilt 530D Blind Rstm", false)]
+    public void Skilt_med_wc_i_varenavnet_faar_ledig_opptatt(string vare, bool wc)
+    {
+        // Typen heter noe eget og er koblet til skilt 1 for hånd.
+        var d = DorMedTyper(false, (101, "Skilt til vridere", "skilt1", 1), (102, "Dørvrider", null, 1), (103, "Sylinder 1 utv", null, 1));
+        d.Komponenter[0].Component!.Navn = vare;
+        var (t, m) = Fra(d);
+        Assert.True(t.Har("skilt1"));
+        Assert.Equal(wc, t.Har("wc"));
+        Assert.Equal(wc, m.Any(x => x.Contains("ledig/opptatt")));
+
+        PrinsippskisseRegler.Veksle(t, "skilt1", false);
+        Assert.False(t.Har("wc"));
+        PrinsippskisseRegler.Veksle(t, "wc", true);
+        Assert.True(t.Har("skilt1"));
+    }
+
     // Samme type kan gi én tegning alene og en annen sammen med flere.
     [Fact]
     public void Panikkbeslag_kan_kreve_flere_typer_sammen()
@@ -509,8 +529,8 @@ public class PrinsippskisseTests
         Assert.DoesNotContain("Karmoverføring aktiv fløy", typer);
         Assert.Contains("Låskasse 3", typer);
         Assert.Empty(Fra(Dor(true, [.. typer])).M.Where(m => m.StartsWith("Ikke tegnet")));
-        // Alt som kan tegnes finnes som type, bortsett fra dreielager og utvendig håndtak til panikkbeslag, som kobles.
-        Assert.Equal(["drei", "dreip", "panu"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
+        // Alt som kan tegnes finnes som type, bortsett fra WC-skilt, som følger av varenavnet, og dreielager og utvendig håndtak til panikkbeslag, som kobles.
+        Assert.Equal(["wc", "drei", "dreip", "panu"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
     }
 
     [Theory]

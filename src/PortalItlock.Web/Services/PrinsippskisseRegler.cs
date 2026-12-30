@@ -110,6 +110,9 @@ public static partial class PrinsippskisseRegler
         _ => throw new ArgumentOutOfRangeException(nameof(kode), kode, "Ikke utstyr på vegg")
     };
 
+    /// Skilt 1 med ledig/opptatt på utsiden og låsevrider på innsiden. Har alltid med seg skilt 1.
+    public const string WcSkilt = "wc";
+
     /// Alt som kan tegnes. Typer = andre navn på komponenttypen som gir samme del.
     public static readonly IReadOnlyList<Del> Deler =
     [
@@ -123,6 +126,7 @@ public static partial class PrinsippskisseRegler
         new("handtak", "Håndtak", "Lås 1", "Bøylehåndtak", "Dørhåndtak"),
         new("vrider", "Dørvrider", "Lås 1", "Vrider"),
         new("skilt1", "Skilt 1", "Lås 1", "Skilt", "Langskilt"),
+        new(WcSkilt, "Skilt 1 med WC, ledig/opptatt", "Lås 1", "Skilt WC", "WC-skilt", "Langskilt WC"),
         new("laas2", "Låskasse 2", "Lås 2"),
         new("slutt2", "Sluttstykke 2", "Lås 2"),
         new("syl2u", "Sylinder 2 utv", "Lås 2", "Sylinder 2"),
@@ -326,6 +330,7 @@ public static partial class PrinsippskisseRegler
             kode = "auto";
         }
         t.Deler.Add(kode is "solen" or Motorlaas ? "laas1" : kode);
+        if (kode == WcSkilt) t.Deler.Add("skilt1");
         return t;
     }
 
@@ -470,6 +475,10 @@ public static partial class PrinsippskisseRegler
             {
                 kode = "auto";
             }
+            if (kode == "skilt1" && Regex.IsMatch(vare, @"\bwc\b"))
+            {
+                kode = WcSkilt;
+            }
 
             t.Deler.Add(kode);
             antall[kode] = antall.GetValueOrDefault(kode) + Math.Max(1, k.Antall);
@@ -535,6 +544,14 @@ public static partial class PrinsippskisseRegler
         }
 
         // Ting som sitter på samme sted: bare én av dem tegnes.
+        if (t.Har(WcSkilt))
+        {
+            t.Deler.Add("skilt1");
+            if (t.Har("syl1u") || t.Har("syl1i"))
+            {
+                merknader.Add("Døra har både WC-skilt og sylinder 1. Skissen viser ledig/opptatt i skiltet, ikke sylinderen.");
+            }
+        }
         if (t.Har("handtak") && t.Deler.Remove("vrider"))
         {
             merknader.Add("Døra har både håndtak og dørvrider. Skissen viser håndtaket.");
@@ -682,6 +699,7 @@ public static partial class PrinsippskisseRegler
         {
             t.Deler.Remove(kode);
             if (kode == "auto") t.Deler.Remove("autop");
+            if (kode == "skilt1") t.Deler.Remove(WcSkilt);
             if (Laaskasser.Contains(kode)) FjernLaastype(t, kode);
             if (kode is "auto" or "autop" or "drei" or "dreip") RettDorlukkere(t);
             if (kode is "karm" or "karm2" && MaaHaKarm(t) && !t.Har("karm") && !t.Har("karm2")) t.Deler.Add("karm");
@@ -690,6 +708,7 @@ public static partial class PrinsippskisseRegler
 
         t.Deler.Add(kode);
         if (kode == "autop") t.Deler.Add("auto");
+        if (kode == WcSkilt) t.Deler.Add("skilt1");
         switch (kode)
         {
             case "handtak": t.Deler.Remove("vrider"); break;
