@@ -132,7 +132,7 @@ public class VareOgLagerforbedringTests : IDisposable
         await _db.SaveChangesAsync();
 
         Assert.Equal(0, await Masseoppdatering.UtforAsync(_db, [_lk.Id], new Masseendring()));
-        Assert.Equal(1, await Masseoppdatering.UtforAsync(_db, [_lk.Id], new Masseendring { Lagervare = true, Status = "komplett", EkstraTypeId = _laas2.Id }));
+        Assert.Equal(1, await Masseoppdatering.UtforAsync(_db, [_lk.Id], new Masseendring { Lagervare = true, Status = "komplett", EkstraTypeIder = [_laas2.Id] }));
 
         await using var db = Ny();
         var c = await db.Components.SingleAsync(x => x.Id == _lk.Id);
@@ -140,6 +140,17 @@ public class VareOgLagerforbedringTests : IDisposable
         Assert.Equal([_laas2.Id], c.AndreTyper);
         Assert.Equal(_laas1.Id, c.ComponentTypeId);
         Assert.False((await db.Components.SingleAsync(x => x.Id == annen.Id)).ErKomplett);
+    }
+
+    [Fact]
+    public void Masseoppdatering_legger_til_flere_typer_uten_dubletter()
+    {
+        var c = new Component { Navn = "LK411", ComponentTypeId = 1, AndreTyper = [2, 9] };
+        Masseoppdatering.Endre(c, new Masseendring { EkstraTypeIder = [1, 2, 3, 4] });
+        Assert.Equal([2, 9, 3, 4], c.AndreTyper);
+
+        Masseoppdatering.Endre(c, new Masseendring { Aktiv = true });
+        Assert.Equal([2, 9, 3, 4], c.AndreTyper);
     }
 
     [Fact]

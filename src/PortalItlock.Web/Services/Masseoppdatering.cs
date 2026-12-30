@@ -11,7 +11,7 @@ public sealed class Masseendring
     public bool? Lagervare { get; set; }
     public string? Status { get; set; }              // "komplett", "dobbelsjekk", "ikkekontrollert"
     public int? KomponenttypeId { get; set; }
-    public int? EkstraTypeId { get; set; }
+    public List<int> EkstraTypeIder { get; set; } = [];   // legges til under «Kan også brukes som»
     public bool? Lasplan { get; set; }
     public bool? Forbruksvare { get; set; }
     public bool? IngenRabatt { get; set; }
@@ -19,7 +19,7 @@ public sealed class Masseendring
     public int? MontasjeArbeidsordre { get; set; }
     public string? Beslagslistenavn { get; set; }    // "varenummer" eller "tom"
 
-    public bool Tom => Aktiv is null && Lagervare is null && Status is null && KomponenttypeId is null && EkstraTypeId is null && Lasplan is null
+    public bool Tom => Aktiv is null && Lagervare is null && Status is null && KomponenttypeId is null && EkstraTypeIder.Count == 0 && Lasplan is null
         && Forbruksvare is null && IngenRabatt is null && MontasjeProsjekt is null && MontasjeArbeidsordre is null && Beslagslistenavn is null;
 }
 
@@ -61,9 +61,10 @@ public static class Masseoppdatering
             (c.ErKomplett, c.TrengerDobbelsjekk) = (status == "komplett", status == "dobbelsjekk");
         }
         c.ComponentTypeId = e.KomponenttypeId ?? c.ComponentTypeId;
-        if (e.EkstraTypeId is { } ekstra && ekstra != c.ComponentTypeId && !c.AndreTyper.Contains(ekstra))
+        var nye = e.EkstraTypeIder.Where(t => t != c.ComponentTypeId).Except(c.AndreTyper).ToList();
+        if (nye.Count > 0)
         {
-            c.AndreTyper = [.. c.AndreTyper, ekstra];
+            c.AndreTyper = [.. c.AndreTyper, .. nye];
         }
         c.ErSylinder = e.Lasplan ?? c.ErSylinder;
         c.ErForbruksvare = e.Forbruksvare ?? c.ErForbruksvare;

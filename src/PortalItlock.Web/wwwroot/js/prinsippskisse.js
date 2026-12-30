@@ -12,7 +12,7 @@ const har=k=>S.k.has(k),el=k=>har(k)&&(k=='esl'||S.el.has(k)),SLU=['esl','slutt2
 function tegn(v){if(!S.bare)return tegn0(v);const k=S.k,sn=S.sn,bort=[...VI,...VU,'styr','gren',...(S.fl=='1'?['medb','autop']:[])];
  S.sn=sn2()?'2':'1';S.k=new Set([...k].filter(x=>!bort.includes(x)));try{return tegn0(v)}finally{S.k=k;S.sn=sn}}
 function tegn0(v){const bare=S.bare;
- const to=S.fl=='2',W=235,P=!to?0:har('pan')&&pad()?150:har('pan')||har('pana')?235:192,T=W+P,H=440,brann=S.fu.includes('Brann')&&(har('mag')||har('maga')||SLU.some(el)),sens=['sen','senh','senk'].some(har),rorNoen=sens||[...VI,...VU,'styr','gren','auto','autop','mag','maga','karm','karm2'].some(har)||SLU.some(el),Y=bare?44:!rorNoen?56:brann?160:138,nV=Math.max(VI.filter(har).length,VU.filter(har).length),nE=SLU.filter(el).length,rB=to?(har('karmp')||har('karmp2')?57:38):nE?36+nE*8:38,mH=bare?to?72:120:85,mV=bare?to?72:120:nV?rB+(nV-1)*7+30+(S.vh?to?S.mrk?134:106:S.mrk?122:96:S.mrk?48:20):85,CW=mH+T+mV,CH=Y+H+23,sp=(v=='inn')!=(S.he=='H'),x0=sp?mV:mH,X=u=>sp?x0+T-u:x0+u,far=F[S.st],id=v+uid;
+ const to=S.fl=='2',W=235,P=!to?0:har('pan')&&pad()?150:har('pan')||har('pana')?235:192,T=W+P,H=440,brann=S.fu.includes('Brann')&&(har('mag')||har('maga')||SLU.some(el)),sens=['sen','senh','senk'].some(har),rorNoen=sens||[...VI,...VU,'styr','gren','auto','autop','mag','maga','karm','karm2'].some(har)||SLU.some(el),Y=bare?44:!rorNoen?56:brann?160:138,nV=Math.max(VI.filter(har).length,VU.filter(har).length),rB=38,mH=bare?to?72:120:85,mV=bare?to?72:120:nV?rB+(nV-1)*7+30+(S.vh?to?S.mrk?134:106:S.mrk?122:96:S.mrk?48:20):85,CW=mH+T+mV,CH=Y+H+23,sp=(v=='inn')!=(S.he=='H'),x0=sp?mV:mH,X=u=>sp?x0+T-u:x0+u,far=F[S.st],id=v+uid;
  const slag=S.sl==v,inne=v=='inn',HS=S.au=='HS',aS=HS?slag:!slag,lk1=har('luk')&&!(HS&&har('auto')),lk2=to&&har('lukp')&&!(HS&&har('autop'));let o='',cur='';const y1=214,y2=92,y3=.8*H,yk=250,yo=sens?66:56,koor=to&&har('koor'),pS=koor&&HS&&(har('auto')||har('autop'))?!slag:slag,drei=koor&&har('auto'),dreip=koor&&har('autop'),stP=to&&har('pan')&&!pad(),panE=inne&&har(to?'pana':'pan'),snk=har('sen')?'sen':slag?'senh':'senk',her=har(snk),sy=pS&&(koor||lk1||lk2)||slag&&HS&&(har('auto')||to&&har('autop'))?26:6,kp=k=>har(k)||har(k+'2'),opp=(k,l)=>har(k+'2')&&(l.endsWith('2')||!har(k)),topp2=har('karm2')||to&&har('karmp2');
  const fyll=s=>s=='m'?`url(#s${id})`:s=='i'?INN():far[0];
  const g=(k,f)=>{cur='';f();o+=`<g data-k="${k}"><title>${esc(navn(k))}</title>${cur}</g>`};
@@ -41,12 +41,11 @@ function tegn0(v){const bare=S.bare;
  // rør: hvert utstyr har sitt eget rør til koblingsnoden over døra, som på Dørmiljø-tegningene
  const c0=T/2,cb=to?54:45,bu=k=>k=='styr'?(to?90:c0-38):(to?318:c0+38),mal=[];
  vegg.forEach((k,i)=>{const v=T+rB+(nV-1-i)*7;mal.push([v,[[v,yP[k]],[us,yP[k]]]])});
- for(const op of new Set(kA.map(x=>x[1])))mal.push([op?-37:-49,[[op?-37:-49,op?yo+90:yk+70],[-7,op?yo+90:yk+70]]]);
- if(to)for(const op of new Set(kP.map(x=>x[1])))mal.push([T+(op?35:45),[[T+(op?35:45),op?yo+90:yk+70],[T+7,op?yo+90:yk+70]]]);
- else [...sluttEl].sort((a,b)=>ys[a]-ys[b]).forEach((k,i)=>mal.push([T+34+i*8,[[T+34+i*8,ys[k]+22],[W+14,ys[k]+22]]]));
- if(sens){mal.push([-7,[[-7,47]]]);if(to&&sn2())mal.push([T+7,[[T+7,47]]])}
- mags.forEach(u=>mal.push([u,[[u,0]]]));bokser.forEach(k=>mal.push([bu(k),[[bu(k),-60]]]));
- if(aS&&har('auto'))mal.push([to?135:c0,[[to?135:c0,-25]]]);if(aS&&to&&har('autop'))mal.push([T-60,[[T-60,-25]]]);
+ // alt i døra og karmen får rør ned i hjørnet av dørutsparingen: 2 rør på hver side med dørautomatikk, ellers 2 på én side
+ // (siden med karmoverføring eller sensor, ellers låssiden)
+ const aut=har('auto')||to&&har('autop'),hjorner=aut?[0,1]:karmer||sens?[0]:kP.length||sluttEl.length||mags.length?[1]:[];
+ hjorner.forEach(h=>[10,18].forEach(d=>{const u=h?T+d:-d;mal.push([u,[[u,-26]]])}));
+ bokser.forEach(k=>mal.push([bu(k),[[bu(k),-60]]]));
  if(bare)mal.length=0;
  const rorL=p=>cur+=`<polyline points="${p.map(q=>X(q[0])+','+(Y+q[1])).join(' ')}" fill="none" stroke="#222" stroke-width="2.2" stroke-linejoin="round"/>`;
  if(mal.length){const side=[mal.filter(m=>m[0]<c0-cb).sort((a,b)=>a[0]-b[0]),mal.filter(m=>m[0]>c0+cb).sort((a,b)=>b[0]-a[0])];
@@ -55,8 +54,9 @@ function tegn0(v){const bare=S.bare;
   if(brann){rorL([[c0,-118],[c0,-135]]);t('v24',c0,-146)}}
  o+=cur;
  if(mal.length){g('knode',()=>{R(c0-cb,-118,cb*2,44,S.st=='sh'?'#fff':'#d3d3d1',2);cur+=S.dok?`<text x="${X(c0)}" text-anchor="middle" style="font-size:16px"><tspan x="${X(c0)}" y="${Y-99}">Koblings-</tspan><tspan x="${X(c0)}" y="${Y-81}">node</tspan></text>`:`<text x="${X(c0)}" y="${Y-92}" text-anchor="middle">Koblingsnode</text>`});t('knode',c0-cb+2,-118);
-  if(inne){const q=sens?12:0;g('stikk',()=>{R(q-4,-90,28,17,'#fff',2);C(q+4,-81.5,4.2,'#fff');C(q+16,-81.5,4.2,'#fff')});if(sens)t('stikk',q+10,-59);else t('stikk',-16,-81.5);
-   if(har('port')){g('nett',()=>{R(51,-90,17,17,'#fff',2);R(56,-84,7,6,'#222',0)});t('nett',39,-81.5)}}}
+  // stikkontakten hører til dørautomatikken og står på samme side som den
+  if(aut&&aS){const q=sens?12:0;g('stikk',()=>{R(q-4,-90,28,17,'#fff',2);C(q+4,-81.5,4.2,'#fff');C(q+16,-81.5,4.2,'#fff')});if(hjorner.includes(0))t('stikk',q+10,-59);else t('stikk',-16,-81.5)}
+  if(inne&&har('port')){g('nett',()=>{R(51,-90,17,17,'#fff',2);R(56,-84,7,6,'#222',0)});t('nett',39,-81.5)}}
  cur='';
  o+=cur;
  // lås
@@ -155,7 +155,7 @@ function tegn0(v){const bare=S.bare;
   l(`M${q(56.6,6)}C${q(56,17)} ${q(48,24.6)} ${q(37,25)}`,sh?'#222':'#8d8d8a',sh?.8:1.1); // vinduet langs buen
   l(`M${q(14.8,9.5)}Q${q(27,4)} ${q(39,3.4)}L${q(56.6,3.4)}`,sh?'#222':'#a3a3a0',.9);
   l(`M${q(25,6)}Q${q(22.5,14)} ${q(22.5,27.2)}`,sh?'#222':'#6b6b69',.8)};
- // liten, rund innfelt boks i karmen, nederst ved hver karmoverføring. Røret går inn her
+ // liten, rund innfelt boks i karmen, nederst ved hver karmoverføring
  const rund=(u,y)=>cur+=`<circle cx="${X(u)}" cy="${Y+y}" r="5" fill="${INN()}" stroke="#222" stroke-width="1.1" stroke-dasharray="2.6 1.8"/>`;
  if(sens){const nb=to&&sn2();g('karms',()=>{for(const [u,m] of nb?[[0,1],[T,-1]]:[[0,1]]){R(m>0?u:u-7,3,7,52,'i',.5);rund(u-m*7,47);if(her)L([[u+m*7,sy+14],[u+m*14,sy+14]])}});
   if(her)g(snk,()=>{sensor(0,1);if(nb)sensor(T,-1)});
