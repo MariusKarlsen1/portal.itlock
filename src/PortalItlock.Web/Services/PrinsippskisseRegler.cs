@@ -89,7 +89,7 @@ public static partial class PrinsippskisseRegler
     public static readonly string[] Sensorer = ["sen", "senh", "senk"];
     private static readonly string[] Laaskasser = ["laas1", "laas2", "laas3"];
     private static readonly string[] Elsluttstykker = ["esl", "slutt2", "slutt3"];
-    private static readonly string[] BareTofloyet = ["autop", "lukp", "koor", "pana", "panp", "medb", "skaate", "karmp", "karmp2", "mk2"];
+    private static readonly string[] BareTofloyet = ["autop", "lukp", "dreip", "koor", "pana", "panp", "medb", "skaate", "karmp", "karmp2", "mk2"];
 
     /// Utstyr på vegg. Utvendig: kinn, nokb, port, impu og albu. Resten sitter innvendig.
     public static readonly IReadOnlyList<string> Vegg = ["kinn", "kut", "nokb", "node", "impi", "impu", "albi", "albu", "port", "sir"];
@@ -147,6 +147,8 @@ public static partial class PrinsippskisseRegler
         new("port", "Porttelefon", "Adgangskontroll"),
         new("luk", "Dørlukker aktiv fløy", "Dørlukker", "Dørlukker", "Dørlukker 1"),
         new("lukp", "Dørlukker passiv fløy", "Dørlukker", "Dørlukker 2"),
+        new("drei", "Dreielager med glideskinne aktiv fløy", "Dørlukker", "Dreielager med glideskinne", "Dreielager", "Dørlukker dreielager"),
+        new("dreip", "Dreielager med glideskinne passiv fløy", "Dørlukker", "Dreielager passiv fløy", "Dørlukker dreielager passiv fløy"),
         new("koor", "Dørkoordinator", "Dørlukker", "Koordinator", "Dørkoordinator m/dreielager", "Dørlukker koordinator"),
         new("pan", "Panikkbeslag/Skåte", "Panikkbeslag", "Panikkbeslag", "Rømningsbeslag", "Panikkbeslag passiv fløy", "Exit pad"),
         new("pana", "Panikkbeslag aktiv fløy", "Panikkbeslag", "Panikkbeslag gangfløy", "Panikkbeslag aktivfelt", "Panikkbeslag aktivt felt"),
@@ -188,7 +190,7 @@ public static partial class PrinsippskisseRegler
     // Flere stykk av disse betyr «nummer to»: på passiv fløy, eller karmoverføring nr. 2.
     private static readonly Dictionary<string, string> NummerTo = new()
     {
-        ["auto"] = "autop", ["luk"] = "lukp", ["karm"] = "karm2", ["karmp"] = "karmp2", ["albi"] = "albu",
+        ["auto"] = "autop", ["luk"] = "lukp", ["drei"] = "dreip", ["karm"] = "karm2", ["karmp"] = "karmp2", ["albi"] = "albu",
         ["pan"] = "pana", ["maga"] = "mag", ["mk"] = "mk2"
     };
 
@@ -558,7 +560,7 @@ public static partial class PrinsippskisseRegler
         }
 
         var luk = (t.Har("luk"), t.Har("lukp"));
-        if (dor.ToFloyet && RettKoordinator(t))
+        if (RettDorlukkere(t))
         {
             if (t.Har("luk") && !luk.Item1 || t.Har("lukp") && !luk.Item2)
             {
@@ -566,7 +568,9 @@ public static partial class PrinsippskisseRegler
             }
             if (luk.Item1 && !t.Har("luk") || luk.Item2 && !t.Har("lukp"))
             {
-                merknader.Add("Fløyen med dørautomatikk har dreielager i koordinatorskinnen. Dørlukkeren på den fløyen er ikke tegnet.");
+                merknader.Add(t.ToFloyet && t.Har("koor")
+                    ? "Fløyen med dørautomatikk har dreielager i koordinatorskinnen. Dørlukkeren på den fløyen er ikke tegnet."
+                    : "En fløy med dørautomatikk eller dreielager kan ikke ha dørlukker. Dørlukkeren er ikke tegnet der.");
             }
         }
 
@@ -607,19 +611,23 @@ public static partial class PrinsippskisseRegler
     public static bool LeggPassivKarm(PrinsippskisseTegning t) =>
         t.ToFloyet && Elsluttstykker.Any(t.ErElektrisk) && !t.Har("karmp") && !t.Har("karmp2") && t.Deler.Add("karmp");
 
+    /// En fløy med dørautomatikk eller dreielager har aldri dørlukker.
     /// Dørkoordinator: dørlukker på begge fløyene, men dreielager der fløyen har automatikk.
-    /// Koordinatoren tegnes alltid på motsatt side av automatikken.
+    /// Koordinatoren og dreielageret tegnes alltid på motsatt side av automatikken.
     /// Sant når noe ble endret.
-    public static bool RettKoordinator(PrinsippskisseTegning t)
+    public static bool RettDorlukkere(PrinsippskisseTegning t)
     {
-        if (!t.Har("koor"))
-        {
-            return false;
-        }
         var endret = false;
-        foreach (var (auto, luk) in new[] { ("auto", "luk"), ("autop", "lukp") })
+        foreach (var (auto, luk, drei) in new[] { ("auto", "luk", "drei"), ("autop", "lukp", "dreip") })
         {
-            endret |= t.Har(auto) ? t.Deler.Remove(luk) : t.Deler.Add(luk);
+            if (t.Har(auto) || t.Har(drei))
+            {
+                endret |= t.Deler.Remove(luk);
+            }
+            else if (t.ToFloyet && t.Har("koor"))
+            {
+                endret |= t.Deler.Add(luk);
+            }
         }
         return endret;
     }
@@ -643,7 +651,7 @@ public static partial class PrinsippskisseRegler
             t.Deler.Remove(kode);
             if (kode == "auto") t.Deler.Remove("autop");
             if (Laaskasser.Contains(kode)) FjernLaastype(t, kode);
-            if (kode is "auto" or "autop") RettKoordinator(t);
+            if (kode is "auto" or "autop" or "drei" or "dreip") RettDorlukkere(t);
             return;
         }
 
@@ -658,7 +666,10 @@ public static partial class PrinsippskisseRegler
                 t.Deler.Remove("slutt1");
                 if (t.ErSolenoid) FjernLaastype(t, "laas1");
                 break;
-            case "koor" or "auto" or "autop": RettKoordinator(t); break;
+            // Det som ble huket av sist, gjelder.
+            case "luk": t.Deler.ExceptWith(["auto", "autop", "drei"]); RettDorlukkere(t); break;
+            case "lukp": t.Deler.ExceptWith(["autop", "dreip"]); break;
+            case "koor" or "auto" or "autop" or "drei" or "dreip": RettDorlukkere(t); break;
             case "sen": t.Deler.ExceptWith(["senh", "senk"]); break;
             case "senh" or "senk": t.Deler.Remove("sen"); break;
         }
@@ -723,9 +734,9 @@ public static partial class PrinsippskisseRegler
             v.Add("Elektrisk sluttstykke i passiv fløy, men ingen karmoverføring på passiv fløy.");
         if (t.ToFloyet && t.Deler.Count > 0 && !t.Har("pan") && !t.Har("skaate"))
             v.Add("Tofløyet dør uten skåte eller stangbeslag på passiv fløy.");
-        if (t.Automatikkside == "HS" && (t.Har("auto") && t.Har("luk") || t.ToFloyet && t.Har("autop") && t.Har("lukp")))
-            v.Add("Dørautomatikk på hengselsiden og dørlukker sitter på samme sted. Dørlukkeren er ikke tegnet på den fløyen.");
-        if (t.ToFloyet && t.Har("koor") && (!t.Har("luk") && !t.Har("auto") || !t.Har("lukp") && !t.Har("autop")))
+        if (t.Har("drei") && !t.Har("auto") || t.ToFloyet && t.Har("dreip") && !t.Har("autop"))
+            v.Add("Dreielager på en fløy uten dørautomatikk. Sjekk om fløyen skal ha dørlukker.");
+        if (t.ToFloyet && t.Har("koor") && (!t.Har("luk") && !t.Har("auto") && !t.Har("drei") || !t.Har("lukp") && !t.Har("autop") && !t.Har("dreip")))
             v.Add("Dørkoordinator må ha dørlukker eller dreielager på begge fløyene.");
         if (t.ToFloyet && t.Har("pana") && !t.Har("pan"))
             v.Add("Panikkbeslag bare på aktiv fløy. Sjekk hvordan passiv fløy åpnes ved rømning.");
@@ -759,7 +770,7 @@ public static partial class PrinsippskisseRegler
         new("Tofløyet, magnetlås og rømningsbeslag", true, "laas1 slutt1 syl1u syl1i skilt1 handtak laas2 syl2u syl2i skilt2 pan mag luk karm nokb node kut kinn", "laas1:sol", "Rømning"),
         new("Tofløyet branndør, magnet på begge fløyer", true, "laas1 slutt1 vrider skilt1 pan mag maga medb koor luk lukp kut kinn node", "", "Brann Rømning"),
         new("Tofløyet branndør, rømningsbeslag og el. sluttstykke", true, "laas1 esl vrider syl1u syl1i pan mag medb koor luk lukp karmp nokb impi kinn", "", "Brann Rømning"),
-        new("Tofløyet med automatikk og automatskåter", true, "laas1 esl vrider syl1u syl1i skaate mag medb auto autop luk lukp karmp kinn impi node", "", "Brann Rømning"),
+        new("Tofløyet med automatikk og automatskåter", true, "laas1 esl vrider syl1u syl1i skaate mag medb auto autop karmp kinn impi node", "", "Brann Rømning"),
         new("Panikkbeslag, magnetlås og motorlås", false, "pan vrider laas2 slutt2 karm maga luk kinn kut node", "laas2:mot", "Brann Rømning"),
         new("Tofløyet, panikkbeslag på begge fløyer", true, "pan pana vrider mag maga medb koor luk lukp kinn kut node", "", "Brann Rømning"),
         new("Tofløyet, koordinator og automatikk på aktiv fløy", true, "laas1 esl vrider syl1u pan mag maga medb koor auto lukp karmp kinn albi albu node", "", "Brann Rømning"),

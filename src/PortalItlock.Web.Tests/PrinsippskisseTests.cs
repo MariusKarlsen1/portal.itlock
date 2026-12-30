@@ -321,6 +321,43 @@ public class PrinsippskisseTests
     }
 
     [Fact]
+    public void Floy_med_automatikk_har_aldri_dorlukker_men_kan_ha_dreielager()
+    {
+        var (t, m) = Fra(Dor(false, "Dørautomatikk", "Dørlukker aktiv fløy"));
+        Assert.Equal(["auto"], t.Deler.Where(d => d is "auto" or "luk" or "drei"));
+        Assert.Contains(m, x => x.Contains("kan ikke ha dørlukker"));
+
+        // Bare fløyen med automatikk mister dørlukkeren.
+        (t, _) = Fra(Dor(true, "Dørautomatikk", "Dørlukker aktiv fløy", "Dørlukker passiv fløy", "Panikkbeslag/Skåte"));
+        Assert.Equal(["lukp"], t.Deler.Where(d => d is "luk" or "lukp"));
+
+        (t, m) = Fra(Dor(false, "Dørautomatikk", "Dørlukker dreielager"));
+        Assert.True(t.Har("drei") && t.Har("auto") && !t.Har("luk"));
+        Assert.DoesNotContain(m, x => x.Contains("Dreielager"));
+
+        PrinsippskisseRegler.Veksle(t, "luk", true);
+        Assert.Equal(["luk"], t.Deler.Where(d => d is "auto" or "luk" or "drei"));
+        PrinsippskisseRegler.Veksle(t, "auto", true);
+        Assert.False(t.Har("luk"));
+    }
+
+    [Fact]
+    public void Dreielager_kan_komme_frem_naar_to_valgte_typer_er_sammen()
+    {
+        var d = Dor(false, "Dørautomatikk", "Glideskinne spesial");
+        d.Komponenter[0].Component!.Type!.Id = 1;
+        d.Komponenter[1].Component!.Type!.Id = 2;
+        int[] ider = [1, 2];
+        PrinsippskisseRegler.Regel[] regler = [new("drei", ider.ToDictionary(i => i, _ => 1))];
+        var (t, m) = PrinsippskisseRegler.FraDor(d, new(), regler);
+        Assert.True(t.Har("drei") && t.Har("auto"));
+        Assert.DoesNotContain(m, x => x.Contains("ikke har en regel"));
+
+        d.Komponenter = [.. d.Komponenter.Take(1)];
+        Assert.False(PrinsippskisseRegler.FraDor(d, new(), regler).Tegning.Har("drei"));
+    }
+
+    [Fact]
     public void Koordinator_kjennes_igjen_paa_varenavnet()
     {
         var d = Dor(true, "Panikkbeslag/Skåte");
@@ -421,8 +458,8 @@ public class PrinsippskisseTests
         Assert.DoesNotContain("Karmoverføring aktiv fløy", typer);
         Assert.Contains("Låskasse 3", typer);
         Assert.Empty(Fra(Dor(true, [.. typer])).M.Where(m => m.StartsWith("Ikke tegnet")));
-        // Alt som kan tegnes finnes som type, bortsett fra utvendig håndtak til panikkbeslag, som kobles.
-        Assert.Equal(["panu"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
+        // Alt som kan tegnes finnes som type, bortsett fra dreielager og utvendig håndtak til panikkbeslag, som kobles.
+        Assert.Equal(["drei", "dreip", "panu"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
     }
 
     [Theory]
