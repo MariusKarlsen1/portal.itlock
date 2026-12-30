@@ -441,11 +441,13 @@ public static partial class PrinsippskisseRegler
                 continue;
             }
 
-            // Varenavnet sier om låsen er elektrisk når komponenttypen ikke gjør det.
-            if (Laaskasser.Contains(kode) && (vare.Contains("motorlås") || kode == "laas1" && vare.Contains("solenoid")))
+            // En motorlås er motorlås også når den er valgt som låskasse 2 eller 3. Det ser vi av den vanlige typen på varen, eller av varenavnet.
+            var vanlig = DelFor(k.Component?.Type?.Navn, k.Component?.Type?.SkisseDel);
+            var motor = vanlig == Motorlaas || vare.Contains("motorlås");
+            if (Laaskasser.Contains(kode) && (motor || kode == "laas1" && (vanlig == "solen" || vare.Contains("solenoid"))))
             {
                 t.Elektriske.Add(kode);
-                t.Laas[kode] = vare.Contains("motorlås") ? "mot" : "sol";
+                t.Laas[kode] = motor ? "mot" : "sol";
             }
             else if (kode is "slutt1" or "slutt2" or "slutt3" && ErElsluttstykke(vare))
             {

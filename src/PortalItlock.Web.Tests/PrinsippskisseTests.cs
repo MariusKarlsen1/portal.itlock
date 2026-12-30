@@ -374,6 +374,24 @@ public class PrinsippskisseTests
         Assert.True(Fra(d).T.Har("karm"));
     }
 
+    [Theory]
+    [InlineData("1", "Låskasse 2", "laas2")]
+    [InlineData("1", "Låskasse 3", "laas3")]
+    [InlineData("2", "Låskasse 2", "laas2")]
+    [InlineData("2", "Låskasse 3", "laas3")]
+    public void Motorlaas_valgt_som_laaskasse_2_eller_3_i_pakken_har_karmoverforing(string floyer, string valgt, string kode)
+    {
+        var dor = PakkeSkisse.SomDor("Pakke", floyer,
+        [
+            new("LK411", new ComponentType { Navn = "Låskasse 1" }, 1),
+            new("EL520", new ComponentType { Navn = valgt }, 1, new ComponentType { Navn = "Motorlås" })
+        ], []);
+        var (t, _) = Fra(dor);
+        Assert.True(t.Har(kode) && t.Har("karm"));
+        Assert.Equal("mot", t.Laas[kode]);
+        Assert.False(t.Laas.ContainsKey("laas1"));
+    }
+
     [Fact]
     public void Dreielager_kan_komme_frem_naar_to_valgte_typer_er_sammen()
     {
