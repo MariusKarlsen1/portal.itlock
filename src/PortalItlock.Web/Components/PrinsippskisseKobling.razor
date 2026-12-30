@@ -1,11 +1,13 @@
 @using Microsoft.EntityFrameworkCore
 @using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
 @using PortalItlock.Web.Services
 @inject ApplicationDbContext Db
 @inject IJSRuntime JS
 
 @* Hver del som kan tegnes, med bilde og komponenttypene som gir den. Lagres med en gang. *@
 <p class="pk-inn">Her ser du hva hver komponenttype tegnes som. Legg typen ved siden av bildet den skal vises som, så kommer den slik på alle dørene. Standard er satt etter navnet, og du kan endre alt. Det lagres med en gang.</p>
+<p class="pk-inn">Panikkbeslag kan også følge flere typer sammen. Trykk «Når flere er sammen» for å få samme tegning i en egen rad, og legg inn typene døra må ha.</p>
 
 <form class="pk-ny" @onsubmit="LagNy">
     <label>Ny komponenttype<input type="text" maxlength="100" placeholder="F.eks. Flatscan HS og KS" @bind="_nyttNavn" @bind:event="oninput" /></label>
@@ -32,22 +34,83 @@
             <div class="pk-hode"><b>@gruppe.Key</b></div>
             @foreach (var d in gruppe)
             {
-                <div class="pk-rad" @key="d.Kode">
-                    <span class="pk-bilde" data-del="@d.Kode"></span>
-                    <b>@Navn(d)</b>
-                    <div class="pk-typer">
-                        @foreach (var t in _typer.Where(t => PrinsippskisseRegler.DelFor(t.Navn, t.Del) == d.Kode))
+                var kopier = _regler.Where(r => !r.Skjult && r.Del == d.Kode).ToList();
+                @if (Synlig(d))
+                {
+                    <div class="pk-rad" @key="d.Kode">
+                        <span class="pk-bilde" data-del="@d.Kode"></span>
+                        <b>@Navn(d)@if (kopier.Count > 0) {<small>Når én av typene er på døra</small>}</b>
+                        <div class="pk-typer">
+                            @foreach (var t in _typer.Where(t => PrinsippskisseRegler.DelFor(t.Navn, t.Del) == d.Kode))
+                            {
+                                <span class="pk-type" @key="t.Id">@t.Navn<button type="button" title="Fjern @t.Navn herfra" aria-label="Fjern @t.Navn fra @d.Navn" @onclick="@(() => Sett(t, PrinsippskisseRegler.Ingen))"><Icon Name="x" /></button></span>
+                            }
+                        </div>
+                        <select @key="@($"{d.Kode}-{_runde}")" aria-label="Legg til komponenttype på @d.Navn" @onchange="@(e => LeggTil(d.Kode, $"{e.Value}"))">
+                            <option value="" selected>Legg til komponenttype …</option>
+                            @foreach (var t in _typer.Where(t => PrinsippskisseRegler.DelFor(t.Navn, t.Del) != d.Kode).OrderBy(t => t.Navn))
+                            {
+                                <option value="@t.Id">@t.Navn</option>
+                            }
+                        </select>
+                        <div class="pk-knapper">
+                            @if (gruppe.Key == "Panikkbeslag")
+                            {
+                                <button type="button" title="Samme tegning i en egen rad, som bare gjelder når flere typer er på døra samtidig" @onclick="@(() => NyRegel(d.Kode))">Når flere er sammen</button>
+                            }
+                            <button type="button" class="pk-fjern" title="Fjern raden" aria-label="Fjern raden @Navn(d)" @onclick="@(() => Fjern(d))"><Icon Name="x" /></button>
+                        </div>
+                        @if (_fjerner == d.Kode)
                         {
-                            <span class="pk-type" @key="t.Id">@t.Navn<button type="button" title="Fjern @t.Navn herfra" aria-label="Fjern @t.Navn fra @d.Navn" @onclick="@(() => Sett(t, PrinsippskisseRegler.Ingen))"><Icon Name="x" /></button></span>
+                            <div class="pk-spor" role="alert">
+                                <span>Fjerne raden? Disse blir ikke tegnet lenger: @string.Join(", ", TyperFor(d.Kode).Select(t => t.Navn))</span>
+                                <button type="button" class="pk-ja" @onclick="@(() => FjernNaa(d.Kode))">Fjern raden</button>
+                                <button type="button" @onclick="@(() => _fjerner = null)">Avbryt</button>
+                            </div>
                         }
                     </div>
-                    <select @key="@($"{d.Kode}-{_runde}")" aria-label="Legg til komponenttype på @d.Navn" @onchange="@(e => LeggTil(d.Kode, $"{e.Value}"))">
-                        <option value="" selected>Legg til komponenttype …</option>
-                        @foreach (var t in _typer.Where(t => PrinsippskisseRegler.DelFor(t.Navn, t.Del) != d.Kode).OrderBy(t => t.Navn))
-                        {
-                            <option value="@t.Id">@t.Navn</option>
-                        }
-                    </select>
+                }
+                @foreach (var r in kopier)
+                {
+                    <div class="pk-rad pk-sammen" @key="@($"r{r.Id}")">
+                        <span class="pk-bilde" data-del="@d.Kode"></span>
+                        <b>@Navn(d)<small>Når alle disse er på samme dør</small></b>
+                        <div class="pk-typer">
+                            @foreach (var x in r.Typer)
+                            {
+                                var navn = _typer.FirstOrDefault(t => t.Id == x.ComponentTypeId)?.Navn ?? "Slettet type";
+                                @if (x != r.Typer[0])
+                                {
+                                    <span class="pk-pluss">+</span>
+                                }
+                                <span class="pk-type" @key="x.Id">@(x.Antall > 1 ? $"{x.Antall} stk " : "")@navn<button type="button" title="Fjern @navn herfra" aria-label="Fjern @navn fra regelen" @onclick="@(() => FjernFraRegel(r, x))"><Icon Name="x" /></button></span>
+                            }
+                            @if (r.Typer.Sum(x => x.Antall) < 2)
+                            {
+                                <span class="pk-hint">@(r.Typer.Count == 0 ? "Legg til minst to typer. Regelen gjelder først da." : "Legg til én type til. Velg samme type igjen hvis døra skal ha 2 stk.")</span>
+                            }
+                        </div>
+                        <select @key="@($"r{r.Id}-{_runde}")" aria-label="Legg til komponenttype i regelen for @Navn(d)" @onchange="@(e => LeggTilIRegel(r, $"{e.Value}"))">
+                            <option value="" selected>Legg til komponenttype …</option>
+                            @foreach (var t in _typer.OrderBy(t => t.Navn))
+                            {
+                                <option value="@t.Id">@t.Navn</option>
+                            }
+                        </select>
+                        <div class="pk-knapper">
+                            <button type="button" class="pk-fjern" title="Fjern raden" aria-label="Fjern regelen for @Navn(d)" @onclick="@(() => SlettRegel(r))"><Icon Name="x" /></button>
+                        </div>
+                    </div>
+                }
+            }
+            @if (gruppe.Where(d => !Synlig(d)).ToList() is { Count: > 0 } borte)
+            {
+                <div class="pk-borte">
+                    <span>Fjernede rader:</span>
+                    @foreach (var d in borte)
+                    {
+                        <button type="button" @key="d.Kode" title="Legg raden tilbake" @onclick="@(() => VisIgjen(d.Kode))">@Navn(d)<Icon Name="plus" /></button>
+                    }
                 </div>
             }
         </section>
@@ -63,6 +126,96 @@
     }
 
     private List<Type> _typer = [];
+    private List<SkisseRegel> _regler = [];
+    private string? _fjerner;
+    private bool _tegnBilder = true;
+
+    private IEnumerable<Type> TyperFor(string kode) => _typer.Where(t => PrinsippskisseRegler.DelFor(t.Navn, t.Del) == kode);
+
+    // En fjernet rad vises likevel når noe er koblet til den, så ingenting tegnes uten at det synes her.
+    private bool Synlig(PrinsippskisseRegler.Del d) =>
+        !_regler.Any(r => r.Skjult && r.Del == d.Kode) || TyperFor(d.Kode).Any();
+
+    private async Task<SkisseRegel> Lagre(SkisseRegel regel)
+    {
+        Db.SkisseRegler.Add(regel);
+        await Db.SaveChangesAsync();
+        Db.Entry(regel).State = EntityState.Detached;
+        _regler.Add(regel);
+        return regel;
+    }
+
+    private async Task NyRegel(string kode)
+    {
+        await Lagre(new SkisseRegel { Del = kode });
+        _tegnBilder = true;
+    }
+
+    private async Task SlettRegel(SkisseRegel r)
+    {
+        _regler.Remove(r);
+        await Db.SkisseRegler.Where(x => x.Id == r.Id).ExecuteDeleteAsync();
+    }
+
+    private async Task LeggTilIRegel(SkisseRegel r, string id)
+    {
+        if (_typer.FirstOrDefault(t => $"{t.Id}" == id) is not { } type)
+        {
+            return;
+        }
+        if (r.Typer.FirstOrDefault(x => x.ComponentTypeId == type.Id) is { } finnes)
+        {
+            finnes.Antall++;
+            await Db.SkisseRegelTyper.Where(x => x.Id == finnes.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Antall, finnes.Antall));
+        }
+        else
+        {
+            var ny = new SkisseRegelType { SkisseRegelId = r.Id, ComponentTypeId = type.Id };
+            Db.SkisseRegelTyper.Add(ny);
+            await Db.SaveChangesAsync();
+            Db.Entry(ny).State = EntityState.Detached;
+            r.Typer.Add(ny);
+        }
+        _runde++;
+    }
+
+    private async Task FjernFraRegel(SkisseRegel r, SkisseRegelType x)
+    {
+        r.Typer.Remove(x);
+        await Db.SkisseRegelTyper.Where(t => t.Id == x.Id).ExecuteDeleteAsync();
+    }
+
+    private async Task Fjern(PrinsippskisseRegler.Del d)
+    {
+        if (TyperFor(d.Kode).Any())
+        {
+            _fjerner = d.Kode;
+            return;
+        }
+        await FjernNaa(d.Kode);
+    }
+
+    // Typene på raden tegnes ikke lenger. Radene med «når flere er sammen» blir stående.
+    private async Task FjernNaa(string kode)
+    {
+        _fjerner = null;
+        foreach (var t in TyperFor(kode).ToList())
+        {
+            await Sett(t, PrinsippskisseRegler.Ingen);
+        }
+        if (!_regler.Any(r => r.Skjult && r.Del == kode))
+        {
+            await Lagre(new SkisseRegel { Del = kode, Skjult = true });
+        }
+    }
+
+    private async Task VisIgjen(string kode)
+    {
+        await Db.SkisseRegler.Where(r => r.Skjult && r.Del == kode).ExecuteDeleteAsync();
+        _regler.RemoveAll(r => r.Skjult && r.Del == kode);
+        _tegnBilder = true;
+    }
+
     private ElementReference _rot;
     private int _runde;
     private string _nyttNavn = "";
@@ -85,7 +238,7 @@
         _lagrer = true;
         try
         {
-            var ny = new PortalItlock.Web.Models.ComponentType
+            var ny = new ComponentType
             {
                 Navn = navn,
                 Sortering = (await Db.ComponentTypes.MaxAsync(t => (int?)t.Sortering) ?? 0) + 1,
@@ -113,14 +266,19 @@
         _ => d.Navn
     };
 
-    protected override async Task OnInitializedAsync() =>
+    protected override async Task OnInitializedAsync()
+    {
+        _regler = await Db.SkisseRegler.AsNoTracking().Include(r => r.Typer.OrderBy(t => t.Id)).OrderBy(r => r.Id).ToListAsync();
         _typer = await Db.ComponentTypes.AsNoTracking().OrderBy(t => t.Sortering).ThenBy(t => t.Navn)
             .Select(t => new Type { Id = t.Id, Navn = t.Navn, Del = t.SkisseDel }).ToListAsync();
+        _tegnBilder = true;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        if (_tegnBilder)
         {
+            _tegnBilder = false;
             await JS.InvokeVoidAsync("prinsippskisse.deler", _rot,
                 PrinsippskisseRegler.Koblinger.Select(d => new { kode = d.Kode, tegning = PrinsippskisseRegler.Eksempel(d.Kode) }));
         }

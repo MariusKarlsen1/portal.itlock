@@ -27,6 +27,37 @@ public class OrganisasjonKopiTests : IDisposable
         return (cs, db);
     }
 
+    // Skissereglene følger komponentregisteret, og blir ikke doble når det kopieres på nytt.
+    [Fact]
+    public async Task KopiererSkissereglerUtenDuplikater()
+    {
+        var (kildeCs, kilde) = LagDb("kilde");
+        var (malCs, mal) = LagDb("mal");
+        kilde.Add(new SkisseRegel
+        {
+            Del = "pana-opp",
+            Typer = [new SkisseRegelType { ComponentType = new ComponentType { Navn = "Regeltype A" }, Antall = 2 }, new SkisseRegelType { ComponentType = new ComponentType { Navn = "Regeltype B" } }]
+        });
+        await kilde.SaveChangesAsync();
+        await kilde.DisposeAsync();
+        // Forskyver Id-ene i mottakeren.
+        mal.Add(new ComponentType { Navn = "Noe annet" });
+        await mal.SaveChangesAsync();
+        await mal.DisposeAsync();
+
+        for (var i = 0; i < 2; i++)
+        {
+            var res = await OrganisasjonKopiService.KopierUtenBackupAsync(kildeCs, malCs, "kilde", ["komponenter"], []);
+            Assert.True(res.Ok, res.Melding);
+        }
+
+        await using var sjekk = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(malCs).Options);
+        var regel = Assert.Single(await sjekk.SkisseRegler.Include(r => r.Typer).ThenInclude(t => t.ComponentType).ToListAsync());
+        Assert.Equal([("Regeltype A", 2), ("Regeltype B", 1)], regel.Typer.OrderBy(t => t.ComponentType!.Navn).Select(t => (t.ComponentType!.Navn, t.Antall)));
+        var hentet = Assert.Single(await PrinsippskisseRegler.HentReglerAsync(sjekk));
+        Assert.Equal(3, hentet.Typer.Values.Sum());
+    }
+
     [Fact]
     public async Task KopiererGrunndataOgProsjektMedTilbudOgOrdre()
     {

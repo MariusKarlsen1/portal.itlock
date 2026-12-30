@@ -89,6 +89,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<RequirementDimension> RequirementDimensions => Set<RequirementDimension>();
     public DbSet<RequirementValue> RequirementValues => Set<RequirementValue>();
     public DbSet<ComponentType> ComponentTypes => Set<ComponentType>();
+    public DbSet<SkisseRegel> SkisseRegler => Set<SkisseRegel>();
+    public DbSet<SkisseRegelType> SkisseRegelTyper => Set<SkisseRegelType>();
     public DbSet<Component> Components => Set<Component>();
     public DbSet<Package> Packages => Set<Package>();
     public DbSet<PackageRequirement> PackageRequirements => Set<PackageRequirement>();

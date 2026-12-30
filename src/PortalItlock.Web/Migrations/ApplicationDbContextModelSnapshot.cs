@@ -8291,6 +8291,52 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("SjekklistePunkter");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.SkisseRegel", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Del")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nokkel")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Skjult")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SkisseRegler");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.SkisseRegelType", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Antall")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ComponentTypeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SkisseRegelId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComponentTypeId");
+
+                    b.HasIndex("SkisseRegelId");
+
+                    b.ToTable("SkisseRegelTyper");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.Snarvei", b =>
                 {
                     b.Property<int>("Id")
@@ -11649,6 +11695,25 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("SjekklisteMal");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.SkisseRegelType", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.ComponentType", "ComponentType")
+                        .WithMany()
+                        .HasForeignKey("ComponentTypeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PortalItlock.Web.Models.SkisseRegel", "SkisseRegel")
+                        .WithMany("Typer")
+                        .HasForeignKey("SkisseRegelId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ComponentType");
+
+                    b.Navigation("SkisseRegel");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.SystemVedlegg", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.Nokkelsystem", "Nokkelsystem")
@@ -12318,6 +12383,11 @@ namespace PortalItlock.Web.Migrations
             modelBuilder.Entity("PortalItlock.Web.Models.SjekklisteMal", b =>
                 {
                     b.Navigation("Punkter");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.SkisseRegel", b =>
+                {
+                    b.Navigation("Typer");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.Ticket", b =>

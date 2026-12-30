@@ -124,7 +124,7 @@ function tegn0(v){const bare=S.bare;
   // armen: bredest ved klossen, smalere mot bolten
   D(`M${x(s0)} ${y(4.8)}L${x(c+2)} ${y(5.6)}Q${x(c+4.8)} ${y(5.8)} ${x(c+4.8)} ${y(8.1)}Q${x(c+4.8)} ${y(10.4)} ${x(c+2)} ${y(10.6)}L${x(s0)} ${y(11.4)}Q${x(s0-2)} ${y(11.3)} ${x(s0-2)} ${y(9)}V${y(7.2)}Q${x(s0-2)} ${y(4.9)} ${x(s0)} ${y(4.8)}Z`,'#222',.9,V);
   cur+='</g>'};
- if(aS&&har('auto'))g('auto',()=>{R(6,-25,to&&har('autop')?T-12:164,21);arm(0,1)});
+ if(aS&&har('auto'))g('auto',()=>{const b=to&&har('autop');R(6,-25,b?T-12:164,21);if(b)R(136,-25,T-272,21);arm(0,1)});
  if(aS&&to&&har('autop'))g('autop',()=>{if(!har('auto'))R(T-136,-25,130,21);arm(T,-1)});
  // sikkerhetssensor øverst i hjørnet ved hengslene
  const sensor=(u,m)=>{const q=(a,b)=>X(u+m*a)+' '+(Y+sy+b),sh=S.st=='sh',l=(d,c,w)=>cur+=`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -169,11 +169,11 @@ function tegn0(v){const bare=S.bare;
 const INN=()=>S.st=='sh'?'#fff':'#ececea';
 const monstre=(id,far)=>`<linearGradient id="f${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#565654"/><stop offset=".35" stop-color="#2e2e2d"/><stop offset="1" stop-color="#1a1a19"/></linearGradient><pattern id="s${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/><path d="M0 0V6" stroke="${far[1]}" stroke-width="3"/></pattern>`;
 // sensor på én eller begge fløyer. Følger antall automatikker til noe annet er valgt
-function sn2(){return S.sn?S.sn=='2':har('autop')}
+function sn2(){return S.sn=='2'}
 
 function bygg(t,merke) {
   S={k:new Set(t.deler),el:new Set(t.elektriske),typ:t.laas||{},fu:t.funksjoner||[],h:t.alleHoyder||{},navn:t.navn||{},fl:t.toFloyet?'2':'1',he:t.hengsler,sl:t.slaar,
-    st:t.svartHvitt?'sh':'gra',au:t.automatikkside,pt:t.panikktype||'pad',pa:t.panikkAktiv||'bort',sn:t.sensorBegge==null?'':t.sensorBegge?'2':'1',mrk:!!t.merking,vh:!!t.visHoyder,bare:!!t.bareDora,dok:!!t.dokument};
+    st:t.svartHvitt?'sh':'gra',au:t.automatikkside,pt:t.panikktype||'pad',pa:t.panikkAktiv||'bort',sn:t.sensorPaaBegge?'2':'1',mrk:!!t.merking,vh:!!t.visHoyder,bare:!!t.bareDora,dok:!!t.dokument};
   uid=merke;nr=[];
   let inn=tegn('inn'),ut=tegn('ut');
   if(S.mrk){const o=Object.keys(S.navn),ix=k=>{const i=o.indexOf(k);return i<0?999:i};nr.sort((a,b)=>ix(a)-ix(b));inn=tegn('inn');ut=tegn('ut')}
@@ -229,7 +229,7 @@ function del(el, kode, t) {
 
 return {
   // Bilder av delene. liste: [{ kode, tegning }], tegnes i elementene med data-del = koden.
-  deler: function (rot, liste) { for (const { kode, tegning } of liste) { const el = rot?.querySelector(`[data-del="${kode}"]`); if (el) del(el, kode, tegning); } },
+  deler: function (rot, liste) { for (const { kode, tegning } of liste) { for (const el of rot?.querySelectorAll(`[data-del="${kode}"]`) ?? []) if (!el.firstChild) del(el, kode, tegning); } },
   // Bildene og tekstene til PDF-en (Services/PrinsippskissePdf.cs).
   tilPdf: async function (tegning) {
     const d = document.createElement('div'); d.innerHTML = innhold(tegning, 'd' + (++teller), false);

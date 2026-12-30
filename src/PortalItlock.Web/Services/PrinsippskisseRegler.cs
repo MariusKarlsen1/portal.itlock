@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using PortalItlock.Web.Data;
 using PortalItlock.Web.Models;
 
 namespace PortalItlock.Web.Services;
@@ -24,8 +26,10 @@ public class PrinsippskisseTegning
     public string Panikktype => Panikk ?? (Har("pana") ? "stang" : "pad");
     /// Panikkbeslag på aktiv fløy og på enfløyet dør: «bort», «opp» eller «stang».
     public string PanikkAktiv { get; set; } = "bort";
-    /// Null = følger antall automatikker.
-    public bool? SensorBegge { get; set; }
+    /// To sett sikkerhetssensorer: ett på hver fløy når døra også har to automatikker.
+    public bool SensorBegge { get; set; }
+    /// Sensorene følger automatikken, så passiv fløy får bare sensor når den har automatikk.
+    public bool SensorPaaBegge => ToFloyet && Har("autop") && SensorBegge;
     /// Bare høyder som er endret for hånd. Resten følger reglene fra Dørmiljø.
     public Dictionary<string, int> Hoyder { get; set; } = [];
     /// Høyden på alt utstyret på veggen, i cm over ferdig gulv til senter.
@@ -126,8 +130,7 @@ public static partial class PrinsippskisseRegler
         new("skilt2", "Skilt 2", "Lås 2"),
         new("laas3", "Låskasse 3", "Lås 3"),
         new("slutt3", "Sluttstykke 3", "Lås 3"),
-        new("auto", "Dørautomatikk", "Dørautomatikk", "Dørautomatikk 1", "Dørautomatikk aktiv fløy", "Slagdørsautomatikk"),
-        new("autop", "Dørautomatikk passiv fløy", "Dørautomatikk", "Dørautomatikk 2"),
+        new("auto", "Dørautomatikk", "Dørautomatikk", "Dørautomatikk 1", "Dørautomatikk aktiv fløy", "Slagdørsautomatikk", "Dørautomatikk passiv fløy", "Dørautomatikk 2"),
         new("sen", "Sikkerhetssensor", "Dørautomatikk", "Sikkerhetssensorer", "Flatscan"),
         new("senh", "Sikkerhetssensor HS", "Dørautomatikk", "Flatscan HS", "Sikkerhetssensor hengselside"),
         new("senk", "Sikkerhetssensor KS", "Dørautomatikk", "Flatscan KS", "Sikkerhetssensor karmside"),
@@ -164,9 +167,19 @@ public static partial class PrinsippskisseRegler
         new("kikk", "Kikkhull", "Annet", "Dørkikkert"),
     ];
 
-    public static readonly IReadOnlyDictionary<string, string> Navn = Deler.ToDictionary(d => d.Kode, d => d.Navn);
+    public static readonly IReadOnlyDictionary<string, string> Navn = Deler.Select(d => (d.Kode, d.Navn))
+        // Nummer to på en tofløyet dør. Kan ikke velges for seg: én automatikk sitter alltid på aktiv fløy.
+        .Append(("autop", "Dørautomatikk 2")).ToDictionary(d => d.Item1, d => d.Item2);
 
-    private static readonly Dictionary<string, string> KodeForType = Deler
+    // Dørautomatikk der komponenttypen sier siden: hengselside har glideskinne, karmside har arm.
+    private const string AutoHs = "auto-hs", AutoKs = "auto-ks";
+    private static readonly Del[] Automatikksider =
+    [
+        new(AutoHs, "Dørautomatikk HS, glideskinne", "Dørautomatikk", "Dørautomatikk HS", "Dørautomatikk hengselside", "Dørautomatikk glideskinne"),
+        new(AutoKs, "Dørautomatikk KS, arm", "Dørautomatikk", "Dørautomatikk KS", "Dørautomatikk karmside", "Dørautomatikk arm"),
+    ];
+
+    private static readonly Dictionary<string, string> KodeForType = Deler.Concat(Automatikksider)
         .SelectMany(d => d.Typer.Prepend(d.Navn).Select(t => (Type: Norm(t), d.Kode)))
         .ToDictionary(x => x.Type, x => x.Kode);
 
@@ -215,9 +228,28 @@ public static partial class PrinsippskisseRegler
         new("pan-begge-stang", "Panikkbeslag begge fløyer: over på aktiv, over, opp og ned på passiv", "bort", "stang"),
     ];
 
+    /// En tegning av panikkbeslag som krever at flere komponenttyper ligger på døra samtidig.
+    public sealed record Regel(string Del, IReadOnlyDictionary<int, int> Typer);
+
+    public static async Task<List<Regel>> HentReglerAsync(ApplicationDbContext db) =>
+        [.. (await db.SkisseRegler.AsNoTracking().Include(r => r.Typer).Where(r => !r.Skjult).OrderBy(r => r.Id).ToListAsync())
+            .Where(r => r.Typer.Sum(t => t.Antall) > 1)
+            .Select(r => new Regel(r.Del, r.Typer.GroupBy(t => t.ComponentTypeId).ToDictionary(g => g.Key, g => g.Sum(t => t.Antall))))];
+
+    // Reglene der alle typene ligger på døra. Inngår en regel i en større som også slår til, gjelder bare den største.
+    private static List<Regel> Treff(IEnumerable<DorKomponent> beslag, IReadOnlyList<Regel> regler)
+    {
+        var paa = beslag.Where(k => k.Type is not null).GroupBy(k => k.Type!.Id).ToDictionary(g => g.Key, g => g.Sum(k => Math.Max(1, k.Antall)));
+        var treff = regler.Where(r => r.Typer.All(t => paa.GetValueOrDefault(t.Key) >= t.Value)).ToList();
+        return [.. treff.Where(r => !treff.Any(s => s != r && s.Typer.Values.Sum() > r.Typer.Values.Sum() && r.Typer.All(t => s.Typer.GetValueOrDefault(t.Key) >= t.Value)))];
+    }
+
+    private static bool ErPanikk(string? del) => del is "pan" or "pana" || Panikkvarianter.Any(p => p.Kode == del);
+
     /// Det en komponenttype kan kobles til på siden under Administrasjon.
     public static readonly IReadOnlyList<Del> Koblinger =
-        [.. Deler.TakeWhile(d => d.Kode != "slutt1"), new(Motorlaas, "Motorlås", "Lås 1"), .. Deler.SkipWhile(d => d.Kode != "slutt1").TakeWhile(d => d.Kode != "skaate"),
+        [.. Deler.TakeWhile(d => d.Kode != "slutt1"), new(Motorlaas, "Motorlås", "Lås 1"), .. Deler.SkipWhile(d => d.Kode != "slutt1").TakeWhile(d => d.Kode != "sen"),
+            .. Automatikksider, .. Deler.SkipWhile(d => d.Kode != "sen").TakeWhile(d => d.Kode != "skaate"),
             .. Panikkvarianter.Select(p => new Del(p.Kode, p.Navn, "Panikkbeslag")), .. Deler.SkipWhile(d => d.Kode != "skaate")];
 
     /// Delen typen tegnes som: valgt for hånd, ellers etter navnet. Null når den ikke tegnes.
@@ -226,6 +258,10 @@ public static partial class PrinsippskisseRegler
         if (valgt == Ingen)
         {
             return null;
+        }
+        if (valgt == "autop")
+        {
+            return "auto";
         }
         if (valgt is not null && Koblinger.Any(d => d.Kode == valgt))
         {
@@ -267,8 +303,38 @@ public static partial class PrinsippskisseRegler
             SettPanikk(t, variant);
             return t;
         }
+        if (kode is AutoHs or AutoKs)
+        {
+            t.Automatikkside = kode == AutoHs ? "HS" : "KS";
+            kode = "auto";
+        }
         t.Deler.Add(kode is "solen" or Motorlaas ? "laas1" : kode);
         return t;
+    }
+
+    // Siden dørautomatikken sitter på, når teksten sier det: hengselside har glideskinne, karmside har arm.
+    private static string? SideFraTekst(string tekst)
+    {
+        var hs = Regex.IsMatch(tekst, @"\bhs\b|hengselside|skinne", RegexOptions.IgnoreCase);
+        var ks = Regex.IsMatch(tekst, @"\bks\b|karmside|(?<!al|k)arm\b", RegexOptions.IgnoreCase);
+        return hs == ks ? null : hs ? "HS" : "KS";
+    }
+
+    // Plasseringen på døra går først, så komponenttypen og varen, så armen eller glideskinnen som ligger på døra.
+    private static string? SideFraBeslag(IEnumerable<DorKomponent> beslag)
+    {
+        var alle = beslag.Select(k => (K: k, Del: DelFor(k.Type?.Navn, k.Type?.SkisseDel), Type: k.Type?.Navn ?? "", Vare: k.Component?.Navn ?? "")).ToList();
+        var auto = alle.Where(x => x.Del is "auto" or AutoHs or AutoKs).ToList();
+        if (auto.Count == 0)
+        {
+            return null;
+        }
+        return Enig(auto.Select(x => x.K.Plassering switch { DorKomponentPlassering.Hengselside => "HS", DorKomponentPlassering.Karmside => "KS", _ => null }))
+            ?? Enig(auto.Select(x => x.Del switch { AutoHs => "HS", AutoKs => "KS", _ => SideFraTekst(x.Type) ?? SideFraTekst(x.Vare) }))
+            ?? Enig(alle.Where(x => x.Del is null && x.Type.Contains("automatikk", StringComparison.OrdinalIgnoreCase) && !x.Type.Contains("koordinator", StringComparison.OrdinalIgnoreCase))
+                .Select(x => SideFraTekst(x.Vare) ?? SideFraTekst(x.Type)));
+
+        static string? Enig(IEnumerable<string?> sider) => sider.OfType<string>().Distinct().ToList() is [var en] ? en : null;
     }
 
     private static void SettPanikk(PrinsippskisseTegning t, Panikkvariant p)
@@ -286,12 +352,12 @@ public static partial class PrinsippskisseRegler
     }
 
     /// Skissen for en dør, ut fra komponenttypene til beslagene på den.
-    public static (PrinsippskisseTegning Tegning, List<string> Merknader) FraDor(Dor dor, PrinsippskisseValg valg)
+    public static (PrinsippskisseTegning Tegning, List<string> Merknader) FraDor(Dor dor, PrinsippskisseValg valg, IReadOnlyList<Regel>? regler = null)
     {
         var t = new PrinsippskisseTegning
         {
             ToFloyet = dor.ToFloyet, Merking = valg.Merking, VisHoyder = valg.VisHoyder, BareDora = valg.BareDora,
-            SvartHvitt = valg.SvartHvitt, SensorBegge = valg.SensorBegge, Hoyder = new(valg.Hoyder)
+            SvartHvitt = valg.SvartHvitt, Hoyder = new(valg.Hoyder)
         };
         var merknader = new List<string>();
         SettSlag(t, dor.Slagretning, valg);
@@ -300,11 +366,31 @@ public static partial class PrinsippskisseRegler
         var antall = new Dictionary<string, int>();
         var ukjente = new List<string>();
         var motorlaaser = 0;
+        regler ??= [];
+        var treff = Treff(beslag, regler);
+        var brukt = treff.SelectMany(r => r.Typer.Keys).ToHashSet();
+        foreach (var r in treff)
+        {
+            if (Panikkvarianter.FirstOrDefault(p => p.Kode == r.Del) is { } samlet)
+            {
+                SettPanikk(t, samlet);
+            }
+            else
+            {
+                t.Deler.Add(r.Del);
+                if (r.Del == "pana") t.PanikkAktiv = "bort";
+            }
+        }
         foreach (var k in beslag)
         {
             var type = k.Type?.Navn;
             var vare = (k.Component?.Navn ?? "").ToLowerInvariant();
             var del = DelFor(type, k.Type?.SkisseDel);
+            // Typen er med i en regel som slo til. Da gjelder regelen i stedet for det typen gir alene.
+            if (k.Type is not null && brukt.Contains(k.Type.Id) && (del is null || ErPanikk(del)))
+            {
+                continue;
+            }
             if (del == Motorlaas)
             {
                 motorlaaser++;
@@ -316,6 +402,10 @@ public static partial class PrinsippskisseRegler
                 if (type is null)
                 {
                     ukjente.Add($"{k.Component?.Navn ?? "Ukjent vare"} (mangler komponenttype)");
+                }
+                else if (regler.Any(r => r.Typer.ContainsKey(k.Type!.Id)))
+                {
+                    merknader.Add($"«{type}» tegnes bare sammen med andre typer, og de ligger ikke på døra.");
                 }
                 else if (ManglerKobling(type, k.Type?.SkisseDel))
                 {
@@ -355,9 +445,9 @@ public static partial class PrinsippskisseRegler
             {
                 t.Panikk = "pad";
             }
-            if (kode is "auto" or "autop" && k.Plassering == DorKomponentPlassering.Hengselside)
+            if (kode is AutoHs or AutoKs)
             {
-                t.Automatikkside = "HS";
+                kode = "auto";
             }
 
             t.Deler.Add(kode);
@@ -397,9 +487,10 @@ public static partial class PrinsippskisseRegler
                 t.Laas.Remove(l);
             }
         }
-        if (valg.Automatikkside is "KS" or "HS")
+        t.Automatikkside = valg.Automatikkside is "KS" or "HS" ? valg.Automatikkside : SideFraBeslag(beslag) ?? "KS";
+        if (!dor.ToFloyet && antall.GetValueOrDefault("auto") > 1)
         {
-            t.Automatikkside = valg.Automatikkside;
+            merknader.Add("Enfløyet dør med flere dørautomatikker. Skissen viser én.");
         }
         // På enfløyet dør er det bare ett panikkbeslag, uansett hvilken fløy komponenttypen er laget for.
         if (!dor.ToFloyet)
@@ -440,6 +531,7 @@ public static partial class PrinsippskisseRegler
         {
             merknader.Add("Solenoidlås skal ha sluttstykke 1. Det er tegnet, men ligger ikke blant beslagene på døra.");
         }
+        t.SensorBegge = valg.SensorBegge ?? Sensorer.Any(s => antall.GetValueOrDefault(s) > 1);
         if (Sensorer.Count(t.Har) > 1)
         {
             t.Deler.ExceptWith(Sensorer);
@@ -541,12 +633,14 @@ public static partial class PrinsippskisseRegler
         if (!paa)
         {
             t.Deler.Remove(kode);
+            if (kode == "auto") t.Deler.Remove("autop");
             if (Laaskasser.Contains(kode)) FjernLaastype(t, kode);
             if (kode is "auto" or "autop") RettKoordinator(t);
             return;
         }
 
         t.Deler.Add(kode);
+        if (kode == "autop") t.Deler.Add("auto");
         switch (kode)
         {
             case "handtak": t.Deler.Remove("vrider"); break;
@@ -627,12 +721,14 @@ public static partial class PrinsippskisseRegler
             v.Add("Dørkoordinator må ha dørlukker eller dreielager på begge fløyene.");
         if (t.ToFloyet && t.Har("pana") && !t.Har("pan"))
             v.Add("Panikkbeslag bare på aktiv fløy. Sjekk hvordan passiv fløy åpnes ved rømning.");
+        if (t.ToFloyet && t.HarSensor && t.Har("autop") && !t.SensorBegge)
+            v.Add("To dørautomatikker, men bare ett sett sikkerhetssensorer. Passiv fløy er tegnet uten sensor.");
         if (t.HarSensor && !t.HarAutomatikk) v.Add("Døra har sikkerhetssensor, men ingen dørautomatikk.");
         if (t.Funksjoner.Contains("Brann") && t.Deler.Count > 0 && !t.Har("luk") && !t.Har("auto"))
             v.Add("Branndør uten dørlukker eller automatikk.");
         if (t.Funksjoner.Contains("Rømning") && (t.Har("mag") || t.Har("maga")) && !t.Har("node"))
             v.Add("Magnetlås i rømningsvei uten elektrisk nødutstyr. Sjekk hvordan den åpnes.");
-        if (!t.ToFloyet && BareTofloyet.Where(t.Har).Select(k => Navn[k]).ToList() is { Count: > 0 } to)
+        if (!t.ToFloyet && BareTofloyet.Where(k => k != "autop" && t.Har(k)).Select(k => Navn[k]).ToList() is { Count: > 0 } to)
             v.Add($"Tegnes bare på tofløyet dør: {string.Join(", ", to)}.");
         return v;
     }
@@ -670,7 +766,7 @@ public static partial class PrinsippskisseRegler
         t.Funksjoner = [.. Ord(mal.Funksjoner)];
         t.Slaar = "ut";
         t.Automatikkside = "KS";
-        t.SensorBegge = null;
+        t.SensorBegge = false;
         t.Panikk = mal.Passiv;
         t.PanikkAktiv = "bort";
         t.Elektriske = [];

@@ -25,6 +25,7 @@ public static class PakkeSkisse
     /// Merknadene er skrevet for en dør. Her gjelder de pakken.
     public static List<string> Merknader(IEnumerable<string> merknader) => [.. merknader.Select(m => m
         .Replace("ligger ikke blant beslagene på døra", "ligger ikke i pakken")
+        .Replace("de ligger ikke på døra", "de ligger ikke i pakken")
         .Replace("Døra har", "Pakken har")
         .Replace("men døra har", "men pakken har"))];
 }

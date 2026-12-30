@@ -149,10 +149,113 @@ public class PrinsippskisseTests
         Assert.Contains("luk", t.Deler);
     }
 
+    // Én automatikk sitter alltid på aktiv fløy. To gir én på hver, uansett om de er to varer eller antall 2.
+    [Theory]
+    [InlineData("Dørautomatikk", null, false)]
+    [InlineData("Dørautomatikk passiv fløy", null, false)]
+    [InlineData("Min type", "autop", false)]
+    [InlineData("Dørautomatikk,Dørautomatikk HS", null, true)]
+    [InlineData("Dørautomatikk aktiv fløy,Dørautomatikk passiv fløy", null, true)]
+    public void Dorautomatikk_sitter_paa_aktiv_floy_og_to_dekker_begge(string typer, string? koblet, bool begge)
+    {
+        var d = Dor(true, typer.Split(','));
+        d.Komponenter[0].Component!.Type!.SkisseDel = koblet;
+        var t = Fra(d).T;
+        Assert.Contains("auto", t.Deler);
+        Assert.Equal(begge, t.Har("autop"));
+        Assert.DoesNotContain(PrinsippskisseRegler.Koblinger, k => k.Kode == "autop");
+    }
+
+    private static Dor DorMedTyper(bool toFloyet, params (int Id, string Navn, string? Del, int Antall)[] typer)
+    {
+        var d = Dor(toFloyet, [.. typer.Select(t => t.Navn)]);
+        for (var i = 0; i < typer.Length; i++)
+        {
+            d.Komponenter[i].Antall = typer[i].Antall;
+            d.Komponenter[i].Component!.Type!.Id = typer[i].Id;
+            d.Komponenter[i].Component!.Type!.SkisseDel = typer[i].Del;
+        }
+        return d;
+    }
+
+    // Samme type kan gi én tegning alene og en annen sammen med flere.
+    [Fact]
+    public void Panikkbeslag_kan_kreve_flere_typer_sammen()
+    {
+        PrinsippskisseRegler.Regel[] regler =
+        [
+            new("pan-begge-opp", new Dictionary<int, int> { [101] = 1, [104] = 1 }),
+            new("pan-begge-stang", new Dictionary<int, int> { [101] = 1, [104] = 1, [105] = 1 }),
+            new("pana-stang", new Dictionary<int, int> { [106] = 2 }),
+        ];
+        (string, string?, string?) Panikk(params (int, string, string?, int)[] typer)
+        {
+            var t = PrinsippskisseRegler.FraDor(DorMedTyper(true, typer), new(), regler).Tegning;
+            return (string.Join(' ', t.Deler.Where(d => d is "pan" or "pana").Order()), t.Har("pana") ? t.PanikkAktiv : null, t.Har("pan") ? t.Panikktype : null);
+        }
+
+        (int, string, string?, int) utstyr = (101, "Panikkbeslag utstyr", "pana", 1), utstyr4 = (104, "Panikkbeslag utstyr 4", null, 1);
+        Assert.Equal(("pana", "bort", null), Panikk(utstyr));
+        Assert.Equal(("pan pana", "bort", "opp"), Panikk(utstyr, utstyr4));
+        Assert.Equal(("pan pana", "bort", "stang"), Panikk(utstyr, utstyr4, (105, "Panikkbeslag utstyr 5", null, 1)));
+        // To stykk av samme type.
+        Assert.Equal(("pana", "bort", null), Panikk((106, "Panikkbeslag utstyr 6", "pana", 1)));
+        Assert.Equal(("pana", "stang", null), Panikk((106, "Panikkbeslag utstyr 6", "pana", 2)));
+        // Utstyr 4 alene tegnes ikke, og merknaden sier hvorfor.
+        var (tegning, m) = PrinsippskisseRegler.FraDor(DorMedTyper(false, utstyr4), new(), regler);
+        Assert.Empty(tegning.Deler);
+        Assert.Contains(m, x => x.Contains("bare sammen med andre typer"));
+        // Andre beslag i regelen tegnes som før.
+        var laas = PrinsippskisseRegler.FraDor(DorMedTyper(true, (101, "Låskasse 1", null, 1), utstyr4), new(), regler).Tegning;
+        Assert.Contains("laas1", laas.Deler);
+        Assert.Contains("pan", laas.Deler);
+    }
+
+    // Sensoren følger automatikken: aktiv fløy, og begge bare med to automatikker og to sett sensorer.
+    [Theory]
+    [InlineData(1, 1, false)]
+    [InlineData(1, 2, false)]
+    [InlineData(2, 1, false)]
+    [InlineData(2, 2, true)]
+    public void Sikkerhetssensor_paa_begge_floyer_krever_to_automatikker_og_to_sett(int automatikker, int sett, bool begge)
+    {
+        var d = Dor(true, "Panikkbeslag/Skåte");
+        d.Komponenter.Add(Beslag("Dørautomatikk", 7, antall: automatikker));
+        d.Komponenter.Add(Beslag("Sikkerhetssensor HS", 8, antall: sett));
+        d.Komponenter.Add(Beslag("Sikkerhetssensor KS", 9, antall: sett));
+        var (t, m) = Fra(d);
+        Assert.Equal(begge, t.SensorPaaBegge);
+        Assert.Equal(automatikker == 2 && sett == 1, m.Any(x => x.Contains("bare ett sett")));
+        // Uten to automatikker kan ikke sensoren velges på begge fløyene heller.
+        Assert.Equal(automatikker == 2, Fra(d, new() { SensorBegge = true }).T.SensorPaaBegge);
+    }
+
+    // Hengselside har glideskinne, karmside har arm.
+    [Theory]
+    [InlineData("Dørautomatikk", "ED250", null, null, "KS")]
+    [InlineData("Dørautomatikk HS", "ED250", null, null, "HS")]
+    [InlineData("Dørautomatikk", "ED250 med glideskinne", null, null, "HS")]
+    [InlineData("Dørautomatikk", "ED250 med normal arm", "Glideskinne automatikk", "Skinne", "KS")]
+    [InlineData("Dørautomatikk", "ED250", "Glideskinne automatikk", "Skinne ED", "HS")]
+    [InlineData("Dørautomatikk", "ED250", "Dørautomatikk arm/skinne", "Normalarm", "KS")]
+    [InlineData("Dørautomatikk", "ED250", "Dørautomatikk arm/skinne", "Glideskinne ED", "HS")]
+    [InlineData("Dørautomatikk", "ED250", "Glideskinne dørlukker", "Glideskinne", "KS")]
+    public void Siden_paa_dorautomatikken_folger_typen_eller_arm_og_glideskinne(string type, string vare, string? type2, string? vare2, string side)
+    {
+        var d = Dor(false, type2 is null ? [type] : [type, type2]);
+        d.Komponenter[0].Component!.Navn = vare;
+        if (vare2 is not null) d.Komponenter[1].Component!.Navn = vare2;
+        Assert.Equal(side, Fra(d).T.Automatikkside);
+        // Det som er valgt på døra går foran.
+        d.Komponenter[0].Plassering = DorKomponentPlassering.Hengselside;
+        Assert.Equal("HS", Fra(d).T.Automatikkside);
+        Assert.Equal("KS", Fra(d, new() { Automatikkside = "KS" }).T.Automatikkside);
+    }
+
     [Theory]
     [InlineData("KS", "Dørautomatikk", "lukp")]
     [InlineData("HS", "Dørautomatikk", "lukp")]
-    [InlineData("HS", "Dørautomatikk passiv fløy", "luk")]
+    [InlineData("HS", "Dørautomatikk passiv fløy", "lukp")]
     public void Koordinator_gir_dorlukker_bare_paa_floyen_uten_automatikk_uansett_side(string side, string automatikk, string lukker)
     {
         var (t, m) = Fra(Dor(true, "Dørkoordinator", automatikk, "Panikkbeslag/Skåte"), new() { Automatikkside = side });
@@ -293,8 +396,8 @@ public class PrinsippskisseTests
         Assert.DoesNotContain("Karmoverføring aktiv fløy", typer);
         Assert.Contains("Låskasse 3", typer);
         Assert.Empty(Fra(Dor(true, [.. typer])).M.Where(m => m.StartsWith("Ikke tegnet")));
-        // Alt som kan tegnes finnes som type. Dørautomatikk på passiv fløy er antall 2.
-        Assert.Equal(["autop"], PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
+        // Alt som kan tegnes finnes som type.
+        Assert.Empty(PrinsippskisseRegler.Deler.Select(d => d.Kode).Except(typer.Select(PrinsippskisseRegler.Kode).OfType<string>()));
     }
 
     [Theory]

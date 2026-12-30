@@ -46,6 +46,7 @@ public class DorSkisser(ApplicationDbContext db, IMemoryCache minne, ITenantCont
             .Include(d => d.Funksjoner)
             .ToListAsync();
 
+        var regler = await PrinsippskisseRegler.HentReglerAsync(db);
         // Like dører tegnes bare én gang.
         var grupper = new Dictionary<string, (PrinsippskisseTegning Tegning, List<int> Dorer)>();
         foreach (var dor in dorer.Where(d => valgte is null || valgte.Contains(d.Id)))
@@ -54,13 +55,13 @@ public class DorSkisser(ApplicationDbContext db, IMemoryCache minne, ITenantCont
             {
                 dor.PrinsippskisseValg = await LaastVersjon.PrinsippskisseValgAsync(db, dor.Id);
             }
-            var t = PrinsippskisseRegler.FraDor(dor, PrinsippskisseValg.Les(dor.PrinsippskisseValg)).Tegning;
+            var t = PrinsippskisseRegler.FraDor(dor, PrinsippskisseValg.Les(dor.PrinsippskisseValg), regler).Tegning;
             if (t.Deler.Count == 0)
             {
                 continue;
             }
             t.Merking = false;
-            var lik = JsonSerializer.Serialize(new { t.Hengsler, t.Slaar, t.ToFloyet, t.Automatikkside, t.Panikktype, t.PanikkAktiv, t.SensorBegge, t.VisHoyder, t.BareDora, t.SvartHvitt,
+            var lik = JsonSerializer.Serialize(new { t.Hengsler, t.Slaar, t.ToFloyet, t.Automatikkside, t.Panikktype, t.PanikkAktiv, t.SensorPaaBegge, t.VisHoyder, t.BareDora, t.SvartHvitt,
                 Deler = t.Deler.Order(), El = t.Elektriske.Order(), Laas = t.Laas.OrderBy(x => x.Key), H = t.AlleHoyder.OrderBy(x => x.Key), t.Funksjoner });
             if (!grupper.TryGetValue(lik, out var g))
             {
