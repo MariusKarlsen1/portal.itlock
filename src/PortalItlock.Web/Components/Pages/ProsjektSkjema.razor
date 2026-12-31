@@ -8,6 +8,7 @@
 @using PortalItlock.Web.Models
 @using PortalItlock.Web.Services
 @using SkiaSharp
+@inject IJSRuntime JS
 @inject ApplicationDbContext Db
 @inject NavigationManager Nav
 @inject FdvPdfService FdvPdfService
@@ -1640,7 +1641,7 @@ else
                     {
                         <div class="ve-lenkeskjema">
                             <input class="ve-inp" @bind="_nyLenkeNavn" @bind:event="oninput" placeholder="Navn, f.eks. Tegninger i Dalux" aria-label="Navn på lenken" />
-                            <input class="ve-inp ve-inp-url" type="url" @bind="_nyLenkeUrl" @bind:event="oninput" placeholder="https://…" aria-label="Adresse"
+                            <input class="ve-inp ve-inp-url" type="text" @bind="_nyLenkeUrl" @bind:event="oninput" placeholder="https://… eller C:\mappe\undermappe" aria-label="Nettadresse eller mappe på PC-en"
                                    @onkeydown="@(async e => { if (e.Key == "Enter") { await LeggTilLenke(); } })" />
                             <button type="button" class="ve-kn ve-kn-p" @onclick="LeggTilLenke" disabled="@string.IsNullOrWhiteSpace(_nyLenkeUrl)">Lagre</button>
                             <button type="button" class="ve-kn" @onclick="@(() => { _visNyLenke = false; _nyLenkeNavn = ""; _nyLenkeUrl = ""; _lenkeFeil = null; })">Avbryt</button>
@@ -1656,21 +1657,35 @@ else
                     }
                     @if (lenkerVist.Count == 0)
                     {
-                        <p class="ve-ingen">@(_lenker.Count == 0 ? "Ingen lenker ennå. Legg til lenker til mapper i OneDrive, SharePoint, Dalux, Google Drive eller lignende." : "Ingen treff.")</p>
+                        <p class="ve-ingen">@(_lenker.Count == 0 ? "Ingen lenker ennå. Legg til en nettadresse (OneDrive, SharePoint, Dalux, Google Drive) eller en mappe på PC-en, f.eks. C:\\Prosjekter\\Skolen." : "Ingen treff.")</p>
                     }
                     else
                     {
-                        <table class="ve-tab">
+                        <table class="ve-tab ve-tab-lenker">
                             <tbody>
                                 @foreach (var l in lenkerVist)
                                 {
                                     var lenke = l;
                                     var (kilde, kildeKlasse) = LenkeKilde(l.Url);
+                                    var erMappe = Mappesti.Les(l.Url) is not null;
                                     <tr @key="l.Id">
-                                        <td><span class="ve-n"><span class="ve-mi ve-mi-l ve-l-@kildeKlasse"><Icon Name="link" /></span><span><b>@l.Navn</b><small class="ve-url">@l.Url</small></span></span></td>
+                                        <td><span class="ve-n"><span class="ve-mi ve-mi-l ve-l-@kildeKlasse"><Icon Name="@(erMappe ? "folder" : "link")" /></span><span><b>@l.Navn</b><small class="ve-url">@l.Url</small>
+                                            @if (_kopiertLenkeId == l.Id)
+                                            {
+                                                <small class="ve-kopiert @(_kopiertOk ? "" : "ve-kopiert-feil")" role="status">@(_kopiertOk ? "Kopiert. Åpne Filutforsker (Windows + E), trykk Ctrl + L, lim inn med Ctrl + V og trykk Enter." : $"Fikk ikke kopiert. Merk stien og kopier den selv: {l.Url}")</small>
+                                            }
+                                        </span></span></td>
                                         <td class="ve-mut">@kilde</td>
                                         <td class="ve-h ve-nowrap">
-                                            <a class="ve-lenke" href="@l.Url" target="_blank" rel="noopener noreferrer">Åpne <Icon Name="external-link" /></a>
+                                            @if (erMappe)
+                                            {
+                                                @* Nettlesere får ikke åpne mapper på PC-en fra en nettside, så stien kopieres. *@
+                                                <button type="button" class="ve-kn ve-kn-l" title="Kopier stien, så du kan lime den inn i Filutforsker" @onclick="@(() => KopierSti(lenke))"><Icon Name="copy" />Kopier sti</button>
+                                            }
+                                            else
+                                            {
+                                                <a class="ve-lenke" href="@l.Url" target="_blank" rel="noopener noreferrer">Åpne <Icon Name="external-link" /></a>
+                                            }
                                             @if (_slettLenkeId == l.Id)
                                             {
                                                 <button type="button" class="ve-kn ve-kn-l ve-kn-rod" @onclick="@(() => SlettLenke(lenke))">Fjern</button>
@@ -3384,6 +3399,11 @@ else
     // Kjente tjenester får eget navn og farge; alt annet vises med domenet.
     private static (string Kilde, string Klasse) LenkeKilde(string url)
     {
+        if (Mappesti.Les(url) is not null)
+        {
+            return ("Mappe på PC", "an");
+        }
+
         var host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host.ToLowerInvariant() : "";
         return host switch
         {
@@ -3404,6 +3424,12 @@ else
             return;
         }
 
+        if (Mappesti.Les(_nyLenkeUrl) is { } sti)
+        {
+            await LagreLenke(sti, Mappesti.Navn(sti));
+            return;
+        }
+
         var url = _nyLenkeUrl.Trim();
         if (!url.Contains("://"))
         {
@@ -3413,12 +3439,34 @@ else
         // Bare vanlige nettadresser - ikke javascript: o.l.
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) || string.IsNullOrEmpty(uri.Host))
         {
-            _lenkeFeil = "Skriv inn en gyldig adresse som starter med https://";
+            _lenkeFeil = "Skriv inn en nettadresse som starter med https://, eller en mappe som starter med f.eks. C:\\";
             return;
         }
 
-        var navn = string.IsNullOrWhiteSpace(_nyLenkeNavn) ? LenkeKilde(uri.ToString()).Kilde : _nyLenkeNavn.Trim();
-        var lenke = new ProsjektLenke { ProsjektId = Id.Value, Navn = navn, Url = uri.ToString() };
+        await LagreLenke(uri.ToString(), LenkeKilde(uri.ToString()).Kilde);
+    }
+
+    private int? _kopiertLenkeId;
+    private bool _kopiertOk;
+
+    private async Task KopierSti(ProsjektLenke lenke)
+    {
+        try
+        {
+            _kopiertOk = await JS.InvokeAsync<bool>("kopierTekst", lenke.Url);
+        }
+        catch (JSException)
+        {
+            _kopiertOk = false;
+        }
+
+        _kopiertLenkeId = lenke.Id;
+    }
+
+    private async Task LagreLenke(string adresse, string standardnavn)
+    {
+        var navn = string.IsNullOrWhiteSpace(_nyLenkeNavn) ? standardnavn : _nyLenkeNavn.Trim();
+        var lenke = new ProsjektLenke { ProsjektId = Id!.Value, Navn = navn, Url = adresse };
         Db.ProsjektLenker.Add(lenke);
         await Db.SaveChangesAsync();
 
