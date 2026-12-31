@@ -57,6 +57,8 @@ public class TegningInnhold
     public List<TegningKabel> Kabler { get; set; } = [];
     public List<TegningRom> Rom { get; set; } = [];
     public List<TegningDor> Dorer { get; set; } = [];
+    /// Streker som kameraene ikke ser gjennom.
+    public List<TegningVegg> Vegger { get; set; } = [];
 }
 
 public class TegningUtstyr
@@ -76,6 +78,18 @@ public class TegningUtstyr
     public double R { get; set; } = 8;
     public double V { get; set; } = 80;
     public string? Merknad { get; set; }
+    /// Sikringsskapet utstyret får strøm fra.
+    public string? Skap { get; set; }
+    public string? Kurs { get; set; }
+}
+
+public class TegningVegg
+{
+    public int Id { get; set; }
+    public double X1 { get; set; }
+    public double Y1 { get; set; }
+    public double X2 { get; set; }
+    public double Y2 { get; set; }
 }
 
 public class TegningKabel

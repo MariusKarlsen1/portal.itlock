@@ -1,0 +1,153 @@
+@page "/elektro/regler"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+@inject ElektroTegningService Tegninger
+@using Microsoft.AspNetCore.Components.Forms
+
+<PageTitle>Regler og dokumenter</PageTitle>
+
+@if (_d is null)
+{
+    <ElektroTopp Tittel="Regler og dokumenter" Ikon="file-text" Intro="Lover, forskrifter, skjemaer og deres egne dokumenter på ett sted. Søk på et ord, så finner du riktig paragraf." />
+}
+else
+{
+    <ElektroTopp Tittel="@_d.Kort.Navn" Ikon="file-text" Intro="@_d.Kort.Bruk" Tilbake="/elektro/regler" TilbakeTekst="Til regler og dokumenter" />
+}
+
+<div class="el-ramme">
+@if (!Klar) { <p class="el-mut">Henter …</p> }
+else
+{
+    <div class="el-filter">
+        <input class="el-inp sok" type="search" placeholder="@(_d is null ? "Søk i alt regelverket, f.eks. samsvarserklæring" : "Søk i dette dokumentet")" aria-label="Søk" @bind="_sok" @bind:event="oninput" />
+        @if (_d is null)
+        {
+            <select @bind="_vis" aria-label="Vis"><option value="">Vis: Alt</option><option value="lover">Vis: Lover og forskrifter</option><option value="skjema">Vis: Skjemaer og veiledere</option><option value="egne">Vis: Egne dokumenter</option><option value="lenker">Vis: Nettsider og normer</option></select>
+        }
+        else { <a class="el-kn" href="@_d.Url" target="_blank" rel="noopener"><Icon Name="link" />Åpne hos Lovdata</a> }
+    </div>
+    @if (_sok.Trim().Length > 1)
+    {
+        var treff = ElektroRegelverk.Sok(_sok, _d?.Nokkel);
+        var egne = _d is null ? _dok.Where(f => f.Navn.Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList() : [];
+        var filer = _d is null ? Filer.Where(f => $"{f.Navn} {f.Bruk}".Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList() : [];
+        <p class="el-antall-treff">@(treff.Count == 60 ? "Viser de 60 beste treffene" : $"{treff.Count + egne.Count + filer.Count} treff")</p>
+        @if (treff.Count + egne.Count + filer.Count == 0) { <p class="el-tom">Ingen treff. Prøv et annet ord.</p> }
+        else
+        {
+            <div class="el-kort">
+                @foreach (var f in egne) { @Rad(f.Navn, "Eget dokument", $"/elektro/fil/{f.Id}", true) }
+                @foreach (var f in filer) { @Rad(f.Navn, f.Bruk, f.Url, true) }
+                @foreach (var t in treff) { <a class="el-rad" href="/elektro/regler?dok=@t.D.Nokkel&p=@t.Nr" @onclick="@(() => _sok = "")"><span class="dekk"><b>@t.D.Deler[t.Nr].T</b><small>@t.D.Kort.Navn</small><span class="rv-utdrag">@t.Utdrag</span></span></a> }
+            </div>
+        }
+    }
+    else if (_d is not null)
+    {
+        @if (P is { } p && p >= 0 && p < _d.Deler.Length)
+        {
+            <article class="el-kort rv-valgt"><h2>@_d.Deler[p].T</h2>@Avsnitt(_d.Deler[p])</article>
+            <p class="el-gruppe">Hele dokumentet</p>
+        }
+        <div class="el-kort rv">
+            @for (var i = 0; i < _d.Deler.Length; i++)
+            {
+                var del = _d.Deler[i];
+                @if (del.K != "" && (i == 0 || _d.Deler[i - 1].K != del.K)) { <div class="el-kh">@del.K</div> }
+                <details @key="@($"{_d.Nokkel}-{i}")"><summary>@del.T</summary>@Avsnitt(del)</details>
+            }
+        </div>
+        <p class="el-mut rv-kilde">@_d.Datokode@(_d.Endret == "" ? "" : $", siste endring i kraft {DateTime.Parse(_d.Endret, System.Globalization.CultureInfo.InvariantCulture):dd.MM.yyyy}"). Hentet @ElektroRegelverk.Hentet. Inneholder data under Norsk lisens for offentlige data (NLOD) tilgjengeliggjort av Lovdata. Kontroller mot Lovdata før du bruker teksten i en sak.</p>
+    }
+    else
+    {
+        @if (_vis is "" or "lover")
+        {
+            <div class="el-kort"><div class="el-kh">Lover og forskrifter</div>@foreach (var d in ElektroRegelverk.Alle) { @Rad(d.Kort.Navn, d.Kort.Bruk, $"/elektro/regler?dok={d.Nokkel}", false) }</div>
+        }
+        @if (_vis is "" or "skjema")
+        {
+            <div class="el-kort"><div class="el-kh">Skjemaer og veiledere fra Nkom</div>@foreach (var f in ElektroRegelverk.Skjemaer) { @Rad(f.Navn, f.Bruk, f.Url, true) }</div>
+        }
+        @if (_vis is "" or "egne")
+        {
+            <div class="el-kort"><div class="el-kh">Egne dokumenter</div>
+                @foreach (var f in _dok) { <div class="el-rad" @key="f.Id"><Icon Name="file-text" /><span class="dekk"><a href="/elektro/fil/@f.Id" target="_blank"><b>@f.Navn</b></a><small>@f.Dato.ToString("dd.MM.yyyy") · @VisTall(Math.Round(f.Storrelse / 1_000_000m, 1)) MB</small></span><button type="button" class="el-kn s rod" @onclick="@(() => SlettDok(f))">@(_sikker == f.Id ? "Trykk igjen for å slette" : "Slett")</button></div> }
+                <div class="pad"><label class="el-slipp"><InputFile OnChange="LastOpp" multiple disabled="@_opptatt" /><b>@(_opptatt ? "Laster opp …" : "Velg filer, eller slipp dem her")</b><small>Kravspesifikasjoner, beskrivelser og normer dere har lov til å dele. Opptil 30 MB per fil</small></label>
+                @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }</div>
+            </div>
+        }
+        @if (_vis is "" or "lenker")
+        {
+            <div class="el-kort"><div class="el-kh">Nettsider</div>@foreach (var f in ElektroRegelverk.Nettsider) { @Rad(f.Navn, f.Bruk, f.Url, true) }</div>
+            <div class="el-kort"><div class="el-kh">Normer som må kjøpes</div>@foreach (var f in ElektroRegelverk.Normer) { @Rad(f.Navn, f.Bruk, f.Url, true) }
+                <p class="el-mut pad">NEK og Standard Norge har opphavsrett til normene, så teksten kan ikke ligge i portalen. Tall dere bruker fra normen, skriver dere inn under <a href="/elektro/tegninger/oppsett?vis=regler">Regler for rom og dører</a>. Da kommer de som forslag på tegningene.</p></div>
+        }
+    }
+}
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "dok")] public string? Dok { get; set; }
+    [SupplyParameterFromQuery(Name = "p")] public int? P { get; set; }
+
+    private List<ElektroFil> _dok = [];
+    private ElektroRegelverk.Dokument? _d;
+    private string _sok = "", _vis = "";
+    private string? _feil;
+    private int? _sikker;
+    private bool _opptatt;
+
+    private static IEnumerable<ElektroRegelverk.Fil> Filer => ElektroRegelverk.Skjemaer.Concat(ElektroRegelverk.Nettsider).Concat(ElektroRegelverk.Normer);
+
+    protected override async Task HentAsync() => _dok = await Tegninger.DokumenterAsync();
+
+    protected override void OnParametersSet() => _d = ElektroRegelverk.Finn(Dok);
+
+    private static RenderFragment Rad(string navn, string bruk, string url, bool nyFane) =>
+        @<a class="el-rad" href="@url" target="@(nyFane ? "_blank" : null)" rel="@(nyFane ? "noopener" : null)"><Icon Name="@(url.StartsWith("http") ? "link" : "file-text")" /><span class="dekk"><b>@navn</b><small>@bruk</small></span></a>;
+
+    private static RenderFragment Avsnitt(ElektroRegelverk.Del d) => @<div class="rv-tekst">@foreach (var l in d.L) { <p class="@(l.StartsWith("– ") || (l.Length > 2 && l[1] == '.') ? "inn" : null)">@l</p> }</div>;
+
+    private async Task LastOpp(InputFileChangeEventArgs e)
+    {
+        (_opptatt, _feil) = (true, null);
+        StateHasChanged();
+        foreach (var f in e.GetMultipleFiles(20))
+        {
+            if (f.Size > ElektroTegningService.MaksDokument)
+            {
+                _feil = $"«{f.Name}» er større enn 30 MB og ble ikke lastet opp.";
+                continue;
+            }
+            try
+            {
+                using var m = new MemoryStream();
+                await using var s = f.OpenReadStream(ElektroTegningService.MaksDokument);
+                await s.CopyToAsync(m);
+                await Tegninger.LeggTilDokumentAsync(f.Name, f.ContentType, m.ToArray());
+            }
+            catch (IOException)
+            {
+                _feil = $"«{f.Name}» kunne ikke leses.";
+            }
+        }
+        _dok = await Tegninger.DokumenterAsync();
+        _opptatt = false;
+    }
+
+    private async Task SlettDok(ElektroFil f)
+    {
+        if (_sikker != f.Id)
+        {
+            _sikker = f.Id;
+            return;
+        }
+        _sikker = null;
+        await Tegninger.SlettDokumentAsync(f.Id);
+        _dok = await Tegninger.DokumenterAsync();
+    }
+}

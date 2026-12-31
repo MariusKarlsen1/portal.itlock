@@ -19,11 +19,12 @@ else
 {
     <div class="tg-side">
         <div class="tg-topp">
-            <a class="el-kn ik" href="/elektro/tegninger" aria-label="Alle tegninger"><Icon Name="arrow-left" /></a>
+            <a class="el-kn ik" href="@Hjem" aria-label="@(_t.TilbudId is null ? "Alle tegninger" : "Til tilbudet")" title="@(_t.TilbudId is null ? "Alle tegninger" : "Til tilbudet")"><Icon Name="arrow-left" /></a>
             <div class="navn"><input maxlength="150" aria-label="Navn på tegningen" value="@_t.Navn" @onchange="GiNavn" /><small>@if (_t.Tilbud is { } b) { <a href="/elektro/tilbud/@b.Id">Tilbud @b.Nummer, @b.KundeNavn</a> } else { <span>Ikke koblet til et tilbud</span> } · <span id="tg-status" role="status">@(Laast ? "Tilbudet er signert, tegningen er låst" : "Lagret")</span></small></div>
             <div class="sum"><small>Sum eks. mva</small><b id="tg-sum">@Kr(_t.Sum)</b></div>
             @if (!Laast) { <button type="button" class="el-kn m" @onclick="@(() => Apne("foresla"))"><Icon Name="sparkle" />Foreslå utstyr</button> }
             <button type="button" class="el-kn" @onclick="@(() => Apne("lister"))"><Icon Name="list" />Lister</button>
+            <button type="button" class="el-kn" @onclick="@(() => Apne("krav"))"><Icon Name="check-circle" />Krav</button>
             <details class="el-flere"><summary class="el-kn ik" aria-label="Flere valg"><Icon Name="more-horizontal" /></summary><div>
                 <button type="button" @onclick="Pdf">Åpne som PDF</button>
                 @if (!Laast) { <button type="button" @onclick="@(() => Apne("bytt"))">Bytt til ny versjon av tegningen</button> }
@@ -65,6 +66,19 @@ else
                     }
                 </ChildContent>
                 <Knapper><a class="el-kn" href="/elektro/tegninger/oppsett?vis=regler">Endre regler</a><i class="luft"></i><button type="button" class="el-kn p" disabled="@(valgt == 0)" @onclick="BrukForslag">Sett ut @valgt</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "krav":
+            <ElektroVindu Tittel="Krav fra regelverket" Side="true" Lukk="Lukk">
+                <ChildContent>
+                    @if (_krav.Count == 0) { <p>Sett ut utstyr på tegningen, så kommer kravene som gjelder for det.</p> }
+                    @if (_krav.Any(k => k.Mangler)) { <p class="el-gruppe" style="margin-top:0">Kontroller på tegningen</p> }
+                    @foreach (var k in _krav.Where(k => k.Mangler)) { @KravRad(k) }
+                    @if (_krav.Any(k => !k.Mangler)) { <p class="el-gruppe">Husk</p> }
+                    @foreach (var k in _krav.Where(k => !k.Mangler)) { @KravRad(k) }
+                    @if (_krav.Count > 0) { <p class="el-mut">Listen er en huskeliste ut fra det som er tegnet, og dekker ikke alle krav. Fagansvarlig må kontrollere løsningen.</p> }
+                </ChildContent>
+                <Knapper><a class="el-kn" href="/elektro/regler" target="_blank"><Icon Name="file-text" />Regler og dokumenter</a><i class="luft"></i><button type="button" class="el-kn p" @onclick="Lukk">Lukk</button></Knapper>
             </ElektroVindu>
             break;
         case "lister":
@@ -131,6 +145,7 @@ else
     private List<ElektroDel> _deler = [];
     private List<ElektroTegningBeregning.KabelRad> _plan = [];
     private List<ElektroTegningBeregning.Forslag> _forslag = [];
+    private List<ElektroRegelverk.Krav> _krav = [];
     private List<Kunde> _kunder = [];
     private Kunde? _kunde;
     private ElementReference _flate;
@@ -140,6 +155,7 @@ else
     private string _kundeSok = "";
     private bool _startet, _opptatt, _konflikt;
 
+    private string Hjem => _t?.TilbudId is { } id ? $"/elektro/tilbud/{id}" : "/elektro/tegninger";
     private bool Laast => _t?.Tilbud?.Status == ElektroStatus.Signert;
 
     protected override async Task HentAsync()
@@ -226,6 +242,10 @@ else
         {
             _forslag = ElektroTegningBeregning.Foresla(_i, _oppsett);
         }
+        else if (hva == "krav")
+        {
+            _krav = ElektroRegelverk.Kontroll(_i, _oppsett);
+        }
         else if (hva == "lister")
         {
             _plan = ElektroTegningBeregning.Kabelplan(_i, _oppsett);
@@ -233,6 +253,8 @@ else
         _vindu = hva;
         await InvokeAsync(StateHasChanged);
     }
+
+    private static RenderFragment KravRad(ElektroRegelverk.Krav k) => @<div class="rv-krav @(k.Mangler ? "mangler" : "")"><b>@k.Tittel</b><p>@k.Tekst</p><a href="@k.Lenke" target="_blank" rel="noopener">@k.Kilde</a></div>;
 
     private void Lukk() => (_vindu, _feil) = (null, null);
 
@@ -316,7 +338,7 @@ else
     private async Task Slett()
     {
         await Tegninger.SlettAsync(Id);
-        Nav.NavigateTo("/elektro/tegninger");
+        Nav.NavigateTo(Hjem);
     }
 
     public async ValueTask DisposeAsync()

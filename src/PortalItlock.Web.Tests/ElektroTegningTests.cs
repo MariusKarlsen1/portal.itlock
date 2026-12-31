@@ -237,6 +237,64 @@ public sealed class ElektroTegningTests : IDisposable
     }
 
     [Fact]
+    public void Regelverket_kan_leses_og_sokes_i_og_alle_lenker_treffer()
+    {
+        Assert.Equal(12, ElektroRegelverk.Alle.Count);
+        Assert.All(ElektroRegelverk.Alle, d => Assert.True(d.Deler.Length > 10 && d.Kort.Bruk != "" && d.Url.StartsWith("https://lovdata.no/")));
+        Assert.Contains(ElektroRegelverk.Sok("samsvar dokumentasjon"), t => t.D.Nokkel == "1998-11-06-1060" && t.D.Deler[t.Nr].T.StartsWith("§ 12."));
+        Assert.Empty(ElektroRegelverk.Sok(" "));
+        var rot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../PortalItlock.Web/wwwroot"));
+        Assert.All(ElektroRegelverk.Skjemaer, f => Assert.True(File.Exists(rot + f.Url), f.Url));
+    }
+
+    [Fact]
+    public void Tegningen_sjekkes_mot_regelverket()
+    {
+        var (t, o) = (Plan(), Standard());
+        Assert.Empty(ElektroRegelverk.Kontroll(t, o));
+        t.Rom.Add(new TegningRom { Id = 3, Navn = "Stue", Type = "stue", X = 100, Y = 400, B = 200, H = 200 });
+        t.Rom.Add(new TegningRom { Id = 4, Navn = "Kjøkken", Type = "kjokken", X = 400, Y = 400, B = 200, H = 200 });
+        foreach (var s in new[] { "nett", "kuppel", "stikk", "lader", "elsl", "royk" }) { LeggTil(t, Sym(o, s), 200, 500); }
+        var krav = ElektroRegelverk.Kontroll(t, o);
+        Assert.All(krav.Where(k => k.Lenke.StartsWith("/elektro/regler")), k => Assert.Contains("&p=", k.Lenke));
+        var royk = Assert.Single(krav, k => k.Tittel.StartsWith("Røykvarsler kan"));
+        Assert.Contains("Kjøkken", royk.Tekst);
+        Assert.DoesNotContain("Stue", royk.Tekst.Split('.')[0]);
+        Assert.Contains(krav, k => k.Mangler && k.Tekst.Contains("ST-01"));
+        t.Utstyr.ForEach(u => u.Kurs = "1");
+        Assert.DoesNotContain(ElektroRegelverk.Kontroll(t, o), k => k.Tittel.StartsWith("Kurs"));
+        var antall = o.Regler.Count;
+        Assert.Equal(3, antall);
+        Assert.Equal(0, ElektroRegelverk.LeggTil(o, ElektroRegelverk.Regler()));
+    }
+
+    [Fact]
+    public async Task Tegninger_kan_hentes_for_ett_tilbud()
+    {
+        await Klar();
+        Assert.Single(await _s.AlleAsync());
+        Assert.Empty(await _s.AlleAsync(99));
+    }
+
+    [Fact]
+    public void Kameraet_ser_ikke_gjennom_vegger_og_skap_og_kurs_lagres()
+    {
+        var u = new TegningUtstyr { Id = 1, S = "kuppel", X = 100, Y = 100, Rot = 0, V = 90, R = 8, Skap = "UF1", Kurs = "12, C16" };
+        var vegg = new TegningVegg { Id = 2, X1 = 200, Y1 = 0, X2 = 200, Y2 = 120 };
+        Assert.Contains(ElektroTegningPdf.Dekning(u, [], 400), p => p.X > 499);
+        var flate = ElektroTegningPdf.Dekning(u, [vegg], 400);
+        Assert.All(flate.Where(p => p.Y <= 119), p => Assert.True(p.X <= 200.01));
+        Assert.Contains(flate, p => p.Y > 140 && p.X > 400);
+        var t = Plan();
+        (t.Utstyr, t.Vegger) = ([u], [vegg, new TegningVegg { Id = 3, X1 = double.NaN }]);
+        Rydd(t, Standard());
+        var lest = Les<TegningInnhold>(Skriv(t));
+        Assert.Single(lest.Vegger);
+        Assert.Equal(("UF1", "12, C16"), (lest.Utstyr[0].Skap, lest.Utstyr[0].Kurs));
+        Assert.Empty(Les<TegningInnhold>("{}").Vegger);
+    }
+
+    [Fact]
     public void Ugyldige_filer_avvises_og_oedelagt_innhold_ryddes()
     {
         Assert.NotNull(ElektroTegningService.Klargjor("x.svg", "<svg/>"u8.ToArray(), "image/svg+xml", null).Feil);

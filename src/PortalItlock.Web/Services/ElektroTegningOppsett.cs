@@ -119,7 +119,8 @@ public static class ElektroTegningOppsett
         [
             new() { Id = "data", Navn = "Datakabel Cat6A", Farge = "#194783" }, new() { Id = "adg", Navn = "Adgangskabel 8-leder", Farge = "#1F6B41" }, new() { Id = "signal", Navn = "Signalkabel 6-leder", Farge = "#A33A1E" },
             new() { Id = "brann", Navn = "Brannkabel", Farge = "#B3202A" }, new() { Id = "k15", Navn = "Kabel 3G1,5", Farge = "#7A8398" }, new() { Id = "k25", Navn = "Kabel 3G2,5", Farge = "#3D4A63" }, new() { Id = "k6", Navn = "Kabel 5G6", Farge = "#14213D" }
-        ]
+        ],
+        Regler = ElektroRegelverk.Regler()
     };
 
     // Eksempler, bare når brukeren ber om det. Navn, kostpris og timer per stykk.
@@ -135,12 +136,18 @@ public static class ElektroTegningOppsett
     public static readonly (string Id, decimal Kost, decimal Timer)[] EksempelKabler =
         [("data", 9, 0.03m), ("adg", 14, 0.03m), ("signal", 6, 0.025m), ("brann", 11, 0.035m), ("k15", 7, 0.03m), ("k25", 9, 0.03m), ("k6", 62, 0.05m)];
 
-    public static List<TegneRegel> EksempelRegler() =>
-    [
-        new() { Rom = "kontor", Symbol = "nett", Per = "m2", Tall = 10 }, new() { Rom = "kontor", Symbol = "stikk", Per = "m2", Tall = 6 }, new() { Rom = "kontor", Symbol = "royk" },
-        new() { Rom = "mote", Symbol = "nett", Tall = 2 }, new() { Rom = "mote", Symbol = "stikk", Tall = 4 }, new() { Rom = "mote", Symbol = "royk" },
-        new() { Rom = "gang", Symbol = "royk", Per = "m2", Tall = 25 }, new() { Rom = "kjokken", Symbol = "stikk", Tall = 4 }, new() { Rom = "kjokken", Symbol = "royk" },
-        new() { Rom = "lager", Symbol = "royk" }, new() { Rom = "lager", Symbol = "bev" }, new() { Rom = "inngang", Symbol = "bev" }, new() { Rom = "inngang", Symbol = "kuppel" },
-        new() { Rom = Dor, Symbol = "leser", Per = Dor }, new() { Rom = Dor, Symbol = "magk", Per = Dor }, new() { Rom = Dor, Symbol = "elsl", Per = Dor }
-    ];
+    // Tallene er eksempler å starte med, ikke krav.
+    public static List<TegneRegel> EksempelRegler()
+    {
+        List<TegneRegel> l =
+        [
+            new() { Rom = "kontor", Symbol = "nett", Per = "m2", Tall = 10 }, new() { Rom = "kontor", Symbol = "stikk", Per = "m2", Tall = 6 }, new() { Rom = "kontor", Symbol = "royk" },
+            new() { Rom = "mote", Symbol = "nett", Tall = 2 }, new() { Rom = "mote", Symbol = "stikk", Tall = 4 }, new() { Rom = "mote", Symbol = "royk" },
+            new() { Rom = "kjokken", Symbol = "stikk", Tall = 4 }, new() { Rom = "stue", Symbol = "stikk", Tall = 4 }, new() { Rom = "sove", Symbol = "stikk", Tall = 3 },
+            new() { Rom = "lager", Symbol = "royk" }, new() { Rom = "lager", Symbol = "bev" }, new() { Rom = "inngang", Symbol = "bev" }, new() { Rom = "inngang", Symbol = "kuppel" },
+            new() { Rom = Dor, Symbol = "leser", Per = Dor }, new() { Rom = Dor, Symbol = "magk", Per = Dor }, new() { Rom = Dor, Symbol = "elsl", Per = Dor }
+        ];
+        l.ForEach(r => r.Kilde = r.Symbol is "stikk" ? "Eksempel. Sett inn tallet fra NEK 400" : "Eksempel");
+        return [.. ElektroRegelverk.Regler(), .. l];
+    }
 }

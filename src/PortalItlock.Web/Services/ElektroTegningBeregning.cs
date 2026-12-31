@@ -13,7 +13,7 @@ public static class ElektroTegningBeregning
 
     public static string? RomNavn(TegningInnhold t, TegningUtstyr u) => Rommet(t, u.X, u.Y)?.Navn;
 
-    private static TegningRom? Rommet(TegningInnhold t, double x, double y) =>
+    public static TegningRom? Rommet(TegningInnhold t, double x, double y) =>
         t.Rom.Where(r => x >= r.X && x <= r.X + r.B && y >= r.Y && y <= r.Y + r.H).OrderBy(r => r.B * r.H).FirstOrDefault();
 
     public static double? Areal(TegningInnhold t, TegningRom r) => r.M2 ?? (t.M > 0 ? r.B * r.H / (t.M * t.M) : null);
@@ -219,12 +219,17 @@ public static class ElektroTegningBeregning
     {
         static bool Ok(double d) => double.IsFinite(d);
         t.Utstyr = t.Utstyr.Where(u => Ok(u.X) && Ok(u.Y) && Symbol(o, u.S) is not null).DistinctBy(u => u.Id).Take(MaksUtstyr).ToList();
+        foreach (var u in t.Utstyr)
+        {
+            (u.Rot, u.V, u.R) = (Ok(u.Rot) ? u.Rot : 90, Ok(u.V) ? Math.Clamp(u.V, 1, 360) : 80, Ok(u.R) ? Math.Clamp(u.R, 0, 200) : 8);
+        }
         var ider = t.Utstyr.Select(u => u.Id).ToHashSet();
         t.Kabler = t.Kabler.Where(k => k.A != k.B && ider.Contains(k.A) && ider.Contains(k.B) && Ok(k.Y)).DistinctBy(k => k.Id).ToList();
         foreach (var k in t.Kabler)
         {
             (k.Ex, k.Ant) = (Math.Clamp(k.Ex, 0, 10_000), Math.Clamp(k.Ant, 1, 500));
         }
+        t.Vegger = (t.Vegger ?? []).Where(v => Ok(v.X1) && Ok(v.Y1) && Ok(v.X2) && Ok(v.Y2)).DistinctBy(v => v.Id).Take(1000).ToList();
         t.Rom = t.Rom.Where(r => r.B > 0 && r.H > 0).ToList();
         t.M = Ok(t.M) && t.M > 0 ? t.M : 0;
         t.Str = Math.Clamp(t.Str, 0.4, 2.5);

@@ -1,0 +1,67 @@
+@* Vinduet for å laste opp en tegning. TilbudId = tegningen hører til dette tilbudet. *@
+@inject ElektroTegningService Tegninger
+@inject NavigationManager Nav
+@using Microsoft.AspNetCore.Components.Forms
+
+<ElektroVindu Tittel="Ny tegning" Lukk="Lukk">
+    <ChildContent>
+        <label class="el-slipp"><InputFile OnChange="Les" accept=".pdf,image/png,image/jpeg,image/webp" disabled="@_opptatt" /><b>@(_opptatt ? "Leser tegningen …" : _lest?.Navn ?? "Velg fil, eller slipp den her")</b><small>@(_lest is null ? "PDF eller bilde. PDF er best: da kan portalen lese rom, dører og målestokk." : Funnet(_lest.Innhold))</small></label>
+        <label class="el-felt">Navn på tegningen<input class="el-inp" maxlength="150" placeholder="F.eks. 1. etasje" @bind="_navn" @bind:event="oninput" /></label>
+        @if (Tilbudene is not null) { <label class="el-felt">Tilbud<select class="el-inp" @bind="_tilbud"><option value="0">Velg tilbud</option>@foreach (var t in Tilbudene) { <option value="@t.Id">@t.Nummer @t.Navn, @t.KundeNavn</option> }</select></label> }
+        @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+    </ChildContent>
+    <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn p" disabled="@(_opptatt || _lest is null || string.IsNullOrWhiteSpace(_navn) || Valgt == 0)" @onclick="Opprett">Åpne tegningen</button></Knapper>
+</ElektroVindu>
+
+@code {
+    [Parameter] public int TilbudId { get; set; }
+    /// Tilbudene det kan velges mellom når tegningen ikke lages fra et tilbud.
+    [Parameter] public List<ElektroTilbud>? Tilbudene { get; set; }
+    [Parameter] public EventCallback Lukk { get; set; }
+
+    private ElektroTegningService.Lest? _lest;
+    private string _navn = "";
+    private string? _feil;
+    private int _tilbud;
+    private bool _opptatt;
+
+    private int Valgt => TilbudId > 0 ? TilbudId : _tilbud;
+
+    private static string Funnet(TegningInnhold i)
+    {
+        var l = new List<string>();
+        if (i.Rom.Count > 0) { l.Add($"{i.Rom.Count} rom"); }
+        if (i.Dorer.Count > 0) { l.Add($"{i.Dorer.Count} dører"); }
+        if (i.Skala > 0) { l.Add($"målestokk 1:{i.Skala}"); }
+        return l.Count == 0 ? "Klar. Rom og målestokk setter du selv på tegningen." : "Fant " + string.Join(", ", l);
+    }
+
+    private async Task Les(InputFileChangeEventArgs e)
+    {
+        (_opptatt, _feil, _lest) = (true, null, null);
+        StateHasChanged();
+        try
+        {
+            (_lest, _feil) = await ElektroTegningService.LesFilAsync(e.File);
+            if (_lest is not null && string.IsNullOrWhiteSpace(_navn))
+            {
+                _navn = _lest.Navn.Length > 150 ? _lest.Navn[..150] : _lest.Navn;
+            }
+        }
+        catch (IOException)
+        {
+            _feil = "Filen kunne ikke leses. Prøv igjen.";
+        }
+        _opptatt = false;
+    }
+
+    private async Task Opprett()
+    {
+        if (_opptatt || _lest is null || Valgt == 0)
+        {
+            return;
+        }
+        _opptatt = true;
+        Nav.NavigateTo($"/elektro/tegninger/{await Tegninger.OpprettAsync(_navn, _lest, Valgt)}");
+    }
+}

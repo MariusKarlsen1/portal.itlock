@@ -9,7 +9,7 @@ window.elektroTegning = (() => {
     const ik = p => `<svg class="tg-i" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
     const I = {
         pek: '<path d="m5 3 14 8-6 2-3 6z"/>', kabel: '<path d="M5 6h6v12h8"/><circle cx="4" cy="6" r="1"/><circle cx="20" cy="18" r="1"/>', rom: '<path d="M4 4h16v16H4zM4 11h7V4"/>',
-        mal: '<path d="M3 16 16 3l5 5L8 21zM7 12l2 2M11 8l2 2"/>', angre: '<path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10"/>', igjen: '<path d="m15 7 5 5-5 5M20 12H9a5 5 0 0 0 0 10"/>', ok: '<path d="m5 12 5 5 9-10"/>', kopi: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/>', slett: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
+        vegg: '<path d="M3 5h18v14H3zM3 12h18M9 5v7M15 12v7"/>', mal: '<path d="M3 16 16 3l5 5L8 21zM7 12l2 2M11 8l2 2"/>', angre: '<path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10"/>', igjen: '<path d="m15 7 5 5-5 5M20 12H9a5 5 0 0 0 0 10"/>', ok: '<path d="m5 12 5 5 9-10"/>', kopi: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/>', slett: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
     };
 
     class Flate {
@@ -20,6 +20,7 @@ window.elektroTegning = (() => {
             this.kab = Object.fromEntries(this.O.kabler.map(k => [k.id, k]));
             this.prod = Object.fromEntries(this.P.map(p => [p.id, p]));
             Object.assign(this, { valgt: null, modus: 'velg', plass: null, fra: null, pkt: [], hist: [], frem: [], vis: 'alt', visKab: true, visRom: true, autoKabel: true, pek: new Map(), feil: false });
+            this.D.vegger ||= [];
             this.bygg();
             this.hele();
             this.alt();
@@ -107,10 +108,11 @@ window.elektroTegning = (() => {
             const v = this.valgt; if (!v || this.laast) return; this.husk();
             if (v.t === 'u') { this.D.utstyr = this.D.utstyr.filter(u => u.id !== v.id); this.D.kabler = this.D.kabler.filter(k => k.a !== v.id && k.b !== v.id); }
             else if (v.t === 'k') this.D.kabler = this.D.kabler.filter(k => k.id !== v.id);
+            else if (v.t === 'v') this.D.vegger = this.D.vegger.filter(x => x.id !== v.id);
             else this.D.rom = this.D.rom.filter(r => r.id !== v.id);
             this.valgt = null; this.endret(); this.alt();
         }
-        objekt() { const v = this.valgt; return !v ? null : (v.t === 'u' ? this.D.utstyr : v.t === 'k' ? this.D.kabler : this.D.rom).find(x => x.id === v.id) || null; }
+        objekt() { const v = this.valgt; return !v ? null : (v.t === 'u' ? this.D.utstyr : v.t === 'k' ? this.D.kabler : v.t === 'v' ? this.D.vegger : this.D.rom).find(x => x.id === v.id) || null; }
         felt(e, ferdig) {
             const f = e.dataset.f, o = this.objekt(); if (!f || (!o && f !== 'str')) return;
             if (!this.midt) this.husk(); this.midt = !ferdig;
@@ -118,6 +120,7 @@ window.elektroTegning = (() => {
             if (e.type === 'range' || e.type === 'number') { v = parseFloat(String(v).replace(',', '.')); const d = v; v = Math.min(+e.max || 1e6, Math.max(+e.min || 0, isFinite(v) ? v : +e.min || 0)); if (d !== v) e.value = v; }
             if (f === 'p') v = +v || null;
             if (f === 'm2') v = v > 0 ? v : null;
+            if (f === 'kode') v = v.trim() || o.kode;
             if (f === 'str') this.D.str = +v; else o[f] = v;
             this.tegn(); if (ferdig) { this.endret(); this.panel(); }
         }
@@ -137,7 +140,7 @@ window.elektroTegning = (() => {
             else if (g === 'velg') { this.valgt = { t: v[0], id: +v.slice(1) }; this.vis = 'alt'; this.alt(); this.tilValgt(); }
             else if (g === 'fra' && u) { this.sett_modus('kabel'); this.fra = u.id; this.alt(); }
             else if (g === 'auto' && u) { const m = this.mal(u); if (!m) return this.melding(`Sett ut ${(this.sym[this.sym[u.s].til]?.navn || 'sentralen').toLowerCase()} først`); this.husk(); this.koble(u, m); this.endret(); this.alt(); }
-            else if (g === 'kopi' && u) { this.husk(); const n = this.nytt(u.s, u.x + 42 * this.D.str, u.y); Object.assign(n, { p: u.p, st: u.st, hoyde: u.hoyde, rot: u.rot, r: u.r, v: u.v }); if (this.autoKabel && this.harKabel(u)) this.koble(n, this.mal(n)); this.valgt = { t: 'u', id: n.id }; this.endret(); this.alt(); }
+            else if (g === 'kopi' && u) { this.husk(); const n = this.nytt(u.s, u.x + 42 * this.D.str, u.y); Object.assign(n, { p: u.p, st: u.st, hoyde: u.hoyde, rot: u.rot, r: u.r, v: u.v, skap: u.skap }); if (this.autoKabel && this.harKabel(u)) this.koble(n, this.mal(n)); this.valgt = { t: 'u', id: n.id }; this.endret(); this.alt(); }
             else if (g === 'maal') { const m = parseFloat(String(this.q('#tg-m').value).replace(',', '.')); if (m > 0) { this.husk(); const forste = !(this.D.m > 0); this.D.m = this.maalt / m; if (forste) for (const r of this.D.rom) if (r.m2) { const s = Math.sqrt(r.m2) * this.D.m; r.x += (r.b - s) / 2; r.y += (r.h - s) / 2; r.b = r.h = s; } this.D.skala = 0; this.sett_modus('velg'); this.endret(); this.alt(); } }
             else if (g === 'foresla' || g === 'oppsett') this.net.invokeMethodAsync('Apne', g);
         }
@@ -170,6 +173,8 @@ window.elektroTegning = (() => {
             if (this.plass || this.modus === 'mal') { d.t = 'trykk'; return; }
             if (this.modus === 'kabel') { d.t = 'kabel'; d.u = ta('[data-u]'); return; }
             if (this.modus === 'rom') { d.t = 'nyttrom'; return; }
+            if (ta('[data-ve]') !== null) { d.t = 'vende'; d.o = this.objekt(); d.e = ta('[data-ve]') + 1; return; }
+            if (this.modus === 'vegg') { d.t = 'nyvegg'; d.v = ta('[data-vg]'); d.a = this.feste(p); return; }
             if (ta('[data-h]') !== null) { d.t = 'knekk'; d.o = this.objekt(); }
             else if (ta('[data-hj]') !== null) { d.t = 'hjorne'; d.o = this.objekt(); }
             else if (ta('[data-u]') !== null) { d.t = 'u'; d.u = ta('[data-u]'); d.o = this.U(d.u); }
@@ -181,11 +186,13 @@ window.elektroTegning = (() => {
             if (this.pek.has(e.pointerId)) this.pek.set(e.pointerId, e);
             if (this.knip && this.pek.size === 2) { const [a, b] = [...this.pek.values()], n = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (n > 10) { this.zoom(this.knip.d / n, this.p({ clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 })); this.knip.d = n; } return; }
             const d = this.d; if (!d) return;
-            if (!d.m) { if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return; d.m = true; if (['u', 'knekk', 'rom', 'hjorne'].includes(d.t)) { this.husk(); d.husket = true; } }
+            if (!d.m) { if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return; d.m = true; if (['u', 'knekk', 'rom', 'hjorne', 'vende'].includes(d.t)) { this.husk(); d.husket = true; } }
             const p = this.p(e), o = d.o;
             if (d.t === 'u' || d.t === 'rom') { o.x += p.x - d.x; o.y += p.y - d.y; d.x = p.x; d.y = p.y; }
             else if (d.t === 'knekk') o.y = p.y;
             else if (d.t === 'hjorne') { o.b = Math.max(12, p.x - o.x); o.h = Math.max(12, p.y - o.y); o.m2 = null; }
+            else if (d.t === 'nyvegg') this.strek = [d.a, this.feste(p, d.a)];
+            else if (d.t === 'vende') { const q = this.feste(p, { x: o['x' + (3 - d.e)], y: o['y' + (3 - d.e)] }, o); o['x' + d.e] = q.x; o['y' + d.e] = q.y; }
             else if (d.t === 'nyttrom') this.utkast = { x: Math.min(p.x, d.x), y: Math.min(p.y, d.y), b: Math.abs(p.x - d.x), h: Math.abs(p.y - d.y) };
             else { this.Z = { ...d.Z, x: d.Z.x - (e.clientX - d.sx) * d.k, y: d.Z.y - (e.clientY - d.sy) * d.k }; }
             this.snart();
@@ -196,7 +203,15 @@ window.elektroTegning = (() => {
             if (this.knip) { if (!this.pek.size) this.knip = null; return; }
             const d = this.d; this.d = null; if (!d) return;
             const p = this.p(e);
-            if (e.type === 'pointercancel') { if (d.husket) this.endret(); this.utkast = null; return this.alt(); }
+            if (e.type === 'pointercancel') { if (d.husket) this.endret(); this.utkast = this.strek = null; return this.alt(); }
+            if (d.t === 'nyvegg') {
+                const l = this.strek; this.strek = null;
+                if (l && Math.hypot(l[0].x - l[1].x, l[0].y - l[1].y) > 4) {
+                    if (this.D.vegger.length >= 1000) return this.melding('Tegningen har for mange vegger (1000)');
+                    this.husk(); const n = { id: this.D.neste++, x1: l[0].x, y1: l[0].y, x2: l[1].x, y2: l[1].y }; this.D.vegger.push(n); this.valgt = { t: 'v', id: n.id }; this.endret();
+                } else this.valgt = d.v != null ? { t: 'v', id: d.v } : null;
+                return this.alt();
+            }
             if (d.t === 'nyttrom') {
                 const r = this.utkast; this.utkast = null;
                 if (r && r.b > 8 && r.h > 8) { this.husk(); const n = { id: this.D.neste++, navn: `Rom ${this.D.rom.length + 1}`, type: 'annet', ...r, m2: null }; this.D.rom.push(n); this.sett_modus('velg'); this.valgt = { t: 'r', id: n.id }; this.endret(); }
@@ -218,6 +233,27 @@ window.elektroTegning = (() => {
             this.alt();
         }
 
+        // ---- vegger som stopper kamerasynet ----
+        // Fester enden til en vegg i nærheten, og retter opp streker som nesten er vannrette eller loddrette.
+        feste(p, fra, unnta) {
+            const n = 9 * this.k();
+            for (const v of this.D.vegger) if (v !== unnta) for (const e of [{ x: v.x1, y: v.y1 }, { x: v.x2, y: v.y2 }]) if (Math.hypot(e.x - p.x, e.y - p.y) < n) return e;
+            if (!fra) return { x: p.x, y: p.y };
+            const dx = Math.abs(p.x - fra.x), dy = Math.abs(p.y - fra.y);
+            return { x: dx < dy * .09 ? fra.x : p.x, y: dy < dx * .09 ? fra.y : p.y };
+        }
+        // Dekningen som flate. Samme regning som Dekning i ElektroTegningPdf.cs.
+        dekning(u) {
+            const g = Math.PI / 180, R = u.r * (this.D.m > 0 ? this.D.m : 40), fra = (u.rot - u.v / 2) * g, bue = u.v * g, V = this.D.vegger, vinkler = [];
+            for (let i = 0, n = Math.max(2, Math.ceil(u.v / 3)); i <= n; i++) vinkler.push(bue * i / n);
+            for (const v of V) for (const [x, y] of [[v.x1, v.y1], [v.x2, v.y2]]) { const a = Math.atan2(y - u.y, x - u.x) - fra; for (const e of [-.0005, .0005]) { const t = (((a + e) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); if (t < bue) vinkler.push(t); } }
+            return `M${u.x.toFixed(1)} ${u.y.toFixed(1)}` + vinkler.sort((a, b) => a - b).map(t => {
+                const cx = Math.cos(fra + t), cy = Math.sin(fra + t); let l = R;
+                for (const v of V) { const ex = v.x2 - v.x1, ey = v.y2 - v.y1, n = cx * ey - cy * ex; if (Math.abs(n) < 1e-9) continue; const ax = v.x1 - u.x, ay = v.y1 - u.y, s = (ax * ey - ay * ex) / n, w = (ax * cy - ay * cx) / n; if (s > .01 && s < l && w >= 0 && w <= 1) l = s; }
+                return `L${(u.x + l * cx).toFixed(1)} ${(u.y + l * cy).toFixed(1)}`;
+            }).join('') + 'Z';
+        }
+
         // ---- visning ----
         alt() { this.tegn(); this.verktoy(); this.panel(); }
         palett() {
@@ -226,11 +262,11 @@ window.elektroTegning = (() => {
         }
         verktoy() {
             const kn = (g, v, i, n, pa, av) => `<button type="button" class="el-kn s ${pa ? 'pa' : ''}" data-g="${g}" ${v ? `data-v="${v}"` : ''} ${av ? 'disabled' : ''} title="${n}" aria-label="${n}">${ik(I[i])}<span>${n}</span></button>`;
-            this.q('.tg-verk').innerHTML = (this.laast ? '' : `<div>${kn('modus', 'velg', 'pek', 'Velg', this.modus === 'velg' && !this.plass)}${kn('modus', 'kabel', 'kabel', 'Kabel', this.modus === 'kabel')}${kn('modus', 'rom', 'rom', 'Rom', this.modus === 'rom')}${kn('modus', 'mal', 'mal', 'Målestokk', this.modus === 'mal')}</div><div class="bare-i">${kn('angre', '', 'angre', 'Angre', false, !this.hist.length)}${kn('igjen', '', 'igjen', 'Gjør om', false, !this.frem.length)}</div>`)
+            this.q('.tg-verk').innerHTML = (this.laast ? '' : `<div>${kn('modus', 'velg', 'pek', 'Velg', this.modus === 'velg' && !this.plass)}${kn('modus', 'kabel', 'kabel', 'Kabel', this.modus === 'kabel')}${kn('modus', 'rom', 'rom', 'Rom', this.modus === 'rom')}${kn('modus', 'vegg', 'vegg', 'Kameravegg', this.modus === 'vegg')}${kn('modus', 'mal', 'mal', 'Målestokk', this.modus === 'mal')}</div><div class="bare-i">${kn('angre', '', 'angre', 'Angre', false, !this.hist.length)}${kn('igjen', '', 'igjen', 'Gjør om', false, !this.frem.length)}</div>`)
                 + `<select class="mini" aria-label="Vis på tegningen"><option value="alt">Vis: Alt</option>${this.K.filter(k => this.D.utstyr.some(u => this.sym[u.s]?.kat === k.id)).map(k => `<option value="${k.id}" ${this.vis === k.id ? 'selected' : ''}>Vis: ${esc(k.navn)}</option>`).join('')}</select><div><button type="button" class="el-kn s ${this.visKab ? 'pa2' : ''}" aria-pressed="${this.visKab}" data-g="kab">Kabler</button><button type="button" class="el-kn s ${this.visRom ? 'pa2' : ''}" aria-pressed="${this.visRom}" data-g="visrom">Rom</button></div>`;
             const S = this.plass && this.sym[this.plass], h = this.q('.tg-hint');
-            const tekst = S ? `Trykk der ${esc(S.navn.toLowerCase())} skal stå. Du kan sette ut flere.` : this.modus === 'kabel' ? (this.fra ? 'Trykk på utstyret kabelen skal til' : 'Trykk på utstyret kabelen skal gå fra') : this.modus === 'rom' ? 'Dra en firkant rundt rommet' : this.modus === 'mal' ? (this.maalt ? 'Skriv lengden mellom punktene' : this.pkt.length ? 'Trykk på det andre punktet' : 'Trykk på to punkter du vet avstanden mellom, for eksempel en vegg') : '';
-            h.innerHTML = tekst ? `<span>${tekst}</span>${this.maalt ? '<input id="tg-m" inputmode="decimal" aria-label="Lengde i meter" placeholder="Meter"><button type="button" data-g="maal">Lagre</button>' : ''}<button type="button" data-g="modus" data-v="velg">${S ? 'Ferdig' : 'Avbryt'}</button>` : '';
+            const tekst = S ? `Trykk der ${esc(S.navn.toLowerCase())} skal stå. Du kan sette ut flere.` : this.modus === 'kabel' ? (this.fra ? 'Trykk på utstyret kabelen skal til' : 'Trykk på utstyret kabelen skal gå fra') : this.modus === 'vegg' ? 'Dra en strek langs veggen der kameraet ikke skal se gjennom' : this.modus === 'rom' ? 'Dra en firkant rundt rommet' : this.modus === 'mal' ? (this.maalt ? 'Skriv lengden mellom punktene' : this.pkt.length ? 'Trykk på det andre punktet' : 'Trykk på to punkter du vet avstanden mellom, for eksempel en vegg') : '';
+            h.innerHTML = tekst ? `<span>${tekst}</span>${this.maalt ? '<input id="tg-m" inputmode="decimal" aria-label="Lengde i meter" placeholder="Meter"><button type="button" data-g="maal">Lagre</button>' : ''}<button type="button" data-g="modus" data-v="velg">${S || this.modus === 'vegg' ? 'Ferdig' : 'Avbryt'}</button>` : '';
             h.hidden = !tekst;
             const m = this.q('#tg-m'); if (m) m.onkeydown = e => { if (e.key === 'Enter') this.gjor('maal'); if (e.key === 'Escape') this.sett_modus('velg'); };
             this.svg.classList.toggle('sikte', !!this.plass || this.modus !== 'velg');
@@ -242,7 +278,11 @@ window.elektroTegning = (() => {
             const px = this.k() || 1, vist = u => this.vis === 'alt' || this.sym[u.s]?.kat === this.vis, V = this.valgt;
             if (this.visRom) for (const r of D.rom) { const v = V?.t === 'r' && V.id === r.id; h += `<g data-r="${r.id}" class="rom ${v ? 'v' : ''}"><rect x="${f(r.x)}" y="${f(r.y)}" width="${f(r.b)}" height="${f(r.h)}" stroke-width="${f((v ? 2.5 : 1.2) * px)}"/>${v ? `<text x="${f(r.x + 6 * px)}" y="${f(r.y + 16 * px)}" font-size="${f(13 * px)}">${esc(r.navn)}</text>` : ''}</g>`; if (v && !this.laast) h += `<circle data-hj="1" class="hand" cx="${f(r.x + r.b)}" cy="${f(r.y + r.h)}" r="${f(8 * px)}" stroke-width="${f(3 * px)}"/>`; }
             if (this.utkast) h += `<g class="rom v"><rect x="${f(this.utkast.x)}" y="${f(this.utkast.y)}" width="${f(this.utkast.b)}" height="${f(this.utkast.h)}" stroke-width="${f(2.5 * px)}"/></g>`;
-            for (const u of D.utstyr) if (this.sym[u.s]?.dekning && vist(u)) { const g = Math.PI / 180, a = (u.rot - u.v / 2) * g, b = (u.rot + u.v / 2) * g, r = u.r * (D.m > 0 ? D.m : 40); h += `<path pointer-events="none" d="M${f(u.x)} ${f(u.y)}L${f(u.x + r * Math.cos(a))} ${f(u.y + r * Math.sin(a))}A${f(r)} ${f(r)} 0 ${u.v > 180 ? 1 : 0} 1 ${f(u.x + r * Math.cos(b))} ${f(u.y + r * Math.sin(b))}Z" fill="${this.kat[this.sym[u.s].kat]?.farge}" fill-opacity="${V?.t === 'u' && V.id === u.id ? .28 : .14}"/>`; }
+            for (const u of D.utstyr) if (this.sym[u.s]?.dekning && vist(u)) { h += `<path pointer-events="none" d="${this.dekning(u)}" fill="${this.kat[this.sym[u.s].kat]?.farge}" fill-opacity="${V?.t === 'u' && V.id === u.id ? .28 : .14}"/>`; }
+            if (!this.laast && (this.modus === 'vegg' || V?.t === 'v' || (V?.t === 'u' && this.sym[this.U(V.id)?.s]?.dekning))) {
+                for (const w of D.vegger) { const v = V?.t === 'v' && V.id === w.id, d = `M${f(w.x1)} ${f(w.y1)}L${f(w.x2)} ${f(w.y2)}`; h += `<path data-vg="${w.id}" class="treff" d="${d}" stroke-width="${f(14 * px)}"/><path pointer-events="none" d="${d}" stroke="#A33A1E" stroke-linecap="round" stroke-width="${f((v ? 5 : 3) * px)}"/>`; if (v) for (const e of [0, 1]) h += `<circle data-ve="${e}" class="hand" cx="${f(e ? w.x2 : w.x1)}" cy="${f(e ? w.y2 : w.y1)}" r="${f(8 * px)}" stroke-width="${f(3 * px)}"/>`; }
+                if (this.strek) h += `<path pointer-events="none" d="M${f(this.strek[0].x)} ${f(this.strek[0].y)}L${f(this.strek[1].x)} ${f(this.strek[1].y)}" stroke="#A33A1E" stroke-linecap="round" stroke-width="${f(4 * px)}"/>`;
+            }
             if (this.visKab) for (const k of D.kabler) { const a = this.U(k.a), b = this.U(k.b); if (!a || !b || (!vist(a) && !vist(b))) continue; const v = V?.t === 'k' && V.id === k.id, d = `M${f(a.x)} ${f(a.y)}L${f(a.x)} ${f(k.y)}L${f(b.x)} ${f(k.y)}L${f(b.x)} ${f(b.y)}`, c = farge(this.kab[k.t]?.farge), mx = (a.x + b.x) / 2; h += `<path data-k="${k.id}" class="treff" d="${d}" stroke-width="${f(12 * px)}"/><path pointer-events="none" fill="none" stroke-linejoin="round" d="${d}" stroke="${c}" stroke-width="${f((v ? 4 : 2) * s)}" ${a.st !== 'Ny' && b.st !== 'Ny' ? `stroke-dasharray="${f(7 * s)} ${f(5 * s)}"` : ''}/>`; if (v) { if (!this.laast) h += `<circle data-h="1" class="hand" cx="${f(mx)}" cy="${f(k.y)}" r="${f(8 * px)}" stroke-width="${f(3 * px)}"/>`; if (D.m > 0) h += `<g pointer-events="none" transform="translate(${f(mx)} ${f(k.y - 24 * px)}) scale(${px.toFixed(3)})"><rect x="-34" y="-12" width="68" height="22" rx="7" fill="#0F1B33"/><text y="4" text-anchor="middle" font-size="13" font-weight="600" fill="#fff">${tall(this.meter(k))} m</text></g>`; } }
             for (const u of D.utstyr) { const S = this.sym[u.s]; if (!S || !vist(u)) continue; const v = (V?.t === 'u' && V.id === u.id) || this.fra === u.id, w = u.kode.length * 6.8 + 8; h += `<g data-u="${u.id}" class="utst" transform="translate(${f(u.x)} ${f(u.y)}) scale(${s})" ${u.st === 'Finnes' ? 'opacity=".55"' : ''}>${v ? '<circle r="21" fill="none" stroke="#5B8DEF" stroke-width="3.500"/>' : ''}<circle r="15.500" fill="${this.kat[S.kat]?.farge}" stroke="#fff" stroke-width="2"/><g class="sy" transform="translate(-9.600 -9.600) scale(.8)">${this.IK[S.ikon] || this.IK.punkt}</g>${u.st === 'Fjernes' ? '<path d="M-13-13 13 13M13-13-13 13" stroke="#A33A1E" stroke-width="3"/>' : ''}<rect x="${f(-w / 2)}" y="17" width="${f(w)}" height="14" rx="4" fill="#fff" fill-opacity=".92"/><text y="28" text-anchor="middle" font-size="11" font-weight="600" fill="#14213D">${esc(u.kode)}</text><title>${esc(S.navn)}${u.navn ? ': ' + esc(u.navn) : ''}</title></g>`; }
             for (const p of this.pkt) h += `<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(6 * px)}" fill="#A33A1E"/>`;
@@ -259,8 +299,9 @@ window.elektroTegning = (() => {
                 const S = this.sym[o.s], K = this.kat[S.kat], pr = this.produkt(o), ks = this.D.kabler.filter(k => k.a === o.id || k.b === o.id), eg = S.produkter.map(i => this.prod[i]).filter(Boolean), andre = this.P.filter(x => !eg.includes(x));
                 p.innerHTML = hode(`<span class="tg-rd" style="background:${K.farge}">${ik(this.IK[S.ikon] || this.IK.punkt)}</span>`, esc(S.navn), `${esc(o.kode)}${this.rom(o) ? ' · ' + esc(this.rom(o).navn) : ''}`)
                     + `<section><label class="el-felt">Produkt<select class="el-inp" data-f="p" ${av}>${pr ? '' : '<option value="">Velg produkt</option>'}${eg.length ? `<optgroup label="Koblet til symbolet">${opt(eg.map(x => [x.id, x.navn]), pr?.id)}</optgroup>` : ''}${andre.length ? `<optgroup label="Andre i biblioteket">${opt(andre.map(x => [x.id, x.navn]), pr?.id)}</optgroup>` : ''}</select></label>${pr || this.laast ? '' : '<p class="gul">Uten produkt får dette ingen pris. <button type="button" data-g="oppsett">Koble symbolet til et produkt</button></p>'}
+<label class="el-felt">Merking<input class="el-inp" data-f="kode" maxlength="20" value="${esc(o.kode)}" ${av}></label><div class="el-to"><label class="el-felt">Sikringsskap<input class="el-inp" data-f="skap" list="tg-skap" maxlength="60" value="${esc(o.skap)}" placeholder="F.eks. UF1" ${av}></label><label class="el-felt">Kurs / sikring<input class="el-inp" data-f="kurs" maxlength="60" value="${esc(o.kurs)}" placeholder="F.eks. 12, C16" ${av}></label></div><datalist id="tg-skap">${[...new Set(this.D.utstyr.map(x => x.skap).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
 <label class="el-felt">Plassering<input class="el-inp" data-f="navn" maxlength="120" value="${esc(o.navn)}" placeholder="F.eks. Hovedinngang" ${av}></label><div class="el-to"><label class="el-felt">Status<select class="el-inp" data-f="st" ${av}>${opt([['Ny', 'Ny'], ['Finnes', 'Finnes fra før'], ['Byttes', 'Byttes ut'], ['Fjernes', 'Fjernes']], o.st)}</select></label><label class="el-felt">Høyde, m<input class="el-inp" type="number" step="0.1" min="0" max="30" data-f="hoyde" value="${o.hoyde}" ${av}></label></div>
-${S.dekning ? `<label class="el-felt">Retning<input type="range" min="0" max="359" data-f="rot" value="${o.rot}" ${av}></label><div class="el-to"><label class="el-felt">Rekkevidde<input type="range" min="1" max="40" data-f="r" value="${o.r}" ${av}></label><label class="el-felt">Vinkel<input type="range" min="20" max="360" data-f="v" value="${o.v}" ${av}></label></div>` : ''}<label class="el-felt">Merknad til montøren<input class="el-inp" data-f="merknad" maxlength="300" value="${esc(o.merknad)}" ${av}></label></section>
+${S.dekning ? `<label class="el-felt">Retning<input type="range" min="0" max="359" data-f="rot" value="${o.rot}" ${av}></label><div class="el-to"><label class="el-felt">Rekkevidde<input type="range" min="1" max="40" data-f="r" value="${o.r}" ${av}></label><label class="el-felt">Vinkel<input type="range" min="20" max="360" data-f="v" value="${o.v}" ${av}></label></div>${this.laast ? '' : '<button type="button" class="el-kn m s" data-g="modus" data-v="vegg">Tegn vegg som stopper synet</button>'}` : ''}<label class="el-felt">Merknad til montøren<input class="el-inp" data-f="merknad" maxlength="300" value="${esc(o.merknad)}" ${av}></label></section>
 <section>${ln('Arbeid', tall(o.st === 'Fjernes' ? .5 : o.st === 'Finnes' ? 0 : pr?.timer, 2) + ' t')}${ln('Pris til kunden', kr(this.pris(o)))}</section>
 <section><h3>Kabler</h3>${ks.map(k => { const b = this.U(k.a === o.id ? k.b : k.a); return `<button type="button" class="rad" data-g="velg" data-v="k${k.id}"><i style="background:${farge(this.kab[k.t]?.farge)}"></i><span>Til ${esc(b?.kode)}<small>${esc(this.kab[k.t]?.navn)}</small></span><b>${this.D.m > 0 ? tall(this.meter(k)) + ' m' : ''}</b></button>`; }).join('') || '<p class="mut">Ingen kabel ennå</p>'}${this.laast ? '' : `<div class="kns">${S.til && !ks.length ? '<button type="button" class="el-kn m s" data-g="auto">Koble til nærmeste</button>' : ''}<button type="button" class="el-kn s" data-g="fra">Trekk kabel herfra</button></div>`}</section>
 ${this.laast ? '' : `<section class="kns"><button type="button" class="el-kn s" data-g="kopi">${ik(I.kopi)}Kopier</button><button type="button" class="el-kn s rod" data-g="slett">${ik(I.slett)}Slett</button></section>`}`;
@@ -269,6 +310,9 @@ ${this.laast ? '' : `<section class="kns"><button type="button" class="el-kn s" 
                 p.innerHTML = hode(`<span class="tg-rd" style="background:${farge(K.farge)}">${ik(I.kabel)}</span>`, `${esc(this.U(o.a)?.kode)} til ${esc(this.U(o.b)?.kode)}`, 'Kabel')
                     + `<section><label class="el-felt">Kabeltype<select class="el-inp" data-f="t" ${av}>${opt(this.O.kabler.map(k => [k.id, k.navn]), o.t)}</select></label><div class="el-to"><label class="el-felt">Antall kabler<input class="el-inp" type="number" min="1" max="500" step="1" data-f="ant" value="${o.ant}" ${av}></label><label class="el-felt">Ekstra meter<input class="el-inp" type="number" min="0" max="10000" data-f="ex" value="${o.ex}" ${av}></label></div></section>
 <section>${this.D.m > 0 ? ln('Målt, med høyde', tall(this.strekk(o)) + ' m') + ln(`Med ${tall(this.O.svinn)} % svinn og ekstra`, tall(m) + ' m') + ln('Pris til kunden', kr(m * ((K.kost || 0) * (1 + this.paslag / 100) + (K.timer || 0) * this.timepris))) : '<p class="gul">Sett målestokk for å få lengden. <button type="button" data-g="modus" data-v="mal">Sett målestokk</button></p>'}${this.laast ? '' : '<p class="mut">Dra i punktet på kabelen for å flytte den.</p>'}</section>${this.laast ? '' : `<section class="kns"><button type="button" class="el-kn s rod" data-g="slett">${ik(I.slett)}Slett kabel</button></section>`}`;
+            } else if (o && v.t === 'v') {
+                p.innerHTML = hode(`<span class="tg-rd" style="background:#A33A1E">${ik(I.vegg)}</span>`, 'Kameravegg', this.D.m > 0 ? tall(Math.hypot(o.x1 - o.x2, o.y1 - o.y2) / this.D.m) + ' m' : 'Stopper synet')
+                    + `<section><p class="mut">Kameraene ser ikke gjennom denne streken. Dra i endene for å flytte den. La det være åpent der det er dør eller glass.</p></section>${this.laast ? '' : `<section class="kns"><button type="button" class="el-kn s rod" data-g="slett">${ik(I.slett)}Slett vegg</button></section>`}`;
             } else if (o) {
                 const m2 = this.areal(o), her = this.D.utstyr.filter(u => this.rom(u) === o);
                 p.innerHTML = hode(`<span class="tg-rd" style="background:#5C667C">${ik(I.rom)}</span>`, esc(o.navn || 'Rom'), m2 ? tall(m2) + ' m²' : 'Rom')

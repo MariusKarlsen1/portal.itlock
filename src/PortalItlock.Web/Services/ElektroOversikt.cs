@@ -17,10 +17,10 @@ public static class ElektroOversikt
     public static (string Tekst, string Klasse) Status(ElektroTilbud t, DateTime idag) => t.Status switch
     {
         ElektroStatus.Signert => ("Signert", "signert"),
-        ElektroStatus.Kladd => ("Kladd", "kladd"),
+        ElektroStatus.Kladd => ("Utkast", "kladd"),
         _ when Utlopt(t, idag) => ("Utløpt", "utlopt"),
         _ when t.AntallApnet > 0 => ($"Åpnet {t.AntallApnet} g.", "apnet"),
-        _ => ("Sendt", "sendt")
+        _ => ("Sendt til kunde", "sendt")
     };
 
     public static (DateTime Fra, DateTime Til) Periode(string valg, DateTime idag)

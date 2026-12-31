@@ -63,19 +63,19 @@ public class ElektroTegningService(ApplicationDbContext db, ElektroService elekt
                 (k.Kost, k.Timer) = (kost, timer);
             }
         }
-        if (o.Regler.Count == 0)
+        if (o.Regler.Count <= ElektroRegelverk.Regler().Count)
         {
-            o.Regler = EksempelRegler().Where(r => o.Symboler.Any(s => s.Id == r.Symbol)).ToList();
+            ElektroRegelverk.LeggTil(o, EksempelRegler());
         }
         await LagreOppsettAsync(o);
     }
 
     // ---------- Tegninger ----------
 
-    public async Task<List<ElektroTegning>> AlleAsync()
+    public async Task<List<ElektroTegning>> AlleAsync(int? tilbudId = null)
     {
         await using var d = Ny();
-        return await d.ElektroTegninger.AsNoTracking().OrderByDescending(t => t.EndretDato).Select(t => new ElektroTegning
+        return await d.ElektroTegninger.AsNoTracking().Where(t => tilbudId == null || t.TilbudId == tilbudId).OrderByDescending(t => t.EndretDato).Select(t => new ElektroTegning
         {
             Id = t.Id, Navn = t.Navn, TilbudId = t.TilbudId, AntallUtstyr = t.AntallUtstyr, Sum = t.Sum, EndretDato = t.EndretDato,
             Tilbud = t.Tilbud == null ? null : new ElektroTilbud { Id = t.Tilbud.Id, Nummer = t.Tilbud.Nummer, Navn = t.Tilbud.Navn, KundeNavn = t.Tilbud.KundeNavn, Status = t.Tilbud.Status }
@@ -256,6 +256,10 @@ public class ElektroTegningService(ApplicationDbContext db, ElektroService elekt
         foreach (var k in gammel.Kabler)
         {
             k.Y *= f;
+        }
+        foreach (var v in gammel.Vegger)
+        {
+            (v.Y1, v.Y2) = (v.Y1 * f, v.Y2 * f);
         }
         gammel.H = ny.H;
         if (ny.M > 0)

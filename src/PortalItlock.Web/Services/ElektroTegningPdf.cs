@@ -41,10 +41,10 @@ public static class ElektroTegningPdf
                     col.Item().PaddingBottom(4).Text("Utstyr").FontSize(12).Bold();
                     col.Item().Table(tab =>
                     {
-                        tab.ColumnsDefinition(c => { c.ConstantColumn(54); c.RelativeColumn(3); c.RelativeColumn(3); c.RelativeColumn(2); c.ConstantColumn(48); c.ConstantColumn(52); });
+                        tab.ColumnsDefinition(c => { c.ConstantColumn(54); c.RelativeColumn(3); c.RelativeColumn(3); c.RelativeColumn(2); c.RelativeColumn(2); c.ConstantColumn(42); c.ConstantColumn(48); });
                         tab.Header(h =>
                         {
-                            foreach (var s in new[] { "Merking", "Utstyr", "Produkt", "Rom", "Høyde", "Status" }) { ListePdfStil.HodeTynn(h.Cell(), s); }
+                            foreach (var s in new[] { "Merking", "Utstyr", "Produkt", "Rom", "Skap / kurs", "Høyde", "Status" }) { ListePdfStil.HodeTynn(h.Cell(), s); }
                         });
                         foreach (var u in i.Utstyr.OrderBy(u => u.Kode, StringComparer.CurrentCulture))
                         {
@@ -54,6 +54,7 @@ public static class ElektroTegningPdf
                             Celle(string.Join(" · ", new[] { s.Navn, u.Navn, u.Merknad }.Where(v => !string.IsNullOrWhiteSpace(v))));
                             Celle(u.St is ElektroTegningBeregning.Finnes or ElektroTegningBeregning.Fjernes ? "" : Produkt(u, s));
                             Celle(ElektroTegningBeregning.RomNavn(i, u));
+                            Celle(string.Join(" / ", new[] { u.Skap, u.Kurs }.Where(v => !string.IsNullOrWhiteSpace(v))));
                             Celle($"{u.Hoyde:0.##} m");
                             Celle(u.St);
                         }
@@ -109,9 +110,8 @@ public static class ElektroTegningPdf
         var (k, m) = (t.Str, t.M > 0 ? t.M : 40);
         foreach (var u in t.Utstyr.Where(u => ElektroTegningBeregning.Symbol(o, u.S)?.Dekning == true))
         {
-            var (a, b, r) = ((u.Rot - u.V / 2) * Math.PI / 180, (u.Rot + u.V / 2) * Math.PI / 180, u.R * m);
             var farge = ElektroTegningOppsett.Kat(ElektroTegningBeregning.Symbol(o, u.S)!.Kat).Farge;
-            s.Append($"<path d=\"M{T(u.X)} {T(u.Y)}L{T(u.X + r * Math.Cos(a))} {T(u.Y + r * Math.Sin(a))}A{T(r)} {T(r)} 0 {(u.V > 180 ? 1 : 0)} 1 {T(u.X + r * Math.Cos(b))} {T(u.Y + r * Math.Sin(b))}Z\" fill=\"{farge}\" fill-opacity=\"0.16\"/>");
+            s.Append($"<path d=\"M{string.Join("L", Dekning(u, t.Vegger, u.R * m).Select(p => $"{T(p.X)} {T(p.Y)}"))}Z\" fill=\"{farge}\" fill-opacity=\"0.16\"/>");
         }
         foreach (var x in t.Kabler)
         {
@@ -133,6 +133,47 @@ public static class ElektroTegningPdf
             s.Append($"<rect x=\"{T(-bredde / 2)}\" y=\"17\" width=\"{T(bredde)}\" height=\"14\" rx=\"4\" fill=\"#ffffff\"/><text x=\"0\" y=\"28\" text-anchor=\"middle\" font-size=\"11\" fill=\"#14213D\">{WebUtility.HtmlEncode(u.Kode)}</text></g>");
         }
         return s.Append("</svg>").ToString();
+    }
+
+    /// Flaten et kamera dekker, kuttet der en vegg står i veien. Samme regning som i js/elektroTegning.js.
+    public static List<(double X, double Y)> Dekning(TegningUtstyr u, List<TegningVegg> vegger, double rekkevidde)
+    {
+        const double rundt = 2 * Math.PI;
+        var (fra, bue) = ((u.Rot - u.V / 2) * Math.PI / 180, u.V * Math.PI / 180);
+        var n = Math.Max(2, (int)Math.Ceiling(u.V / 3));
+        var vinkler = Enumerable.Range(0, n + 1).Select(i => bue * i / n).ToList();
+        foreach (var (x, y) in vegger.SelectMany(v => new[] { (v.X1, v.Y1), (v.X2, v.Y2) }))
+        {
+            foreach (var e in new[] { -0.0005, 0.0005 })
+            {
+                var t = ((Math.Atan2(y - u.Y, x - u.X) - fra + e) % rundt + rundt) % rundt;
+                if (t < bue)
+                {
+                    vinkler.Add(t);
+                }
+            }
+        }
+        var ut = new List<(double, double)> { (u.X, u.Y) };
+        foreach (var t in vinkler.Order())
+        {
+            var (cx, cy, l) = (Math.Cos(fra + t), Math.Sin(fra + t), rekkevidde);
+            foreach (var v in vegger)
+            {
+                var (ex, ey, ax, ay) = (v.X2 - v.X1, v.Y2 - v.Y1, v.X1 - u.X, v.Y1 - u.Y);
+                var d = cx * ey - cy * ex;
+                if (Math.Abs(d) < 1e-9)
+                {
+                    continue;
+                }
+                var (s, w) = ((ax * ey - ay * ex) / d, (ax * cy - ay * cx) / d);
+                if (s > 0.01 && s < l && w is >= 0 and <= 1)
+                {
+                    l = s;
+                }
+            }
+            ut.Add((u.X + l * cx, u.Y + l * cy));
+        }
+        return ut;
     }
 
     // Fargen er lagret av brukeren og settes rett inn i SVG-en.

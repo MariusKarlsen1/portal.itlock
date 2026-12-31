@@ -4,6 +4,7 @@
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @inherits ElektroSide
 @inject IJSRuntime JS
+@inject ElektroTegningService Tegninger
 
 <PageTitle>@(_t?.Navn is { Length: > 0 } n ? n : "Tilbud")</PageTitle>
 
@@ -11,12 +12,14 @@
 else if (_t is null) { <div class="el-kort"><p class="el-tom">Fant ikke tilbudet. <a href="/elektro/tilbud">Alle tilbud</a></p></div> }
 else
 {
-    var (status, klasse) = ElektroOversikt.Status(_t, NorskTid.Idag);
     var linjer = Medregnet(_i).ToList();
     var (pris, kost) = (Total(_i), TotalKost(_i));
     var tomt = _i.Deler.Count == 0 && _i.Tillegg.Count == 0;
+    <a class="el-tilbake" href="/elektro/tilbud"><Icon Name="arrow-left" />Til tilbud</a>
+    <div class="el-hode"><div><span class="ik"><Icon Name="receipt" /></span><input class="el-tittel" readonly="@Laast" maxlength="150" aria-label="Navn på tilbudet" placeholder="Gi tilbudet et navn" value="@_t.Navn" @onchange="@(e => { _t.Navn = e.Value?.ToString()?.Trim() ?? ""; return Lagre(); })" /></div></div>
+    <div class="el-ramme">
     <div class="el-topp liten">
-        <span class="el-pille @klasse">@status</span><span class="el-mut">@_t.Nummer · @_t.KundeNavn@(_t.GyldigTil is { } g && _t.Status == ElektroStatus.Sendt ? $" · gyldig til {g:dd.MM.yyyy}" : "")</span><i class="luft"></i>
+        <ElektroStatusPille Tilbud="_t" /><span class="el-mut">@_t.Nummer · @_t.KundeNavn@(_t.GyldigTil is { } g && _t.Status == ElektroStatus.Sendt ? $" · gyldig til {g:dd.MM.yyyy}" : "")</span><i class="luft"></i>
         <a class="el-kn" href="/elektro/tilbud/@_t.Id/forhandsvis" target="_blank"><Icon Name="eye" />Forhåndsvis</a>
         <a class="el-kn" href="/elektro/tilbud/@_t.Id/pdf" target="_blank"><Icon Name="download" />PDF</a>
         @if (_t.Status != ElektroStatus.Kladd) { <a class="el-kn" href="/elektro/meldinger/@_t.Id"><Icon Name="melding" />Meldinger</a> }
@@ -24,13 +27,12 @@ else
             @if (_t.Status == ElektroStatus.Sendt) { <button type="button" @onclick="@(() => _vindu = "lenke")">Vis lenken til kunden</button><button type="button" @onclick="@(() => _vindu = "trekk")">Trekk tilbake tilbudet</button> }
             <button type="button" @onclick="KopierTilbud">Lag kopi av tilbudet</button>
             @if (!tomt) { <button type="button" @onclick="@(() => (_vindu, _navn) = ("lagrepakke", _t.Navn))">Lagre som pakke</button> }
-            @if (_t.Status == ElektroStatus.Kladd && _t.SendtDato is null) { <button type="button" class="rod" @onclick="@(() => _vindu = "slett")">Slett kladden</button> }
+            @if (_t.Status == ElektroStatus.Kladd && _t.SendtDato is null) { <button type="button" class="rod" @onclick="@(() => _vindu = "slett")">Slett utkastet</button> }
         </div></details>
         @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(() => (_vindu, _feil) = ("send", null))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send til kunde" : "Send på nytt")</button> }
         else if (_t.ProsjektId is { } p) { <a class="el-kn p" href="/modul/las?prosjekt=@p" data-enhance-nav="false"><Icon Name="folder" />Åpne prosjektet</a> }
         else { <button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Prosjekt"><Icon Name="folder" />Opprett prosjekt</button> }
     </div>
-    <input class="el-tittel" readonly="@Laast" maxlength="150" aria-label="Navn på tilbudet" placeholder="Gi tilbudet et navn" value="@_t.Navn" @onchange="@(e => { _t.Navn = e.Value?.ToString()?.Trim() ?? ""; return Lagre(); })" />
 
     @if (Laast) { <p class="el-stripe ok">Signert av @_t.SignertAv @_t.SignertDato?.ToString("dd.MM.yyyy"). Ønsket oppstart: @_t.Oppstart. Tilbudet er låst.</p> }
     else if (_t.Status == ElektroStatus.Sendt && _t.Innhold != _t.SendtInnhold) { <p class="el-stripe gul">Du har endret tilbudet etter at det ble sendt. Kunden ser fortsatt det gamle til du sender på nytt.</p> }
@@ -43,15 +45,21 @@ else
         <div><b>Rabatt</b><p><span>Rabatt %</span>@Tallfelt(_i.Rabatt, "Rabatt i prosent", v => _i.Rabatt = Math.Min(v, 100))</p><p><span>Inkl. mva</span><span>@Kr(pris * (1 + Mva))</span></p></div>
     </div>
 
+    @if (_tegninger.Count > 0)
+    {
+        <section class="el-kort tg-deler"><div class="el-kh">Tegninger<i class="luft"></i>@if (!Laast) { <button type="button" class="el-kn s" @onclick="@(() => _vindu = "tegning")"><Icon Name="plus" />Legg til tegning</button> }</div>
+            <div class="tg-kort">@foreach (var x in _tegninger) { <ElektroTegningKort @key="x.Id" Tegning="x" /> }</div></section>
+    }
+
     @if (tomt)
     {
-        <div class="el-kort el-tom stor"><h2>Tilbudet er tomt</h2><p>Start med en ferdig pakke, eller bygg det opp selv.</p><button type="button" class="el-kn p" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button> <a class="el-kn m" href="/elektro/tegninger?tilbud=@_t.Id"><Icon Name="map" />Tegning</a> <button type="button" class="el-kn" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button></div>
+        <div class="el-kort el-tom stor"><h2>Tilbudet er tomt</h2><p>Start med en ferdig pakke, eller bygg det opp selv.</p><button type="button" class="el-kn p" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button> <button type="button" class="el-kn m" @onclick="@(() => _vindu = "tegning")"><Icon Name="map" />Legg til tegning</button> <button type="button" class="el-kn" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button></div>
     }
     else
     {
         @if (!Laast)
         {
-            <div class="el-topp liten"><button type="button" class="el-kn m" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button><a class="el-kn m" href="/elektro/tegninger?tilbud=@_t.Id"><Icon Name="map" />Tegning</a><button type="button" class="el-kn m" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button><button type="button" class="el-kn m" @onclick="@(() => NyDel("tillegg"))"><Icon Name="plus" />Legg til tillegg</button></div>
+            <div class="el-topp liten"><button type="button" class="el-kn m" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button><button type="button" class="el-kn m" @onclick="@(() => _vindu = "tegning")"><Icon Name="map" />Legg til tegning</button><button type="button" class="el-kn m" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button><button type="button" class="el-kn m" @onclick="@(() => NyDel("tillegg"))"><Icon Name="plus" />Legg til tillegg</button></div>
         }
         <div class="el-bygg">
             <div class="el-kort tre">
@@ -74,10 +82,15 @@ else
         </div>
     }
 
+    </div>
+
     @if (_angre is not null) { <div class="el-angre" role="status">@_fjernet er fjernet <button type="button" @onclick="Angre">Angre</button><button type="button" aria-label="Lukk" @onclick="@(() => _angre = null)">×</button></div> }
 
     @switch (_vindu)
     {
+        case "tegning":
+            <ElektroNyTegning TilbudId="_t.Id" Lukk="Lukk" />
+            break;
         case "pakke":
             <ElektroVindu Tittel="Legg til pakke" Lukk="Lukk">
                 @foreach (var x in _pakker)
@@ -167,12 +180,12 @@ else
             break;
         case "trekk":
             <ElektroVindu Tittel="Trekke tilbake tilbudet?" Lukk="Lukk">
-                <ChildContent><p>Lenken slutter å virke for kunden, og tilbudet blir en kladd igjen. Sender du det på nytt, får kunden en ny lenke.</p></ChildContent>
+                <ChildContent><p>Lenken slutter å virke for kunden, og tilbudet blir et utkast igjen. Sender du det på nytt, får kunden en ny lenke.</p></ChildContent>
                 <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn p" @onclick="@(async () => { await Tjeneste.TrekkTilbakeAsync(_t.Id); Lukk(); await Last(); })">Trekk tilbake</button></Knapper>
             </ElektroVindu>
             break;
         case "slett":
-            <ElektroVindu Tittel="Slette kladden?" Lukk="Lukk">
+            <ElektroVindu Tittel="Slette utkastet?" Lukk="Lukk">
                 <ChildContent><p>«@(_t.Navn == "" ? $"Tilbud {_t.Nummer}" : _t.Navn)» blir borte for godt.</p></ChildContent>
                 <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn rod" @onclick="Slett">Slett</button></Knapper>
             </ElektroVindu>
@@ -187,6 +200,7 @@ else
     private ElektroInnhold _i = new();
     private List<ElektroProdukt> _produkter = [];
     private List<ElektroPakke> _pakker = [];
+    private List<ElektroTegning> _tegninger = [];
     private List<ElektroMateriell> _varer = [];
     private readonly HashSet<string> _apne = [];
     private string? _vindu, _feil, _fjernet, _lagtTil;
@@ -232,6 +246,7 @@ else
     {
         _t = await Tjeneste.HentAsync(Id);
         _i = Les<ElektroInnhold>(_t?.Innhold);
+        _tegninger = _t is null ? [] : await Tegninger.AlleAsync(_t.Id);
         if (_apne.Count == 0)
         {
             _apne.UnionWith(_i.Deler.Select(d => d.Id));
