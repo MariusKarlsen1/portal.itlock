@@ -3003,6 +3003,40 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("DriftsmeldingMedia");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroFil", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTime>("Dato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Storrelse")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("TegningId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TegningId");
+
+                    b.ToTable("ElektroFiler");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.ElektroMelding", b =>
                 {
                     b.Property<int>("Id")
@@ -3115,6 +3149,60 @@ namespace PortalItlock.Web.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("ElektroProdukter");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroTegneoppsett", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Innhold")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ElektroTegneoppsett");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroTegning", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AntallUtstyr")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("EndretDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Innhold")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("OpprettetDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Sum")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("TilbudId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Versjon")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TilbudId");
+
+                    b.ToTable("ElektroTegninger");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.ElektroTilbud", b =>
@@ -10553,6 +10641,16 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Driftsmelding");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroFil", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.ElektroTegning", "Tegning")
+                        .WithMany()
+                        .HasForeignKey("TegningId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Tegning");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.ElektroMelding", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.ElektroTilbud", "Tilbud")
@@ -10560,6 +10658,16 @@ namespace PortalItlock.Web.Migrations
                         .HasForeignKey("TilbudId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Tilbud");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroTegning", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.ElektroTilbud", "Tilbud")
+                        .WithMany()
+                        .HasForeignKey("TilbudId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Tilbud");
                 });

@@ -132,6 +132,8 @@ public class ElektroDel
     public string Navn { get; set; } = "";
     public List<ElektroLinje> Linjer { get; set; } = [];
     public List<ElektroDel> Rom { get; set; } = [];
+    /// Laget fra en tegning. Byttes ut når tilbudet oppdateres fra tegningen.
+    public int? TegningId { get; set; }
 
     public static string NyId() => Guid.NewGuid().ToString("N")[..10];
 }

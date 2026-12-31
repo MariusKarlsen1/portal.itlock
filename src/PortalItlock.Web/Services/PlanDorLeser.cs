@@ -14,7 +14,7 @@ public static partial class PlanDorLeser
         string? RomNavn, string? RomNr, bool ToFloyet, bool HarMerke, bool HarBue, List<string> Usikkert, string? Nummer = null);
 
     public sealed record Bue(P Senter, double Radius, P A, P B);
-    private sealed record Rom(P Midt, string? Navn, string? Nr);
+    private sealed record Rom(P Midt, string? Navn, string? Nr, double? M2 = null);
 
     [GeneratedRegex(@"^(ID|YD|BD|IDS|VSD|YDP|SD|PD|BRD)[-_]?\d{1,3}[A-ZÆØÅ0-9-]*$", RegexOptions.IgnoreCase)]
     private static partial Regex KodeRegex();
@@ -162,10 +162,19 @@ public static partial class PlanDorLeser
         // Dørbladet i åpen stilling: en strek (eller siden i et tynt rektangel)
         // som går fra hengselet langs radien ut mot buens ende. Rektangelet kan
         // ligge litt forskjøvet fra hengselpunktet (bladets tykkelse).
-        var streker = side.Streker.Select(s => (s.A, s.B))
-            .Concat(side.Linjer.Where(l => l.Any(p => P.Avst(p, bue.Senter) < r * 0.3))
-                .SelectMany(l => l.Zip(l.Skip(1), (p, q) => (p, q))))
-            .ToList();
+        // Bare streker med en ende ved hengselet kan være dørbladet. Resten hoppes over,
+        // for tunge tegninger har flere hundre tusen streker.
+        var streker = new List<(P, P)>();
+        var (cx, cy, nr) = (bue.Senter.X, bue.Senter.Y, r * 0.3);
+        void TaMed(P p, P q)
+        {
+            if ((Math.Abs(p.X - cx) < nr && Math.Abs(p.Y - cy) < nr) || (Math.Abs(q.X - cx) < nr && Math.Abs(q.Y - cy) < nr)) streker.Add((p, q));
+        }
+        foreach (var s in side.Streker) TaMed(s.A, s.B);
+        foreach (var l in side.Linjer)
+        {
+            for (var i = 1; i < l.Count; i++) TaMed(l[i - 1], l[i]);
+        }
         bool Blad(P ende, double maks)
         {
             var u = (ende - bue.Senter) * (1 / r);
@@ -247,7 +256,9 @@ public static partial class PlanDorLeser
             if (navn is null && nr is null) continue;
             var nrTekst = nr?.Tekst;
             if (nrTekst is not null && nrTekst.Contains('/')) nrTekst = nrTekst[(nrTekst.LastIndexOf('/') + 1)..];
-            rom.Add(new Rom(o.Midt, navn?.Tekst, nrTekst));
+            var m2 = double.TryParse(t.Replace("m²", "").Replace("m2", "").Replace(',', '.'), System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture, out var tall) && tall is > 0.5 and < 5000 ? tall : (double?)null;
+            rom.Add(new Rom(o.Midt, navn?.Tekst, nrTekst, m2));
         }
         return rom;
     }
@@ -330,6 +341,27 @@ public static partial class PlanDorLeser
         }
         ut = ut.Select((d, i) => d with { Nummer = nummer[i] }).ToList();
         return ut.OrderBy(d => Math.Round(d.PosY / 5)).ThenBy(d => d.PosX).ToList();
+    }
+
+    public sealed record FunnetRom(P Midt, string Navn, double? M2);
+
+    /// Rommene med romstempel (navn eller nummer, og areal).
+    public static List<FunnetRom> LesRom(Side side)
+    {
+        var ikkeNavn = side.Ord.Where(o => KodeRegex().IsMatch(o.Tekst.Trim()) || Maal(o.Tekst.Trim()) is not null).ToHashSet();
+        return FinnRom(side, ikkeNavn).Where(r => r.M2 is not null)
+            .Select(r => new FunnetRom(r.Midt, string.Join(" ", new[] { r.Nr, r.Navn }.Where(s => !string.IsNullOrWhiteSpace(s))), r.M2)).ToList();
+    }
+
+    [GeneratedRegex(@"(?:^|[^\d])1\s?:\s?(\d{2,4})(?!\d)")]
+    private static partial Regex SkalaRegex();
+
+    /// Målestokken i tittelfeltet (100 for 1:100). Null når den mangler, eller når det står flere ulike.
+    public static int? LesSkala(Side side)
+    {
+        var funnet = side.Ord.Select((o, i) => o.Tekst + (i + 1 < side.Ord.Count && o.Tekst.TrimEnd().EndsWith(':') ? side.Ord[i + 1].Tekst : ""))
+            .Select(t => SkalaRegex().Match(t)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value)).Where(s => s is >= 10 and <= 1000).Distinct().ToList();
+        return funnet.Count == 1 ? funnet[0] : null;
     }
 
     private static P Aapning(Bue b) => (b.A + b.B) * 0.5;

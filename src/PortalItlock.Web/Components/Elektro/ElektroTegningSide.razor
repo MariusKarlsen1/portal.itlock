@@ -1,0 +1,337 @@
+@page "/elektro/tegninger/{Id:int}"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+@inject ElektroTegningService Tegninger
+@inject IJSRuntime JS
+@inject ApplicationDbContext Db
+@implements IAsyncDisposable
+@using Microsoft.AspNetCore.Components.Forms
+@using PortalItlock.Web.Data
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>@(_t?.Navn ?? "Tegning")</PageTitle>
+
+@if (!Klar) { <p class="el-mut">Henter …</p> }
+else if (_t is null || _bilde is null) { <div class="el-kort"><p class="el-tom">Fant ikke tegningen. <a href="/elektro/tegninger">Alle tegninger</a></p></div> }
+else
+{
+    <div class="tg-side">
+        <div class="tg-topp">
+            <a class="el-kn ik" href="/elektro/tegninger" aria-label="Alle tegninger"><Icon Name="arrow-left" /></a>
+            <div class="navn"><input maxlength="150" aria-label="Navn på tegningen" value="@_t.Navn" @onchange="GiNavn" /><small>@if (_t.Tilbud is { } b) { <a href="/elektro/tilbud/@b.Id">Tilbud @b.Nummer, @b.KundeNavn</a> } else { <span>Ikke koblet til et tilbud</span> } · <span id="tg-status" role="status">@(Laast ? "Tilbudet er signert, tegningen er låst" : "Lagret")</span></small></div>
+            <div class="sum"><small>Sum eks. mva</small><b id="tg-sum">@Kr(_t.Sum)</b></div>
+            @if (!Laast) { <button type="button" class="el-kn m" @onclick="@(() => Apne("foresla"))"><Icon Name="sparkle" />Foreslå utstyr</button> }
+            <button type="button" class="el-kn" @onclick="@(() => Apne("lister"))"><Icon Name="list" />Lister</button>
+            <details class="el-flere"><summary class="el-kn ik" aria-label="Flere valg"><Icon Name="more-horizontal" /></summary><div>
+                <button type="button" @onclick="Pdf">Åpne som PDF</button>
+                @if (!Laast) { <button type="button" @onclick="@(() => Apne("bytt"))">Bytt til ny versjon av tegningen</button> }
+                <button type="button" @onclick="@(() => Apne("oppsett"))">Symboler og regler</button>
+                @if (!Laast) { <button type="button" @onclick="@(() => (_vindu, _feil) = ("slett", null))">Slett tegningen</button> }
+            </div></details>
+            @if (!Laast) { <button type="button" class="el-kn p" @onclick="@(() => Apne("tilbud"))"><Icon Name="file-text" />@(_t.TilbudId is null ? "Lag tilbud" : "Oppdater tilbudet")</button> }
+        </div>
+        @if (_konflikt) { <p class="el-stripe gul">Noen andre har endret tegningen. Det siste du gjorde, er ikke lagret. <a href="/elektro/tegninger/@Id" data-enhance-nav="false">Hent den nyeste</a></p> }
+        <div class="tg" @ref="_flate"></div>
+    </div>
+
+    @switch (_vindu)
+    {
+        case "foresla":
+            var valgt = _forslag.Where(f => f.Med).Sum(f => f.Punkter.Count);
+            <ElektroVindu Tittel="Forslag til utstyr" Side="true" Lukk="Lukk">
+                <ChildContent>
+                    @if (_oppsett.Regler.Count == 0) { <p>Du har ingen regler ennå. Reglene sier hva som skal være i hvert rom, for eksempel én detektor i hvert møterom.</p><a class="el-kn m" href="/elektro/tegninger/oppsett?vis=regler">Sett opp regler</a> }
+                    else if (_forslag.Count == 0) { <p>@(_i.Rom.Count == 0 && _i.Dorer.Count == 0 ? "Tegningen har ingen rom ennå. Dra opp rommene med «Rom» øverst på tegningen, og prøv igjen." : "Tegningen har alt reglene krever.")</p> }
+                    else
+                    {
+                        <p class="el-mut">Fra deres egne regler. Ta bort haken på det du ikke vil ha. Fagansvarlig må kontrollere at løsningen følger kravene.</p>
+                        <div class="tg-forslag">
+                            @foreach (var g in _forslag.GroupBy(f => (f.Dor, f.Rom)).Take(400))
+                            {
+                                @if (g.Key.Dor && g.First() == _forslag.First(f => f.Dor)) { <p class="el-gruppe">Dører. Velg dem som skal ha adgangskontroll</p> }
+                                @if (g.Key.Dor)
+                                {
+                                    <label><input type="checkbox" checked="@g.All(f => f.Med)" @onchange="@(e => { foreach (var f in g) { f.Med = e.Value is true; } })" /><span class="dekk"><b>@g.Key.Rom</b><small>@string.Join(", ", g.Select(f => f.Symbol.Navn))</small></span></label>
+                                }
+                                else
+                                {
+                                    <h3>@g.Key.Rom</h3>
+                                    @foreach (var f in g) { <label @key="f"><input type="checkbox" @bind="f.Med" /><span class="dekk"><b>@f.Punkter.Count × @f.Symbol.Navn</b><small>@f.Hvorfor</small></span></label> }
+                                }
+                            }
+                        </div>
+                    }
+                </ChildContent>
+                <Knapper><a class="el-kn" href="/elektro/tegninger/oppsett?vis=regler">Endre regler</a><i class="luft"></i><button type="button" class="el-kn p" disabled="@(valgt == 0)" @onclick="BrukForslag">Sett ut @valgt</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "lister":
+            <ElektroVindu Tittel="Utstyr og kabler" Side="true" Lukk="Lukk">
+                <ChildContent>
+                    @if (_deler.Count == 0) { <p>Ingen utstyr på tegningen ennå.</p> }
+                    @foreach (var g in _deler.SelectMany(AlleLinjer).GroupBy(l => (l.ProduktId, l.Navn)).OrderBy(g => g.Key.Navn))
+                    {
+                        <div class="el-rad"><span class="dekk"><b>@g.Key.Navn</b><small>@VisTall(g.Sum(l => l.Antall)) stk · @VisTall(Math.Round(g.Sum(l => l.Antall * l.Timer), 1)) timer</small></span><b class="tall">@Kr(g.Sum(l => Pris(_satser, l)))</b></div>
+                    }
+                    @if (_plan.Count > 0)
+                    {
+                        <p class="el-gruppe">Kabelplan</p>
+                        @foreach (var k in _plan) { <div class="el-rad"><span class="dekk"><b>@k.Merking</b><small>@k.Fra → @k.Til</small><small>@k.Type@(k.Antall > 1 ? $" × {k.Antall}" : "")</small></span><b class="tall">@(k.Meter > 0 ? $"{k.Meter:0} m" : "–")</b></div> }
+                    }
+                </ChildContent>
+                <Knapper><small class="dekk">PDF-en har ingen priser, så montøren kan få den.</small><a class="el-kn p" href="/elektro/tegninger/@Id/pdf" target="_blank"><Icon Name="download" />PDF</a></Knapper>
+            </ElektroVindu>
+            break;
+        case "tilbud":
+            <ElektroVindu Tittel="@(_t.TilbudId is null ? "Lag tilbud av tegningen" : "Oppdater tilbudet")" Lukk="Lukk">
+                <ChildContent>
+                    @if (_t.TilbudId is null)
+                    {
+                        <label class="el-felt">Kunde<input class="el-inp" type="search" placeholder="Søk kunde" value="@(_kunde?.Navn ?? _kundeSok)" @oninput="SokKunde" /></label>
+                        @foreach (var k in _kunder) { <button type="button" class="el-rad" @onclick="@(() => (_kunde, _kunder) = (k, []))"><span class="dekk"><b>@k.Navn</b><small>@k.Adresse @k.Sted</small></span></button> }
+                    }
+                    else { <p>Delene som kom fra denne tegningen, byttes ut. Alt annet i tilbudet blir stående.</p> }
+                    @if (_i.M <= 0 && _i.Kabler.Count > 0) { <p class="el-stripe gul">Målestokk er ikke satt, så kabel er ikke med i prisen.</p> }
+                    @if (_deler.SelectMany(AlleLinjer).Where(l => l is { ProduktId: null, Materiell: 0, Timer: 0 }).ToList() is { Count: > 0 } u) { <p class="el-stripe gul">Uten pris: @string.Join(", ", u.Select(l => l.Navn).Distinct())</p> }
+                    @foreach (var d in _deler) { <div class="el-rad"><span class="dekk"><b>@d.Navn</b><small>@string.Join(", ", d.Linjer.Select(l => $"{VisTall(l.Antall)} × {l.Navn}"))</small></span><b class="tall">@Kr(Sum(_satser, d))</b></div> }
+                    @if (_deler.Count == 0) { <p>Sett ut utstyr på tegningen først.</p> }
+                    @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+                </ChildContent>
+                <Knapper><b class="dekk">@Kr(_t.Sum) eks. mva</b><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn p" disabled="@(_opptatt || _deler.Count == 0 || (_t.TilbudId is null && _kunde is null))" @onclick="TilTilbud">@(_t.TilbudId is null ? "Lag tilbud" : "Oppdater")</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "bytt":
+            <ElektroVindu Tittel="Bytt til ny versjon" Lukk="Lukk">
+                <ChildContent>
+                    <p>Utstyr og kabler blir stående på samme sted. Rom, dører og målestokk hentes fra den nye tegningen når de finnes der.</p>
+                    <label class="el-slipp"><InputFile OnChange="Bytt" accept=".pdf,image/png,image/jpeg,image/webp" disabled="@_opptatt" /><b>@(_opptatt ? "Leser tegningen …" : "Velg fil, eller slipp den her")</b><small>PDF eller bilde</small></label>
+                    @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+                </ChildContent>
+            </ElektroVindu>
+            break;
+        case "slett":
+            <ElektroVindu Tittel="Slette tegningen?" Lukk="Lukk">
+                <ChildContent><p>«@_t.Navn» og alt som er satt ut på den, blir borte. Det kan ikke angres. Tilbudet blir ikke endret.</p></ChildContent>
+                <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn rod" @onclick="Slett">Slett tegningen</button></Knapper>
+            </ElektroVindu>
+            break;
+    }
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private ElektroTegning? _t;
+    private TegningInnhold _i = new();
+    private TegneOppsett _oppsett = new();
+    private ElektroInnhold _satser = new();
+    private List<ElektroProdukt> _produkter = [];
+    private List<ElektroDel> _deler = [];
+    private List<ElektroTegningBeregning.KabelRad> _plan = [];
+    private List<ElektroTegningBeregning.Forslag> _forslag = [];
+    private List<Kunde> _kunder = [];
+    private Kunde? _kunde;
+    private ElementReference _flate;
+    private DotNetObjectReference<ElektroTegningSide>? _ref;
+    private int? _bilde;
+    private string? _vindu, _feil;
+    private string _kundeSok = "";
+    private bool _startet, _opptatt, _konflikt;
+
+    private bool Laast => _t?.Tilbud?.Status == ElektroStatus.Signert;
+
+    protected override async Task HentAsync()
+    {
+        _t = await Tegninger.HentAsync(Id);
+        if (_t is null)
+        {
+            return;
+        }
+        _bilde = await Tegninger.BildeIdAsync(Id);
+        _oppsett = await Tegninger.OppsettAsync();
+        _produkter = await Tjeneste.ProdukterAsync();
+        _satser = await Tegninger.SatserAsync(_t.TilbudId);
+        _i = ElektroTegningOppsett.Les<TegningInnhold>(_t.Innhold);
+        ElektroTegningBeregning.Rydd(_i, _oppsett);
+        Regn();
+    }
+
+    // Prisene kan være endret i biblioteket siden sist, så summen regnes alltid på nytt.
+    private void Regn()
+    {
+        _deler = ElektroTegningBeregning.Deler(Id, _t!.Navn, _i, _oppsett, _produkter);
+        _t.Sum = _deler.Sum(d => Sum(_satser, d));
+    }
+
+    protected override async Task OnAfterRenderAsync(bool forste)
+    {
+        if (_startet || !Klar || _t is null || _bilde is null)
+        {
+            return;
+        }
+        _startet = true;
+        _ref = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("elektroTegning.start", _flate, _ref, new
+        {
+            bilde = $"/elektro/fil/{_bilde}", innhold = ElektroTegningOppsett.Skriv(_i), oppsett = ElektroTegningOppsett.Skriv(_oppsett),
+            produkter = ElektroTegningOppsett.Skriv(_produkter.Select(p => { var l = FraProdukt(p); return new { p.Id, p.Navn, Kost = l.Materiell, l.Timer }; })),
+            kategorier = ElektroTegningOppsett.Skriv(ElektroTegningOppsett.Kategorier), ikoner = ElektroTegningOppsett.Skriv(ElektroTegningOppsett.Ikoner),
+            romtyper = ElektroTegningOppsett.Skriv(ElektroTegningOppsett.Romtyper.Select(r => new { r.Id, r.Navn })), timepris = _satser.Timepris, paslag = _satser.Paslag, laast = Laast
+        });
+    }
+
+    public sealed record LagreSvar(bool Ok, string Sum);
+
+    [JSInvokable]
+    public async Task<LagreSvar> LagreTegning(string json)
+    {
+        if (Laast || _konflikt)
+        {
+            return new(false, "");
+        }
+        _i = ElektroTegningOppsett.Les<TegningInnhold>(json);
+        ElektroTegningBeregning.Rydd(_i, _oppsett);
+        Regn();
+        return new(await Skriv(), Kr(_t!.Sum));
+    }
+
+    private async Task<bool> Skriv()
+    {
+        if (await Tegninger.LagreAsync(Id, _t!.Versjon, _i, _t.Sum) is { } v)
+        {
+            _t.Versjon = v;
+            return true;
+        }
+        _konflikt = true;
+        await InvokeAsync(StateHasChanged);
+        return false;
+    }
+
+    [JSInvokable]
+    public async Task Apne(string hva)
+    {
+        if (!await JS.InvokeAsync<bool>("elektroTegning.flush") && hva != "oppsett")
+        {
+            return;
+        }
+        if (hva == "oppsett")
+        {
+            Nav.NavigateTo("/elektro/tegninger/oppsett");
+            return;
+        }
+        _feil = null;
+        if (hva == "foresla")
+        {
+            _forslag = ElektroTegningBeregning.Foresla(_i, _oppsett);
+        }
+        else if (hva == "lister")
+        {
+            _plan = ElektroTegningBeregning.Kabelplan(_i, _oppsett);
+        }
+        _vindu = hva;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void Lukk() => (_vindu, _feil) = (null, null);
+
+    private async Task BrukForslag()
+    {
+        ElektroTegningBeregning.Bruk(_i, _oppsett, _forslag);
+        Regn();
+        if (await Skriv())
+        {
+            await JS.InvokeVoidAsync("elektroTegning.sett", ElektroTegningOppsett.Skriv(_i));
+        }
+        Lukk();
+    }
+
+    private async Task GiNavn(ChangeEventArgs e)
+    {
+        var navn = e.Value?.ToString()?.Trim();
+        if (!string.IsNullOrEmpty(navn))
+        {
+            _t!.Navn = navn;
+            await Tegninger.GiNavnAsync(Id, navn);
+        }
+    }
+
+    private async Task Pdf()
+    {
+        if (await JS.InvokeAsync<bool>("elektroTegning.flush"))
+        {
+            await JS.InvokeVoidAsync("open", $"/elektro/tegninger/{Id}/pdf", "_blank");
+        }
+    }
+
+    private async Task SokKunde(ChangeEventArgs e)
+    {
+        (_kunde, _kundeSok) = (null, e.Value?.ToString() ?? "");
+        var sok = _kundeSok.Trim().ToLower();
+        await using var d = Db.UtenVersjon();
+        var treff = sok.Length == 0 ? [] : await d.Kunder.AsNoTracking().Where(k => k.Navn.ToLower().Contains(sok)).OrderBy(k => k.Navn).Take(8).ToListAsync();
+        if (sok == _kundeSok.Trim().ToLower())
+        {
+            _kunder = treff;
+        }
+    }
+
+    private async Task TilTilbud()
+    {
+        if (_opptatt)
+        {
+            return;
+        }
+        _opptatt = true;
+        (var id, _feil) = await Tegninger.TilTilbudAsync(Id, _kunde, BrukerId);
+        _opptatt = false;
+        if (id is not null)
+        {
+            Nav.NavigateTo($"/elektro/tilbud/{id}");
+        }
+    }
+
+    private async Task Bytt(InputFileChangeEventArgs e)
+    {
+        (_opptatt, _feil) = (true, null);
+        StateHasChanged();
+        try
+        {
+            var (lest, feil) = await ElektroTegningService.LesFilAsync(e.File);
+            _feil = feil;
+            if (lest is not null)
+            {
+                await Tegninger.ByttFilAsync(Id, lest);
+                Nav.NavigateTo($"/elektro/tegninger/{Id}", forceLoad: true);
+            }
+        }
+        catch (IOException)
+        {
+            _feil = "Filen kunne ikke leses. Prøv igjen.";
+        }
+        _opptatt = false;
+    }
+
+    private async Task Slett()
+    {
+        await Tegninger.SlettAsync(Id);
+        Nav.NavigateTo("/elektro/tegninger");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_startet)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("elektroTegning.stopp");
+            }
+            catch (JSDisconnectedException)
+            {
+                // Siden er lukket.
+            }
+        }
+        _ref?.Dispose();
+    }
+}

@@ -1,0 +1,277 @@
+@page "/elektro/tegninger/oppsett"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+@inject ElektroTegningService Tegninger
+@using Microsoft.AspNetCore.Components.Forms
+
+<PageTitle>Symboler og regler</PageTitle>
+
+<div class="el-topp"><a class="el-kn ik" href="/elektro/tegninger" aria-label="Tilbake til tegninger"><Icon Name="arrow-left" /></a><h1>Symboler og regler</h1>
+    @if (Klar && _vis == "symboler") { <button type="button" class="el-kn p" @onclick="@(() => Rediger(new TegneSymbol { Kat = "ann", Ikon = "punkt", Hoyde = 1.1 }))"><Icon Name="plus" />Nytt symbol</button> }
+    else if (Klar && _vis == "kabler") { <button type="button" class="el-kn p" @onclick="NyKabel"><Icon Name="plus" />Ny kabel</button> }
+    else if (Klar && _vis == "regler") { <button type="button" class="el-kn p" @onclick="NyRegel"><Icon Name="plus" />Ny regel</button> }
+</div>
+@if (!Klar) { <p class="el-mut">Henter …</p> }
+else
+{
+    @if (_o.Symboler.All(s => s.Produkter.Count == 0))
+    {
+        <div class="el-kort el-start"><h2>Kom raskt i gang</h2><p>Hent eksempler på produkter, kabelpriser og regler, og bytt dem ut med deres egne etterpå. Priser, timer og regler er bare forslag.</p><button type="button" class="el-kn p" style="margin-top:12px" disabled="@_opptatt" @onclick="Eksempler">Hent eksempler</button></div>
+    }
+    <div class="el-filter"><select @bind="_vis" aria-label="Vis"><option value="symboler">Vis: Symboler og produkter</option><option value="kabler">Vis: Kabler</option><option value="regler">Vis: Regler for rom og dører</option><option value="dokumenter">Vis: Dokumenter</option></select>
+        @if (_vis == "symboler") { <input class="el-inp sok" type="search" placeholder="Søk symbol" aria-label="Søk" @bind="_sok" @bind:event="oninput" /> }
+    </div>
+    @switch (_vis)
+    {
+        case "symboler":
+            <div class="el-kort">
+                @foreach (var s in _o.Symboler.Where(s => $"{s.Navn} {s.Kode} {ElektroTegningOppsett.Kat(s.Kat).Navn}".Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase)))
+                {
+                    var p = s.Produkter.Select(id => _produkter.FirstOrDefault(x => x.Id == id)).Where(x => x is not null).ToList();
+                    <button type="button" class="el-rad" @key="s" @onclick="@(() => Rediger(s))">@Ikon(s)<span class="dekk"><b>@s.Navn</b><small>@ElektroTegningOppsett.Kat(s.Kat).Navn@(KabelNavn(s.Kabel) is { } k ? $" · {k}" : "")</small></span>
+                        @if (p.Count == 0) { <span class="el-pille sendt">Mangler produkt</span> } else { <span class="skjul"><small>@p[0]!.Navn@(p.Count > 1 ? $" og {p.Count - 1} til" : "")</small></span><b class="tall">@Kr(Pris(_satser, FraProdukt(p[0]!)))</b> }</button>
+                }
+            </div>
+            break;
+        case "kabler":
+            <div class="el-kort tg-rull"><table class="el-tabell"><thead><tr><th>Kabel</th><th>Farge</th><th>Kostpris per meter</th><th>Timer per meter</th><th class="h">Pris til kunden</th><th></th></tr></thead><tbody>
+                @foreach (var k in _o.Kabler)
+                {
+                    <tr @key="k"><td><input class="el-inp" maxlength="80" aria-label="Navn" value="@k.Navn" @onchange="@(e => Endre(() => k.Navn = Tekst(e) ?? k.Navn))" /></td><td><input type="color" aria-label="Farge" value="@k.Farge" @onchange="@(e => Endre(() => k.Farge = Tekst(e) ?? k.Farge))" /></td>
+                        <td><input class="el-inp lite" inputmode="decimal" aria-label="Kostpris" value="@VisTall(k.Kost)" @onchange="@(e => Endre(() => k.Kost = LesTall(e.Value) ?? k.Kost))" /></td><td><input class="el-inp lite" inputmode="decimal" aria-label="Timer" value="@Tre(k.Timer)" @onchange="@(e => Endre(() => k.Timer = LesTall(e.Value) ?? k.Timer))" /></td>
+                        <td class="h tall">@((k.Kost * (1 + _satser.Paslag / 100) + k.Timer * _satser.Timepris).ToString("0.00", new System.Globalization.CultureInfo("nb-NO"))) kr</td><td class="h">@if (!_o.Symboler.Any(s => s.Kabel == k.Id)) { <button type="button" class="el-kn ik" aria-label="Fjern @k.Navn" @onclick="@(() => Endre(() => _o.Kabler.Remove(k)))"><Icon Name="x" /></button> }</td></tr>
+                }
+            </tbody></table></div>
+            <div class="el-kort pad" style="margin-top:14px"><div class="el-to" style="max-width:520px"><label class="el-felt">Svinn på kabel, %<input class="el-inp" inputmode="decimal" value="@VisTall(_o.Svinn)" @onchange="@(e => Endre(() => _o.Svinn = Math.Min(LesTall(e.Value) ?? _o.Svinn, 200)))" /></label><label class="el-felt">Høyde der kablene går, meter<input class="el-inp" inputmode="decimal" value="@VisTall(_o.Takhoyde)" @onchange="@(e => Endre(() => _o.Takhoyde = Math.Min(LesTall(e.Value) ?? _o.Takhoyde, 50)))" /></label></div><p class="el-mut">Lengden er strekket på tegningen, pluss veien opp til kabelhøyden i begge ender.</p></div>
+            break;
+        case "regler":
+            <p class="el-mut el-under">Reglene brukes når du trykker «Foreslå utstyr» på en tegning. Skriv inn tallene fra normene og beskrivelsene dere følger. Fagansvarlig bør godkjenne dem.</p>
+            <div class="el-kort tg-rull">
+                @if (_o.Regler.Count == 0) { <p class="el-tom">Ingen regler ennå</p> }
+                else
+                {
+                    <table class="el-tabell"><thead><tr><th>Gjelder</th><th>Utstyr</th><th>Regel</th><th>Tall</th><th>Hentet fra</th><th></th></tr></thead><tbody>
+                        @foreach (var r in _o.Regler)
+                        {
+                            <tr @key="r"><td><select class="el-inp" aria-label="Gjelder" value="@r.Rom" @onchange="@(e => Endre(() => SettRom(r, Tekst(e) ?? r.Rom)))">@foreach (var (id, navn) in ElektroTegningOppsett.Romtyper) { <option value="@id">@navn</option> }<option value="dor">Dør med adgangskontroll</option></select></td>
+                                <td><select class="el-inp" aria-label="Utstyr" value="@r.Symbol" @onchange="@(e => Endre(() => r.Symbol = Tekst(e) ?? r.Symbol))">@foreach (var s in _o.Symboler) { <option value="@s.Id">@s.Navn</option> }</select></td>
+                                <td>@if (r.Per == "dor") { <span>Antall per dør</span> } else { <select class="el-inp" aria-label="Regel" value="@r.Per" @onchange="@(e => Endre(() => r.Per = Tekst(e) ?? r.Per))"><option value="rom">Antall per rom</option><option value="m2">Én per så mange m²</option></select> }</td>
+                                <td><input class="el-inp lite" inputmode="decimal" aria-label="Tall" value="@VisTall(r.Tall)" @onchange="@(e => Endre(() => r.Tall = LesTall(e.Value) is > 0 and var v ? v : r.Tall))" /></td>
+                                <td><input class="el-inp" maxlength="120" aria-label="Hentet fra" placeholder="F.eks. dokument og side" value="@r.Kilde" @onchange="@(e => Endre(() => r.Kilde = Tekst(e)))" /></td>
+                                <td class="h"><button type="button" class="el-kn ik" aria-label="Fjern regel" @onclick="@(() => Endre(() => _o.Regler.Remove(r)))"><Icon Name="x" /></button></td></tr>
+                        }
+                    </tbody></table>
+                }
+            </div>
+            break;
+        case "dokumenter":
+            <p class="el-mut el-under">Samle normer, kravspesifikasjoner og beskrivelser dere har lov til å bruke, så alle finner dem. Portalen leser ikke regler ut av dem selv.</p>
+            <label class="el-slipp"><InputFile OnChange="LastOpp" multiple disabled="@_opptatt" /><b>@(_opptatt ? "Laster opp …" : "Velg filer, eller slipp dem her")</b><small>Opptil 30 MB per fil</small></label>
+            @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+            @if (_dok.Count > 0)
+            {
+                <div class="el-kort">@foreach (var f in _dok) { <div class="el-rad" @key="f.Id"><Icon Name="file-text" /><span class="dekk"><a href="/elektro/fil/@f.Id" target="_blank"><b>@f.Navn</b></a><small>@f.Dato.ToString("dd.MM.yyyy") · @VisTall(Math.Round(f.Storrelse / 1_000_000m, 1)) MB</small></span><button type="button" class="el-kn s rod" @onclick="@(() => SlettDok(f))">@(_sikker == f.Id ? "Trykk igjen for å slette" : "Slett")</button></div> }</div>
+            }
+            break;
+    }
+}
+
+@if (_s is not null)
+{
+    <ElektroVindu Tittel="@(_s.Id == "" ? "Nytt symbol" : _s.Navn)" Side="true" Lukk="@(() => _s = null)">
+        <ChildContent>
+            <p class="el-gruppe" style="margin-top:0">Produkter</p>
+            @foreach (var id in _s.Produkter.ToList())
+            {
+                if (_produkter.FirstOrDefault(x => x.Id == id) is not { } p) { continue; }
+                <div class="el-rad" @key="id"><span class="dekk"><b>@p.Navn</b><small>@Kr(Pris(_satser, FraProdukt(p))) · @VisTall(p.Timer) timer@(_s.Produkter[0] == id ? " · brukes hvis ikke annet er valgt" : "")</small></span>
+                    @if (_s.Produkter[0] != id) { <button type="button" class="el-kn s" @onclick="@(() => { _s.Produkter.Remove(id); _s.Produkter.Insert(0, id); })">Bruk som vanlig</button> }<button type="button" class="el-kn ik" aria-label="Fjern @p.Navn" @onclick="@(() => _s.Produkter.Remove(id))"><Icon Name="x" /></button></div>
+            }
+            <label class="el-felt" style="margin-top:10px">Legg til produkt<input class="el-inp" type="search" placeholder="Søk i biblioteket og komponentregisteret" @bind="_prodSok" @bind:event="oninput" @bind:after="Sok" /></label>
+            @foreach (var p in _prodTreff) { <button type="button" class="el-rad" @onclick="@(() => { _s.Produkter.Add(p.Id); NullSok(); })"><span class="dekk"><b>@p.Navn</b><small>Fra biblioteket</small></span><span class="tall">@Kr(Pris(_satser, FraProdukt(p)))</span></button> }
+            @foreach (var v in _varer) { <button type="button" class="el-rad" @onclick="@(() => FraVare(v))"><span class="dekk"><b>@v.Navn</b><small>Fra komponentregisteret @v.Varenr</small></span><span class="tall">@Kr(v.Kost) netto</span></button> }
+            <p class="el-gruppe">Symbolet</p>
+            <div class="el-to"><label class="el-felt">Navn<input class="el-inp" maxlength="60" @bind="_s.Navn" @bind:event="oninput" /></label><label class="el-felt">Forkortelse<input class="el-inp" maxlength="5" @bind="_s.Kode" @bind:event="oninput" /></label>
+                <label class="el-felt">Type<select class="el-inp" @bind="_s.Kat">@foreach (var k in ElektroTegningOppsett.Kategorier) { <option value="@k.Id">@k.Navn</option> }</select></label><label class="el-felt">Vanlig høyde, m<input class="el-inp" inputmode="decimal" value="@VisTall((decimal)_s.Hoyde)" @onchange="@(e => _s.Hoyde = (double)Math.Min(LesTall(e.Value) ?? 0, 30))" /></label>
+                <label class="el-felt">Kabel<select class="el-inp" @bind="_s.Kabel"><option value="">Ingen</option>@foreach (var k in _o.Kabler) { <option value="@k.Id">@k.Navn</option> }</select></label><label class="el-felt">Kobles til<select class="el-inp" @bind="_s.Til"><option value="">Ingenting</option>@foreach (var x in _o.Symboler.Where(x => x.Id != _s.Id)) { <option value="@x.Id">@x.Navn</option> }</select></label></div>
+            <label class="el-valg"><input type="checkbox" @bind="_s.Dekning" /><span>Vis dekning på tegningen<small>For kamera og detektorer</small></span></label>
+            <p class="el-gruppe">Ikon</p>
+            <div class="el-topp liten">@foreach (var (id, _) in ElektroTegningOppsett.Ikoner) { <button type="button" class="el-kn ik @(_s.Ikon == id ? "m" : "")" aria-label="Ikon @id" aria-pressed="@(_s.Ikon == id ? "true" : "false")" @onclick="@(() => _s.Ikon = id)">@Strek(id)</button> }</div>
+            @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+        </ChildContent>
+        <Knapper>
+            @if (_s.Id != "") { <button type="button" class="el-kn rod" @onclick="SlettSymbol">@(_sikker == -1 ? "Trykk igjen for å slette" : "Slett")</button> }
+            <i class="luft"></i><button type="button" class="el-kn" @onclick="@(() => _s = null)">Avbryt</button><button type="button" class="el-kn p" disabled="@(string.IsNullOrWhiteSpace(_s.Navn) || string.IsNullOrWhiteSpace(_s.Kode))" @onclick="LagreSymbol">Lagre</button>
+        </Knapper>
+    </ElektroVindu>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "vis")] public string? Fane { get; set; }
+
+    private TegneOppsett _o = new();
+    private ElektroInnhold _satser = new();
+    private List<ElektroProdukt> _produkter = [], _prodTreff = [];
+    private List<ElektroMateriell> _varer = [];
+    private List<ElektroFil> _dok = [];
+    private TegneSymbol? _s;
+    private string _vis = "symboler", _sok = "", _prodSok = "";
+    private string? _feil;
+    private int? _sikker;
+    private bool _opptatt;
+
+    protected override async Task HentAsync()
+    {
+        _vis = Fane is "kabler" or "regler" or "dokumenter" ? Fane : "symboler";
+        _satser = await Tegninger.SatserAsync(null);
+        _dok = await Tegninger.DokumenterAsync();
+        await Last();
+    }
+
+    private async Task Last() => (_o, _produkter) = (await Tegninger.OppsettAsync(), await Tjeneste.ProdukterAsync());
+
+    private static string? Tekst(ChangeEventArgs e) => e.Value?.ToString()?.Trim() is { Length: > 0 } s ? s : null;
+    private static string Tre(decimal d) => d.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture).Replace('.', ',');
+    private string? KabelNavn(string? id) => _o.Kabler.FirstOrDefault(k => k.Id == id)?.Navn;
+    private static MarkupString Strek(string ikon) => new($"<svg class=\"tg-i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">{ElektroTegningOppsett.Ikoner.GetValueOrDefault(ikon) ?? ElektroTegningOppsett.Ikoner["punkt"]}</svg>");
+    private static RenderFragment Ikon(TegneSymbol s) => @<span class="tg-rd" style="background:@ElektroTegningOppsett.Kat(s.Kat).Farge">@Strek(s.Ikon)</span>;
+
+    private async Task Endre(Action a)
+    {
+        a();
+        await Tegninger.LagreOppsettAsync(_o);
+    }
+
+    private Task NyKabel() => Endre(() => _o.Kabler.Add(new TegneKabel { Id = ElektroDel.NyId(), Navn = "Ny kabel" }));
+
+    private Task NyRegel() => Endre(() => _o.Regler.Add(new TegneRegel { Rom = "kontor", Symbol = _o.Symboler.FirstOrDefault()?.Id ?? "" }));
+
+    private static void SettRom(TegneRegel r, string rom)
+    {
+        r.Rom = rom;
+        r.Per = rom == ElektroTegningOppsett.Dor ? ElektroTegningOppsett.Dor : r.Per == ElektroTegningOppsett.Dor ? "rom" : r.Per;
+    }
+
+    private async Task Eksempler()
+    {
+        _opptatt = true;
+        await Tegninger.LeggInnEksemplerAsync();
+        await Last();
+        _opptatt = false;
+    }
+
+    private void Rediger(TegneSymbol s)
+    {
+        _s = ElektroTegningOppsett.Les<TegneSymbol>(ElektroTegningOppsett.Skriv(s));
+        (_feil, _sikker) = (null, null);
+        NullSok();
+    }
+
+    private void NullSok() => (_prodSok, _prodTreff, _varer) = ("", [], []);
+
+    private async Task Sok()
+    {
+        var sok = _prodSok;
+        var ord = sok.Trim();
+        var varer = ord.Length < 2 ? [] : await Tjeneste.SokVarerAsync(ord);
+        if (sok == _prodSok)
+        {
+            _prodTreff = ord.Length < 2 ? [] : _produkter.Where(p => p.Navn.Contains(ord, StringComparison.CurrentCultureIgnoreCase) && _s?.Produkter.Contains(p.Id) != true).Take(8).ToList();
+            _varer = varer.Take(12).ToList();
+        }
+    }
+
+    // En vare fra komponentregisteret blir et produkt i biblioteket. Timene settes der.
+    private async Task FraVare(ElektroMateriell v)
+    {
+        var p = _produkter.FirstOrDefault(x => x.Navn == v.Navn);
+        if (p is null)
+        {
+            p = new ElektroProdukt { Navn = v.Navn, Timer = 1, Materiell = Skriv(new List<ElektroMateriell> { new() { Navn = v.Navn, Varenr = v.Varenr, Kost = v.Kost } }) };
+            await Tjeneste.LagreProduktAsync(p);
+            _produkter = await Tjeneste.ProdukterAsync();
+        }
+        if (_s is not null && !_s.Produkter.Contains(p.Id))
+        {
+            _s.Produkter.Add(p.Id);
+        }
+        NullSok();
+    }
+
+    private async Task LagreSymbol()
+    {
+        (_s!.Navn, _s.Kode) = (_s.Navn.Trim(), _s.Kode.Trim().ToUpperInvariant());
+        (_s.Kabel, _s.Til) = (string.IsNullOrEmpty(_s.Kabel) ? null : _s.Kabel, string.IsNullOrEmpty(_s.Til) ? null : _s.Til);
+        if (_o.Symboler.Any(x => x.Id != _s.Id && x.Kode == _s.Kode))
+        {
+            _feil = $"Forkortelsen {_s.Kode} er i bruk på et annet symbol.";
+            return;
+        }
+        var ny = _s;
+        _s = null;
+        await Endre(() =>
+        {
+            var i = _o.Symboler.FindIndex(x => x.Id == ny.Id);
+            if (i >= 0) { _o.Symboler[i] = ny; }
+            else { ny.Id = ElektroDel.NyId(); _o.Symboler.Add(ny); }
+        });
+    }
+
+    private async Task SlettSymbol()
+    {
+        if (_sikker != -1)
+        {
+            (_sikker, _feil) = (-1, "Symbolet forsvinner også fra tegninger der det er brukt.");
+            return;
+        }
+        var id = _s!.Id;
+        (_s, _sikker, _feil) = (null, null, null);
+        await Endre(() =>
+        {
+            _o.Symboler.RemoveAll(x => x.Id == id);
+            _o.Regler.RemoveAll(r => r.Symbol == id);
+            foreach (var x in _o.Symboler.Where(x => x.Til == id)) { x.Til = null; }
+        });
+    }
+
+    private async Task LastOpp(InputFileChangeEventArgs e)
+    {
+        (_opptatt, _feil) = (true, null);
+        StateHasChanged();
+        foreach (var f in e.GetMultipleFiles(20))
+        {
+            if (f.Size > ElektroTegningService.MaksDokument)
+            {
+                _feil = $"«{f.Name}» er større enn 30 MB og ble ikke lastet opp.";
+                continue;
+            }
+            try
+            {
+                using var m = new MemoryStream();
+                await using var s = f.OpenReadStream(ElektroTegningService.MaksDokument);
+                await s.CopyToAsync(m);
+                await Tegninger.LeggTilDokumentAsync(f.Name, f.ContentType, m.ToArray());
+            }
+            catch (IOException)
+            {
+                _feil = $"«{f.Name}» kunne ikke leses.";
+            }
+        }
+        _dok = await Tegninger.DokumenterAsync();
+        _opptatt = false;
+    }
+
+    private async Task SlettDok(ElektroFil f)
+    {
+        if (_sikker != f.Id)
+        {
+            _sikker = f.Id;
+            return;
+        }
+        _sikker = null;
+        await Tegninger.SlettDokumentAsync(f.Id);
+        _dok = await Tegninger.DokumenterAsync();
+    }
+}

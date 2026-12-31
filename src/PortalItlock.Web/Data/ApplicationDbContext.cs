@@ -194,6 +194,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ElektroProdukt> ElektroProdukter => Set<ElektroProdukt>();
     public DbSet<ElektroPakke> ElektroPakker => Set<ElektroPakke>();
     public DbSet<ElektroOppsett> ElektroOppsett => Set<ElektroOppsett>();
+    public DbSet<ElektroTegning> ElektroTegninger => Set<ElektroTegning>();
+    public DbSet<ElektroFil> ElektroFiler => Set<ElektroFil>();
+    public DbSet<ElektroTegneoppsett> ElektroTegneoppsett => Set<ElektroTegneoppsett>();
     public DbSet<LasplanReserve> LasplanReserver => Set<LasplanReserve>();
     public DbSet<NokkelLasplanReserve> NokkelLasplanReserver => Set<NokkelLasplanReserve>();
     public DbSet<Servicehenvendelse> Servicehenvendelser => Set<Servicehenvendelse>();
@@ -842,6 +845,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasOne(t => t.Prosjekt).WithMany().HasForeignKey(t => t.ProsjektId).OnDelete(DeleteBehavior.SetNull);
             e.HasMany(t => t.Meldinger).WithOne(m => m.Tilbud).HasForeignKey(m => m.TilbudId).OnDelete(DeleteBehavior.Cascade);
         });
+        modelBuilder.Entity<ElektroTegning>().HasOne(t => t.Tilbud).WithMany().HasForeignKey(t => t.TilbudId).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<ElektroFil>().HasOne(f => f.Tegning).WithMany().HasForeignKey(f => f.TegningId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<Lager>().HasOne(l => l.Prosjekt).WithMany().HasForeignKey(l => l.ProsjektId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<Innkjopsordre>(e =>
         {

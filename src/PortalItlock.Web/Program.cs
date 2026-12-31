@@ -129,6 +129,7 @@ builder.Services.AddScoped<DorpakkePdfService>();
 builder.Services.AddScoped<LasplanPdfService>();
 builder.Services.AddScoped<LasplanGodkjenningService>();
 builder.Services.AddScoped<ElektroService>();
+builder.Services.AddScoped<ElektroTegningService>();
 builder.Services.AddScoped<ModulValg>();
 builder.Services.AddScoped<ServiceavtaleTilbudPdfService>();
 builder.Services.AddScoped<TripletexOrdreCsvService>();
@@ -2038,6 +2039,37 @@ app.MapGet("/elektro/tilbud/{id:int}/pdf", async (int id, HttpContext http, Modu
     !await valg.HarElektroAsync(http.User) || await tjeneste.HentAsync(id) is not { } t
         ? Results.NotFound()
         : Results.File(ElektroPdf.Lag(t, ElektroBeregning.LesVisning(t.KundeVisning) ?? ElektroBeregning.TilKunde(t, ElektroBeregning.Les<ElektroInnhold>(t.Innhold)), tenant.Current, logo), "application/pdf"))
+    .RequireAuthorization();
+
+// Filer til tegningene. Endres aldri under samme id, så nettleseren kan beholde dem.
+app.MapGet("/elektro/fil/{id:int}", async (int id, HttpContext http, ModulValg valg, ElektroTegningService tegninger) =>
+{
+    if (!await valg.HarElektroAsync(http.User) || await tegninger.FilAsync(id) is not { } f)
+    {
+        return Results.NotFound();
+    }
+    http.Response.Headers.CacheControl = "private, max-age=86400";
+    http.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    // Bare bilder og PDF vises i nettleseren. Alt annet lastes ned.
+    var vises = f.ContentType is "application/pdf" or "image/png" or "image/jpeg" or "image/webp";
+    return vises ? Results.File(f.Data, f.ContentType) : Results.File(f.Data, "application/octet-stream", f.Navn);
+}).RequireAuthorization();
+
+// Bildet til tegningskortene: lite, så listen er rask selv med store tegninger.
+app.MapGet("/elektro/tegninger/{id:int}/bilde", async (int id, HttpContext http, ModulValg valg, ElektroTegningService tegninger) =>
+{
+    if (!await valg.HarElektroAsync(http.User) || await tegninger.BildeIdAsync(id) is not { } fil || await tegninger.FilAsync(fil) is not { } f)
+    {
+        return Results.NotFound();
+    }
+    http.Response.Headers.CacheControl = "private, max-age=86400";
+    return ElektroTegningPdf.Miniatyr(f.Data) is { } liten ? Results.File(liten, "image/jpeg") : Results.NotFound();
+}).RequireAuthorization();
+
+app.MapGet("/elektro/tegninger/{id:int}/pdf", async (int id, HttpContext http, ModulValg valg, ElektroTegningService tegninger, ITenantContext tenant, PdfLogo logo) =>
+    !await valg.HarElektroAsync(http.User) || await tegninger.PdfAsync(id, tenant.Current, logo) is not { } pdf
+        ? Results.NotFound()
+        : Results.File(pdf, "application/pdf"))
     .RequireAuthorization();
 
 // Kundens side. Kunden er ikke innlogget - lenken er tilgangen, og organisasjonen ligger i
