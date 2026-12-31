@@ -33,6 +33,17 @@ public class PakkeSkisseTests
     }
 
     [Fact]
+    public void Skissen_i_listen_bruker_typen_valgt_i_pakken()
+    {
+        ComponentType l1 = new() { Id = 1, Navn = "Låskasse 1" }, l2 = new() { Id = 2, Navn = "Låskasse 2" };
+        var p = new Package { Navn = "P" };
+        p.Komponenter.Add(new() { ComponentTypeId = 2, Component = new Component { Navn = "LK411", ComponentTypeId = 1 } });
+        var json = System.Text.Json.JsonSerializer.Serialize(PakkeSkisse.TilListe(p, new[] { l1, l2 }.ToDictionary(t => t.Id), []));
+        Assert.Contains("laas2", json);
+        Assert.DoesNotContain("laas1", json);
+    }
+
+    [Fact]
     public void Vare_uten_komponenttype_stopper_ikke_skissen()
     {
         var dor = PakkeSkisse.SomDor("P", null, [new("Ukjent", null, 1)], []);

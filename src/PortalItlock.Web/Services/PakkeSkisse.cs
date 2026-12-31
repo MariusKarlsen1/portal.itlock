@@ -20,6 +20,22 @@ public static class PakkeSkisse
         Funksjoner = [.. funksjoner]
     };
 
+    /// Det tegneren trenger til pakken i listen over dørpakker. Samme regler som inne på pakken.
+    public static object TilListe(Package p, IReadOnlyDictionary<int, ComponentType> typer, IReadOnlyList<PrinsippskisseRegler.Regel> regler)
+    {
+        var floyer = PakkeVisningHjelper.AntallFloyerVerdi(p);
+        ComponentType? Type(int? id) => id is { } i ? typer.GetValueOrDefault(i) : null;
+        var varer = p.Komponenter.Where(k => k.Component is not null)
+            .Select(k => new Vare(k.Component!.Navn, Type(k.ComponentTypeId ?? k.Component.ComponentTypeId), k.Antall, Type(k.Component.ComponentTypeId)));
+        var (t, _) = PrinsippskisseRegler.FraDor(SomDor(p.Navn, floyer, varer, p.DorFunksjoner), new PrinsippskisseValg(), regler);
+        return new
+        {
+            t.Deler, t.Elektriske, t.Laas, t.ToFloyet, t.Hengsler, t.Slaar, t.Automatikkside, t.Panikktype, t.PanikkAktiv, t.SensorPaaBegge, t.AlleHoyder, t.Funksjoner,
+            Tittel = p.Navn,
+            Merknad = ErSkyvedor(floyer) ? "Pakken gjelder skyvedør. Skissen viser en vanlig slagdør." : null
+        };
+    }
+
     public static bool ErSkyvedor(string? antallFloyer) => antallFloyer?.Contains("skyvedør", StringComparison.CurrentCultureIgnoreCase) == true;
 
     /// Merknadene er skrevet for en dør. Her gjelder de pakken.

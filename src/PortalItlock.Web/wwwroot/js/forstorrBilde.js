@@ -3,7 +3,7 @@
 // Forstørrelsen ligger fast på skjermen ved musepekeren, så den ikke klippes
 // av tabeller med rullefelt. Vises bare når det lille bildet faktisk finnes.
 (function () {
-    var vis = null;
+    var vis = null, skisse = null;
 
     function lag() {
         var img = document.createElement('img');
@@ -11,6 +11,23 @@
         img.alt = '';
         document.body.appendChild(img);
         return img;
+    }
+
+    // Prinsippskissen (js/prinsippskisse.js) legger _stor på elementet i stedet for en bildeadresse.
+    function visSkisse(el, e) {
+        if (skisse && skisse._fra === el && skisse.isConnected) return;
+        fjernSkisse();
+        skisse = document.createElement('div');
+        skisse.className = 'forstorr-bilde forstorr-skisse pa';
+        skisse.innerHTML = el._stor();
+        skisse._fra = el;
+        document.body.appendChild(skisse);
+        plasser(skisse, e);
+    }
+
+    function fjernSkisse() {
+        if (skisse) skisse.remove();
+        skisse = null;
     }
 
     function plasser(img, e) {
@@ -25,6 +42,7 @@
     document.addEventListener('mouseover', function (e) {
         var el = e.target.closest && e.target.closest('[data-forstorr]');
         if (!el) return;
+        if (el._stor) { visSkisse(el, e); return; }
         var liten = el.querySelector('img');
         if (!liten || liten.style.display === 'none' || !liten.complete || !liten.naturalWidth) return;
         vis = vis || lag();
@@ -34,9 +52,13 @@
     });
     document.addEventListener('mousemove', function (e) {
         if (vis && vis.classList.contains('pa')) plasser(vis, e);
+        // Siden kan være byttet mens skissen vises.
+        if (skisse) { if (skisse._fra.isConnected && skisse._fra.contains(e.target)) plasser(skisse, e); else fjernSkisse(); }
     });
+    document.addEventListener('click', fjernSkisse, true);
     document.addEventListener('mouseout', function (e) {
         var el = e.target.closest && e.target.closest('[data-forstorr]');
+        if (el && el._stor && !el.contains(e.relatedTarget)) fjernSkisse();
         if (el && vis && !el.contains(e.relatedTarget)) vis.classList.remove('pa');
     });
 })();

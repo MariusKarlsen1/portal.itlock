@@ -9,12 +9,13 @@
 @inject ApplicationDbContext Db
 @inject NavigationManager Nav
 @inject VisningPreferanseService VisningPref
+@inject IJSRuntime JS
 
 <PageTitle>Dørpakker</PageTitle>
 
-@* O1 (Prototype dørpakker oversikt.html): samme liste som Prosjekter. Søk og
-   filtre øverst, én rad per pakke, og klikk på raden åpner pakken. *@
-<div class="dp @(_full ? "dp-full" : "")">
+@* Liste eller kort, begge med prinsippskissen fra innsiden og utsiden. Skissene tegnes av
+   js/prinsippskisse.js, og blir store når musen holdes over. Klikk åpner pakken. *@
+<div class="dpk @(_full ? "dpk-full" : "")" @ref="_rot">
     <div class="side-header">
         <div class="side-header-venstre">
             <span class="side-header-ikon"><Icon Name="box" /></span>
@@ -23,21 +24,21 @@
                 <p class="section-hint">Ferdige pakker med krav og komponenter som kravvelgeren foreslår.</p>
             </div>
         </div>
-        <div class="dp-topp-knapper">
-            <a class="dp-knapp" href="/kravdimensjoner"><Icon Name="settings" />Krav og dimensjoner</a>
-            <a class="dp-knapp primaer" href="/ny-pakke"><Icon Name="plus" />Ny dørpakke</a>
+        <div class="dpk-topp-knapper">
+            <a class="dpk-knapp" href="/kravdimensjoner"><Icon Name="settings" />Krav og dimensjoner</a>
+            <a class="dpk-knapp primaer" href="/ny-pakke"><Icon Name="plus" />Ny dørpakke</a>
         </div>
     </div>
 
-    <div class="dp-kort">
-        <div class="dp-verktoy">
-            <label class="dp-sok">
+    <div class="dpk-kort">
+        <div class="dpk-verktoy">
+            <label class="dpk-sok">
                 <Icon Name="search" />
                 <input type="search" @bind="_search" @bind:event="oninput" placeholder="Søk navn, krav eller komponent …" />
             </label>
             @if (_typeDorVerdier.Count > 0)
             {
-                <select class="dp-valg" @bind="_typeFilter" title="Type dør">
+                <select class="dpk-valg" @bind="_typeFilter" title="Type dør">
                     <option value="0">Type dør: Alle</option>
                     @foreach (var verdi in _typeDorVerdier)
                     {
@@ -47,7 +48,7 @@
             }
             @if (_bruksomrader.Count > 0)
             {
-                <select class="dp-valg" @bind="_bruksFilter" title="Bruksområde">
+                <select class="dpk-valg" @bind="_bruksFilter" title="Bruksområde">
                     <option value="">Bruksområde: Alle</option>
                     @foreach (var sted in _bruksomrader)
                     {
@@ -55,99 +56,94 @@
                     }
                 </select>
             }
-            <select class="dp-valg" @bind="_statusFilter" title="Status">
+            <select class="dpk-valg" @bind="_statusFilter" title="Status">
                 <option value="aktive">Aktive (@_alle.Count(p => !p.Inaktiv))</option>
                 <option value="inaktive">Inaktive (@_alle.Count(p => p.Inaktiv))</option>
                 <option value="alle">Alle (@_alle.Count)</option>
             </select>
-            <select class="dp-valg dp-hoyre" @bind="_sortering" title="Sortering">
+            <select class="dpk-valg" @bind="_sortering" title="Sortering">
                 <option value="navn">Sorter: Navn</option>
                 <option value="pris">Sorter: Pris</option>
                 <option value="nyest">Sorter: Nyeste først</option>
             </select>
-            <button type="button" class="dp-utvid" title="@(_full ? "Vanlig bredde" : "Utvid til hele vinduet")" @onclick="VekslFull">
-                <Icon Name="@(_full ? "minimize" : "maximize")" />
-            </button>
+            <div class="dpk-hoyre">
+                <div class="dpk-visning" role="group" aria-label="Visning">
+                    <button type="button" class="@(_visning == "liste" ? "pa" : "")" aria-pressed="@(_visning == "liste" ? "true" : "false")" @onclick="@(() => SettVisning("liste"))"><Icon Name="list" />Liste</button>
+                    <button type="button" class="@(_visning == "kort" ? "pa" : "")" aria-pressed="@(_visning == "kort" ? "true" : "false")" @onclick="@(() => SettVisning("kort"))"><Icon Name="grid" />Kort</button>
+                </div>
+                <button type="button" class="dpk-utvid" title="@(_full ? "Vanlig bredde" : "Utvid til hele vinduet")" @onclick="VekslFull">
+                    <Icon Name="@(_full ? "minimize" : "maximize")" />
+                </button>
+            </div>
         </div>
 
-        <div class="dp-antall">
+        <div class="dpk-antall">
             @_filtrert.Count av @_alle.Count @(_alle.Count == 1 ? "pakke" : "pakker")
             @if (_typeFilter != 0 || !string.IsNullOrEmpty(_bruksFilter) || !string.IsNullOrWhiteSpace(_search) || _statusFilter != "aktive")
             {
-                <button type="button" class="dp-lenke" @onclick="NullstillFilter">Nullstill</button>
+                <button type="button" class="dpk-lenke" @onclick="NullstillFilter">Nullstill</button>
             }
         </div>
 
         @if (_filtrert.Count == 0)
         {
-            <p class="dp-tom">@(_alle.Count == 0 ? "Ingen dørpakker ennå. Lag den første med «Ny dørpakke»." : "Ingen dørpakker passer søket eller filtrene.")</p>
+            <p class="dpk-tom">@(_alle.Count == 0 ? "Ingen dørpakker ennå. Lag den første med «Ny dørpakke»." : "Ingen dørpakker passer søket eller filtrene.")</p>
         }
         else
         {
-            <div class="dp-tabell">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Navn</th>
-                            <th class="dp-skjul-m">Bruksområde</th>
-                            <th class="dp-skjul-m">Krav</th>
-                            <th class="n dp-skjul-m">Komponenter</th>
-                            <th class="n">Netto</th>
-                            <th class="dp-skjul-m">Opprettet</th>
-                            <th>Aktiv</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var p in _filtrert)
-                        {
-                            var id = p.Id;
-                            var steder = Bruksomrader(p);
-                            var piller = PakkeVisningHjelper.TopPiller(p, 3);
-                            <tr @key="p.Id" class="@(p.Inaktiv ? "dp-inaktiv" : "")" @onclick="@(() => Nav.NavigateTo($"/rediger-pakke/{id}"))">
-                                <td>
-                                    <a class="dp-navn" href="@($"/rediger-pakke/{id}")" @onclick:stopPropagation="true">
-                                        <span class="dp-figur"><DoorFigur AntallFloyer="@PakkeVisningHjelper.AntallFloyerVerdi(p)" /></span>
-                                        <b>@p.Navn</b>
-                                    </a>
-                                </td>
-                                <td class="dp-skjul-m">
-                                    @if (steder.Count == 0)
-                                    {
-                                        <span class="dp-dempet">–</span>
-                                    }
-                                    else
-                                    {
-                                        @string.Join(", ", steder)
-                                    }
-                                </td>
-                                <td class="dp-skjul-m">
-                                    @if (piller.Count == 0)
-                                    {
-                                        <span class="dp-dempet">Ingen krav</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="dp-tagger">
-                                            @foreach (var pille in piller)
-                                            {
-                                                <span class="dp-tag">@pille</span>
-                                            }
-                                        </span>
-                                    }
-                                </td>
-                                <td class="n dp-skjul-m">@p.Komponenter.Count</td>
-                                <td class="n"><b>@Kr(Sum(p))</b></td>
-                                <td class="dp-skjul-m dp-dempet">@p.OpprettetDato.ToLocalTime().ToString("dd.MM.yyyy")</td>
-                                <td @onclick:stopPropagation="true">
-                                    <button type="button" class="dp-bryter @(p.Inaktiv ? "" : "pa")" role="switch" aria-label="Aktiv" aria-checked="@(p.Inaktiv ? "false" : "true")"
-                                            title="@(p.Inaktiv ? "Gjør aktiv, så pakken kan velges på dører igjen" : "Gjør inaktiv, så pakken ikke kommer opp som valg på dører")"
-                                            @onclick="@(() => VekslAktiv(p))"><i></i></button>
-                                </td>
+            @if (_visning == "kort")
+            {
+                <div class="dpk-nett">
+                    @foreach (var p in _filtrert)
+                    {
+                        var id = p.Id;
+                        <article @key="@($"k{id}")" class="dpk-pakke @(p.Inaktiv ? "dpk-inaktiv" : "")" @onclick="@(() => Apne(id))">
+                            <div class="dpk-skisse" data-skisse="@id" data-tekst="1"></div>
+                            <a class="dpk-om" href="@($"/rediger-pakke/{id}")" @onclick:stopPropagation="true">
+                                <b>@p.Navn</b>
+                                <small>@string.Join(", ", Bruksomrader(p))</small>
+                            </a>
+                            <footer><b>@Kr(Sum(p))</b>@Bryter(p)</footer>
+                        </article>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="dpk-tabell">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th class="dpk-sider"><span>Innside</span><span>Utside</span></th>
+                                <th>Pakke</th>
+                                <th class="dpk-skjul-m">Innhold</th>
+                                <th class="dpk-skjul-m">Dør</th>
+                                <th class="n">Netto</th>
+                                <th>Aktiv</th>
                             </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
+                        </thead>
+                        <tbody>
+                            @foreach (var p in _filtrert)
+                            {
+                                var id = p.Id;
+                                <tr @key="@($"r{id}")" class="@(p.Inaktiv ? "dpk-inaktiv" : "")" @onclick="@(() => Apne(id))">
+                                    <td class="dpk-sider"><div class="dpk-skisse" data-skisse="@id"></div></td>
+                                    <td>
+                                        <a class="dpk-om" href="@($"/rediger-pakke/{id}")" @onclick:stopPropagation="true">
+                                            <b>@p.Navn</b>
+                                            <small>@string.Join(", ", Bruksomrader(p))</small>
+                                        </a>
+                                    </td>
+                                    <td class="dpk-skjul-m" title="@string.Join(", ", Innhold(p))">@KortInnhold(p)</td>
+                                    <td class="dpk-skjul-m">@(PakkeVisningHjelper.AntallFloyerVerdi(p) ?? "–")</td>
+                                    <td class="n"><b>@Kr(Sum(p))</b></td>
+                                    <td>@Bryter(p)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
         }
     </div>
 </div>
@@ -158,6 +154,10 @@
     private List<Package> _alle = [];
     private string _search = "";
     private bool _full;
+    private string _visning = "liste";
+    private ElementReference _rot;
+    private Dictionary<int, ComponentType> _typer = [];
+    private Dictionary<int, object>? _skisser;
     private List<RequirementValue> _typeDorVerdier = [];
     private List<string> _bruksomrader = [];
     private int _typeFilter;
@@ -226,13 +226,23 @@
     protected override async Task OnInitializedAsync()
     {
         _full = await VisningPref.HentAsync("dorpakker-bredde", "normal") == "full";
+        _visning = await VisningPref.HentAsync("dorpakker-visning", "liste") == "kort" ? "kort" : "liste";
 
         _alle = await Db.Packages
             .AsNoTracking()
             .Include(p => p.Krav).ThenInclude(k => k.RequirementValue).ThenInclude(v => v!.Dimensjon)
             .Include(p => p.Komponenter).ThenInclude(k => k.Component)
+            .Include(p => p.DorFunksjoner)
+            .IgnoreAutoIncludes()
             .AsSplitQuery()
             .ToListAsync();
+
+        // Bare feltene som trengs, så CE-dokumentene på typene ikke hentes.
+        _typer = await Db.ComponentTypes.AsNoTracking()
+            .Select(t => new ComponentType { Id = t.Id, Navn = t.Navn, Sortering = t.Sortering, SkisseDel = t.SkisseDel })
+            .ToDictionaryAsync(t => t.Id);
+        var regler = await PrinsippskisseRegler.HentReglerAsync(Db);
+        _skisser = _alle.ToDictionary(p => p.Id, p => PakkeSkisse.TilListe(p, _typer, regler));
 
         _bruksomrader = _alle
             .SelectMany(Bruksomrader)
@@ -245,6 +255,50 @@
             .FirstOrDefaultAsync(d => d.Navn == "Type dør");
         _typeDorVerdier = typeDor?.Verdier.ToList() ?? [];
     }
+
+    // Skissene sendes én gang. Etter filtrering og bytte av visning tegnes bare de nye.
+    private bool _sendt;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_skisser is null)
+        {
+            return;
+        }
+
+        var forste = !_sendt;
+        _sendt = true;
+        try
+        {
+            await JS.InvokeVoidAsync("prinsippskisse.pakkeliste", _rot, forste ? _skisser : null);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private void Apne(int id) => Nav.NavigateTo($"/rediger-pakke/{id}");
+
+    private async Task SettVisning(string visning)
+    {
+        _visning = visning;
+        await VisningPref.SettAsync("dorpakker-visning", visning);
+    }
+
+    private List<string> Innhold(Package p) =>
+        [.. p.Komponenter.Select(k => _typer.GetValueOrDefault(k.ComponentTypeId ?? k.Component?.ComponentTypeId ?? 0))
+            .OfType<ComponentType>().OrderBy(t => t.Sortering).ThenBy(t => t.Navn).Select(t => t.Navn).Distinct()];
+
+    private string KortInnhold(Package p)
+    {
+        var alle = Innhold(p);
+        return alle.Count == 0 ? "–" : string.Join(", ", alle.Take(3)) + (alle.Count > 3 ? $" +{alle.Count - 3}" : "");
+    }
+
+    private RenderFragment Bryter(Package p) =>
+        @<button type="button" class="dpk-bryter @(p.Inaktiv ? "" : "pa")" role="switch" aria-label="@($"Aktiv: {p.Navn}")" aria-checked="@(p.Inaktiv ? "false" : "true")"
+                 title="@(p.Inaktiv ? "Gjør aktiv, så pakken kan velges på dører igjen" : "Gjør inaktiv, så pakken ikke kommer opp som valg på dører")"
+                 @onclick="@(() => VekslAktiv(p))" @onclick:stopPropagation="true"><i></i></button>;
 
     private async Task VekslFull()
     {

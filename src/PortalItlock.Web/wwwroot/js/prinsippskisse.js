@@ -292,6 +292,25 @@ return {
     const d = document.createElement('div'); d.innerHTML = innhold({ deler: ['laas1'], funksjoner: [] }, 'd' + (++teller), false);
     return Promise.all([...d.querySelectorAll('.ps-tn')].map(async x => ({ navn: x.textContent.trim(), bilde: await png(x.querySelector('svg'), 72) })));
   },
+  // Listen over dørpakker: innside og utside i hvert [data-skisse], bare selve døra. Hele skissen
+  // med utstyret på veggen vises stort når musen holdes over (forstorrBilde.js).
+  pakkeliste: function (rot, tegninger) {
+    if (!rot) return;
+    if (tegninger) rot._skisser = tegninger;
+    for (const el of rot.querySelectorAll('[data-skisse]')) {
+      const t = rot._skisser?.[el.dataset.skisse];
+      if (!t || el.firstChild) continue;
+      const s = bygg({ ...t, bareDora: true }, 'l' + (++teller));
+      el.innerHTML = [['Innside', s.inn], ['Utside', s.ut]].map(([n, x]) => `<figure>${el.dataset.tekst ? `<figcaption>${n}</figcaption>` : ''}${x}</figure>`).join('');
+      for (const v of el.querySelectorAll('svg')) {
+        const b = v.viewBox.baseVal, m = (t.toFloyet ? 72 : 120) - 34;
+        v.setAttribute('viewBox', `${m} 20 ${b.width - 2 * m} ${b.height - 24}`);
+        v.querySelectorAll('title').forEach(x => x.remove());
+      }
+      el.dataset.forstorr = '';
+      el._stor = () => `<b>${esc(t.tittel)}</b>${innhold(t, 'z' + (++teller), true)}${t.merknad ? `<p>${esc(t.merknad)}</p>` : ''}`;
+    }
+  },
   vis: function (el, tegning, liten) { if (el) el.innerHTML = innhold(tegning, 'p' + (++teller), liten); },
   // Skriver ut eller lagrer som PDF via nettleseren. topp: tittel, under, firma, logo (data-URL), dato
   skrivUt: function (tegning, topp) {
