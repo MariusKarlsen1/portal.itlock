@@ -1,0 +1,170 @@
+@page "/elektro/bibliotek"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+
+<PageTitle>Bibliotek</PageTitle>
+
+<div class="el-topp"><h1>Bibliotek</h1>@if (_vis == "produkter") { <button type="button" class="el-kn p" @onclick="@(() => Rediger(new ElektroProdukt()))"><Icon Name="plus" />Nytt produkt</button> }</div>
+<div class="el-filter"><select @bind="_vis" aria-label="Vis"><option value="produkter">Vis: Produkter</option><option value="pakker">Vis: Pakker</option></select><input class="el-inp sok" type="search" placeholder="Søk" aria-label="Søk" @bind="_sok" @bind:event="oninput" /></div>
+@if (!Klar) { <p class="el-mut">Henter …</p> }
+else if (_produkter.Count == 0 && _pakker.Count == 0)
+{
+    <div class="el-kort el-tom stor"><h2>Biblioteket er tomt</h2><p>Eksemplene har 10 produkter og 4 pakker. Prisene og timene er bare forslag, så se over dem før du sender tilbud.</p><button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Eksempler">Legg inn eksempler</button> <button type="button" class="el-kn" @onclick="@(() => Rediger(new ElektroProdukt()))">Lag eget produkt</button></div>
+}
+else if (_vis == "produkter")
+{
+    var treff = _produkter.Where(p => $"{p.Navn} {p.Beskrivelse} {p.Materiell}".Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
+    <div class="el-kort">
+        @foreach (var p in treff)
+        {
+            var l = FraProdukt(p);
+            <button type="button" class="el-rad" @key="p.Id" @onclick="@(() => Rediger(p))"><span class="dekk"><b>@p.Navn</b><small class="kutt">@string.Join(", ", Les<List<ElektroMateriell>>(p.Materiell).Select(m => m.Navn).Append($"{VisTall(p.Timer)} timer"))</small></span><b class="tall">@Kr(Pris(_satser, l))</b><Icon Name="chevron-right" /></button>
+        }
+        @if (treff.Count == 0) { <p class="el-tom">Ingen treff</p> }
+    </div>
+}
+else
+{
+    <p class="el-mut el-under">Lag en ny pakke fra et tilbud: velg «Lagre som pakke» under de tre prikkene.</p>
+    <div class="el-kort">
+        @foreach (var p in _pakker.Where(p => p.Navn.Contains(_sok.Trim(), StringComparison.CurrentCultureIgnoreCase)))
+        {
+            var i = Priset(p);
+            <button type="button" class="el-rad" @key="p.Id" @onclick="@(() => (_pakke, _navn) = (p, p.Navn))"><span class="dekk"><b>@p.Navn</b><small>@string.Join(", ", i.Deler.Select(d => d.Navn))@(i.Tillegg.Count > 0 ? " + tillegg" : "")</small></span><b class="tall">@Kr(Total(i))</b><Icon Name="chevron-right" /></button>
+        }
+        @if (_pakker.Count == 0) { <p class="el-tom">Ingen pakker</p> }
+    </div>
+}
+
+@if (_p is not null)
+{
+    var linje = new ElektroLinje { Timer = _p.Timer, Materiell = _mat.Sum(m => m.Kost * m.Antall) };
+    <ElektroVindu Tittel="@(_p.Id == 0 ? "Nytt produkt" : "Endre produkt")" Side="true" Lukk="@(() => _p = null)">
+        <ChildContent>
+            <label class="el-felt">Navn<input class="el-inp" maxlength="200" @bind="_p.Navn" @bind:event="oninput" /></label>
+            <label class="el-felt">Tekst til kunden<input class="el-inp" maxlength="500" @bind="_p.Beskrivelse" /></label>
+            <label class="el-felt">Timer arbeid<input class="el-inp" inputmode="decimal" value="@VisTall(_p.Timer)" @onchange="@(e => _p.Timer = LesTall(e.Value) ?? _p.Timer)" /></label>
+            <p class="el-gruppe">Materiell</p>
+            @foreach (var m in _mat)
+            {
+                <div class="el-mat" @key="m"><input class="el-inp" aria-label="Vare" placeholder="Vare" maxlength="200" @bind="m.Navn" /><input class="el-inp" aria-label="Antall" title="Antall" inputmode="decimal" value="@VisTall(m.Antall)" @onchange="@(e => m.Antall = LesTall(e.Value) ?? m.Antall)" /><input class="el-inp" aria-label="Kostpris" title="Kostpris per stk" inputmode="decimal" value="@VisTall(m.Kost)" @onchange="@(e => m.Kost = LesTall(e.Value) ?? m.Kost)" /><button type="button" class="el-kn ik" aria-label="Fjern" @onclick="@(() => _mat.Remove(m))"><Icon Name="x" /></button></div>
+            }
+            <div class="el-topp liten"><button type="button" class="el-kn m s" @onclick="@(() => _mat.Add(new()))"><Icon Name="plus" />Egen vare</button></div>
+            <label class="el-felt">Hent vare fra komponentregisteret<input class="el-inp" type="search" placeholder="Søk navn, varenummer eller strekkode" @bind="_vareSok" @bind:event="oninput" @bind:after="SokVarer" /></label>
+            @foreach (var v in _varer) { <button type="button" class="el-rad" @onclick="@(() => { _mat.Add(new() { Navn = v.Navn, Varenr = v.Varenr, Kost = v.Kost }); (_vareSok, _varer) = ("", []); })"><span class="dekk"><b>@v.Navn</b><small>@v.Varenr</small></span><span class="tall">@(v.Kost == 0 ? "mangler pris" : Kr(v.Kost))</span></button> }
+            <p>Pris til kunden: <b>@Kr(Pris(_satser, linje))</b> eks. mva</p>
+        </ChildContent>
+        <Knapper>
+            @if (_p.Id > 0) { <button type="button" class="el-kn rod" @onclick="SlettProdukt">@(_sikker ? "Trykk igjen for å slette" : "Slett")</button> }
+            <i class="luft"></i><button type="button" class="el-kn" @onclick="@(() => _p = null)">Avbryt</button><button type="button" class="el-kn p" disabled="@string.IsNullOrWhiteSpace(_p.Navn)" @onclick="Lagre">Lagre</button>
+        </Knapper>
+    </ElektroVindu>
+}
+@if (_pakke is not null)
+{
+    <ElektroVindu Tittel="Pakke" Lukk="@(() => (_pakke, _sikker) = (null, false))">
+        <ChildContent>
+            <label class="el-felt">Navn<input class="el-inp" maxlength="120" @bind="_navn" @bind:event="oninput" /></label>
+            @{ var i = Priset(_pakke); }
+            @foreach (var d in i.Deler) { @Vis(d, 0) }
+            @if (i.Tillegg.Count > 0) { <p class="el-gruppe">Tillegg kunden kan velge</p> }
+            @foreach (var d in i.Tillegg) { @Vis(d, 0) }
+        </ChildContent>
+        <Knapper><button type="button" class="el-kn rod" @onclick="SlettPakke">@(_sikker ? "Trykk igjen for å slette" : "Slett")</button><i class="luft"></i><button type="button" class="el-kn p" disabled="@string.IsNullOrWhiteSpace(_navn)" @onclick="LagrePakke">Lagre</button></Knapper>
+    </ElektroVindu>
+}
+
+@code {
+    private List<ElektroProdukt> _produkter = [];
+    private List<ElektroPakke> _pakker = [];
+    private ElektroInnhold _satser = new();
+    private ElektroProdukt? _p;
+    private ElektroPakke? _pakke;
+    private List<ElektroMateriell> _mat = [], _varer = [];
+    private string _vis = "produkter", _sok = "", _vareSok = "", _navn = "";
+    private bool _sikker, _opptatt;
+
+    private static RenderFragment Vis(ElektroDel d, int n) => @<div class="el-innhold" style="padding-left:@(n * 16)px"><b>@d.Navn</b>@foreach (var l in d.Linjer) { <small>@VisTall(l.Antall) × @l.Navn</small> }@foreach (var r in d.Rom) { @Vis(r, n + 1) }</div>;
+
+    protected override async Task HentAsync()
+    {
+        var o = await Tjeneste.OppsettAsync();
+        _satser = new ElektroInnhold { Timepris = o.Timepris, Timekost = o.Timekost, Paslag = o.Paslag };
+        await Last();
+    }
+
+    private async Task Last() => (_produkter, _pakker) = (await Tjeneste.ProdukterAsync(), await Tjeneste.PakkerAsync());
+
+    private ElektroInnhold Priset(ElektroPakke p)
+    {
+        var i = MedDagensPriser(p, _produkter);
+        (i.Timepris, i.Timekost, i.Paslag) = (_satser.Timepris, _satser.Timekost, _satser.Paslag);
+        return i;
+    }
+
+    private void Rediger(ElektroProdukt p)
+    {
+        _p = new ElektroProdukt { Id = p.Id, Navn = p.Navn, Beskrivelse = p.Beskrivelse, Timer = p.Timer };
+        (_mat, _varer, _vareSok, _sikker) = (Les<List<ElektroMateriell>>(p.Materiell), [], "", false);
+    }
+
+    private async Task SokVarer()
+    {
+        var sok = _vareSok;
+        var varer = sok.Trim().Length < 2 ? [] : await Tjeneste.SokVarerAsync(sok);
+        if (sok == _vareSok)
+        {
+            _varer = varer;
+        }
+    }
+
+    private async Task Lagre()
+    {
+        _p!.Navn = _p.Navn.Trim();
+        _p.Materiell = Skriv(_mat.Where(m => !string.IsNullOrWhiteSpace(m.Navn)).ToList());
+        await Tjeneste.LagreProduktAsync(_p);
+        _p = null;
+        await Last();
+    }
+
+    private async Task SlettProdukt()
+    {
+        if (!_sikker)
+        {
+            _sikker = true;
+            return;
+        }
+        await Tjeneste.SlettProduktAsync(_p!.Id);
+        (_p, _sikker) = (null, false);
+        await Last();
+    }
+
+    private async Task LagrePakke()
+    {
+        await Tjeneste.LagrePakkeAsync(_navn, Les<ElektroInnhold>(_pakke!.Innhold), _pakke.Id);
+        (_pakke, _sikker) = (null, false);
+        await Last();
+    }
+
+    private async Task SlettPakke()
+    {
+        if (!_sikker)
+        {
+            _sikker = true;
+            return;
+        }
+        await Tjeneste.SlettPakkeAsync(_pakke!.Id);
+        (_pakke, _sikker) = (null, false);
+        await Last();
+    }
+
+    private async Task Eksempler()
+    {
+        _opptatt = true;
+        await Tjeneste.LeggInnEksemplerAsync();
+        await Last();
+        _opptatt = false;
+    }
+}

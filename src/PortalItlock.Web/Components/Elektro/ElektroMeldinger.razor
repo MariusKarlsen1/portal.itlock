@@ -1,0 +1,129 @@
+@page "/elektro/meldinger"
+@page "/elektro/meldinger/{Id:int}"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+@implements IDisposable
+
+<PageTitle>Meldinger</PageTitle>
+
+<div class="el-topp"><h1>Meldinger</h1></div>
+@if (!Klar) { <p class="el-mut">Henter …</p> }
+else if (_alle.Count == 0) { <div class="el-kort"><p class="el-tom">Ingen meldinger ennå. Samtalen starter når et tilbud er sendt.</p></div> }
+else
+{
+    <div class="el-kort el-samtaler @(Id is null ? "" : "valgt")">
+        <div class="liste">
+            @foreach (var t in _alle)
+            {
+                <a class="el-rad @(t.Id == Id ? "pa" : "")" href="/elektro/meldinger/@t.Id"><span class="el-av">@Initialer(t.KundeNavn)</span><span class="dekk"><b>@t.KundeNavn</b><small class="kutt">@t.Navn</small></span>@if (t.Id != Id && ElektroOversikt.HarUlest(t)) { <span class="el-pille apnet">Ny</span> }</a>
+            }
+        </div>
+        @if (_valgt is { } v)
+        {
+            <div class="samtale">
+                <div class="el-kh"><a class="el-kn ik bare-mobil" href="/elektro/meldinger" aria-label="Alle samtaler"><Icon Name="chevron-left" /></a><span class="dekk"><b>@v.KundeNavn</b> <small>@v.Navn</small></span><a class="el-kn s" href="/elektro/tilbud/@v.Id">Åpne tilbudet</a></div>
+                <div class="bobler">
+                    @foreach (var m in Enumerable.Reverse(v.Meldinger))
+                    {
+                        <div @key="m.Id" class="@(m.FraKunde ? "" : "vi")">@m.Tekst<small>@(m.FraKunde ? m.Avsender : m.Avsender ?? "Automatisk") · @m.Tid.ToString("dd.MM HH:mm")</small></div>
+                    }
+                </div>
+                @if (v.Status == ElektroStatus.Kladd) { <p class="el-tom">Tilbudet er trukket tilbake. Send det på nytt for å skrive til kunden.</p> }
+                else
+                {
+                    @if (!v.Meldinger[^1].FraKunde && v.Meldinger[^1].Avsender == BrukerNavn && _svart)
+                    {
+                        <p class="tips">Kunden ser svaret på tilbudssiden. <button type="button" class="el-kn s" @onclick="@(() => _lenke = true)">Gi beskjed til kunden</button></p>
+                    }
+                    <form class="skriv" @onsubmit="Svar"><textarea class="el-inp" rows="2" maxlength="2000" placeholder="Skriv et svar" aria-label="Skriv et svar" @bind="_tekst" @bind:event="oninput"></textarea><button class="el-kn p" disabled="@(_tekst.Trim() == "")"><Icon Name="send" />Svar</button></form>
+                }
+            </div>
+        }
+        else { <div class="samtale skjul"><p class="el-tom">Velg en samtale</p></div> }
+    </div>
+}
+@if (_lenke && _valgt is not null) { <ElektroLenke Tilbud="_valgt" Tittel="Gi beskjed til kunden" Tekst="Hei! Jeg har svart deg på tilbudet. Åpne lenken for å lese svaret." Lukk="@(() => _lenke = false)" /> }
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private List<ElektroTilbud> _alle = [];
+    private ElektroTilbud? _valgt;
+    private string _tekst = "";
+    private bool _lenke, _svart;
+    private int? _sist;
+    private readonly CancellationTokenSource _stopp = new();
+
+    protected override Task HentAsync() => Last();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Klar && _sist != Id)
+        {
+            (_tekst, _svart, _lenke) = ("", false, false);
+            await Last();
+        }
+    }
+
+    protected override void OnAfterRender(bool forste)
+    {
+        if (forste)
+        {
+            _ = Folg();
+        }
+    }
+
+    // Nye meldinger kommer inn mens siden er åpen.
+    private async Task Folg()
+    {
+        using var klokke = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await klokke.WaitForNextTickAsync(_stopp.Token))
+            {
+                if (Klar)
+                {
+                    await InvokeAsync(async () => { await Last(); StateHasChanged(); });
+                }
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task Last()
+    {
+        var id = _sist = Id;
+        if (id is { } x)
+        {
+            await Tjeneste.MarkerLestAsync(x);
+        }
+        var alle = (await Tjeneste.AlleAsync()).Where(t => t.Meldinger.Count > 0).OrderByDescending(t => t.Meldinger[^1].Id).ToList();
+        var valgt = id is { } y ? await Tjeneste.HentAsync(y) : null;
+        if (id == Id)
+        {
+            (_alle, _valgt) = (alle, valgt is { Meldinger.Count: > 0 } ? valgt : null);
+        }
+    }
+
+    private async Task Svar()
+    {
+        if (_valgt is null || _tekst.Trim() == "")
+        {
+            return;
+        }
+        var tekst = _tekst;
+        (_tekst, _svart) = ("", true);
+        await Tjeneste.SvarAsync(_valgt.Id, tekst, BrukerNavn);
+        await Last();
+    }
+
+    public void Dispose()
+    {
+        _stopp.Cancel();
+        _stopp.Dispose();
+    }
+}

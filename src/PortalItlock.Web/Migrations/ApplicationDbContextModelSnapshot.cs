@@ -3003,6 +3003,252 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("DriftsmeldingMedia");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroMelding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Avsender")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("FraKunde")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Lest")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Tekst")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("Tid")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TilbudId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TilbudId");
+
+                    b.ToTable("ElektroMeldinger");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroOppsett", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Beskrivelse")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Forbehold")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ForsteMelding")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GyldigDager")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Melding")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Paslag")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Svartid")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Timekost")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Timepris")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ElektroOppsett");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroPakke", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Innhold")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ElektroPakker");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroProdukt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Beskrivelse")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Materiell")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Timer")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ElektroProdukter");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroTilbud", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AntallApnet")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Beskrivelse")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("EndretDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ErPrivat")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Forbehold")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GyldigDager")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("GyldigTil")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Innhold")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KontaktEpost")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("KontaktId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("KontaktNavn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KundeAdresse")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KundeEpost")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("KundeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("KundeNavn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KundeTelefon")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KundeVisning")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("MedAngrerett")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("MedForbehold")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Melding")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Nummer")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("OpprettetDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Oppstart")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ProsjektId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("SendtDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SendtInnhold")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Signatur")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SignertAv")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SignertDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SistApnet")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("StartForFrist")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("Sum")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Token")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("VisPriser")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KundeId");
+
+                    b.HasIndex("Nummer")
+                        .IsUnique();
+
+                    b.HasIndex("ProsjektId");
+
+                    b.HasIndex("Token")
+                        .IsUnique();
+
+                    b.ToTable("ElektroTilbud");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.FdvVedlegg", b =>
                 {
                     b.Property<int>("Id")
@@ -10307,6 +10553,34 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Driftsmelding");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroMelding", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.ElektroTilbud", "Tilbud")
+                        .WithMany("Meldinger")
+                        .HasForeignKey("TilbudId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Tilbud");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroTilbud", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Kunde", "Kunde")
+                        .WithMany()
+                        .HasForeignKey("KundeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("PortalItlock.Web.Models.Prosjekt", "Prosjekt")
+                        .WithMany()
+                        .HasForeignKey("ProsjektId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Kunde");
+
+                    b.Navigation("Prosjekt");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.FdvVedlegg", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.Prosjekt", "Prosjekt")
@@ -12168,6 +12442,11 @@ namespace PortalItlock.Web.Migrations
             modelBuilder.Entity("PortalItlock.Web.Models.Driftsmelding", b =>
                 {
                     b.Navigation("Media");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.ElektroTilbud", b =>
+                {
+                    b.Navigation("Meldinger");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.Fellesskap", b =>

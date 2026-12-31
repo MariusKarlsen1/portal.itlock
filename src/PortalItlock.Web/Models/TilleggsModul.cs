@@ -24,6 +24,7 @@ public static class TilleggsModuler
     public const string Okonomi = "prosjektokonomi";
     public const string Kassa = "kassa";
     public const string Integrasjon = "integrasjon";
+    public const string Elektro = "elektro";
 
     public sealed record Info(string Nokkel, string Navn, string Beskrivelse);
 
@@ -35,5 +36,6 @@ public static class TilleggsModuler
         new(Kassa, "Kassa", "Salg i butikk med kontantfaktura, kort/kontant, dagsoppgjør, månedsoppgjør og bankavstemming."),
         new(Integrasjon, "Integrasjon mot økonomisystem", "Tripletex eller PowerOffice Go: ferdige ordre og akontoer sendes dit, kunder og varer synkes, og fakturert-status hentes tilbake."),
         new(Ce, "CE og risikovurdering", "CE-sertifisering av automatiske dører, risikovurdering, samsvarserklæring og varsel før CE går ut."),
+        new(Elektro, "Elektro", "Egen modul for elektro: tilbud på minutter, lenke til kunden med tillegg og signering, og meldinger. Brukerne velger modul etter innlogging."),
     ];
 }

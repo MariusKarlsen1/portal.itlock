@@ -189,6 +189,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<PlukklisteLinje> PlukklisteLinjer => Set<PlukklisteLinje>();
     public DbSet<Nokkel> Nokler => Set<Nokkel>();
     public DbSet<NokkelSylinder> NokkelSylindere => Set<NokkelSylinder>();
+    public DbSet<ElektroTilbud> ElektroTilbud => Set<ElektroTilbud>();
+    public DbSet<ElektroMelding> ElektroMeldinger => Set<ElektroMelding>();
+    public DbSet<ElektroProdukt> ElektroProdukter => Set<ElektroProdukt>();
+    public DbSet<ElektroPakke> ElektroPakker => Set<ElektroPakke>();
+    public DbSet<ElektroOppsett> ElektroOppsett => Set<ElektroOppsett>();
     public DbSet<LasplanReserve> LasplanReserver => Set<LasplanReserve>();
     public DbSet<NokkelLasplanReserve> NokkelLasplanReserver => Set<NokkelLasplanReserve>();
     public DbSet<Servicehenvendelse> Servicehenvendelser => Set<Servicehenvendelse>();
@@ -829,6 +834,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         modelBuilder.Entity<DorKomponentLogg>().HasIndex(l => l.DorId);
         modelBuilder.Entity<ServicerundeDor>().HasIndex(d => d.DorId);
         modelBuilder.Entity<ServicePrisRegelVersjon>().HasIndex(v => v.Versjon).IsUnique();
+        modelBuilder.Entity<ElektroTilbud>(e =>
+        {
+            e.HasIndex(t => t.Nummer).IsUnique();
+            e.HasIndex(t => t.Token).IsUnique();
+            e.HasOne(t => t.Kunde).WithMany().HasForeignKey(t => t.KundeId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(t => t.Prosjekt).WithMany().HasForeignKey(t => t.ProsjektId).OnDelete(DeleteBehavior.SetNull);
+            e.HasMany(t => t.Meldinger).WithOne(m => m.Tilbud).HasForeignKey(m => m.TilbudId).OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<Lager>().HasOne(l => l.Prosjekt).WithMany().HasForeignKey(l => l.ProsjektId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<Innkjopsordre>(e =>
         {

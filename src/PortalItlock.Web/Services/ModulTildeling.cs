@@ -10,6 +10,7 @@ namespace PortalItlock.Web.Services;
 public static class ModulTildeling
 {
     public const string KomponentPris = "komponentprismodul";
+    public const string Elektro = "elektro";
     public const string KomponentPrisPolicy = "Modul:komponentprismodul";
 
     public sealed record Tildelbar(string Href, string Tittel, string Beskrivelse);
@@ -17,6 +18,8 @@ public static class ModulTildeling
     public static readonly Tildelbar[] Tildelbare =
     [
         new(KomponentPris, "Komponenter og priser", "Komponentregister, prisimport, leverandører, rabattgrupper og produktgrupper"),
+        // Vises bare når organisasjonen har Elektro (se Brukere.razor).
+        new(Elektro, "Elektro", "Lage, sende og følge opp tilbud i Elektro. Viser priser og fortjeneste"),
     ];
 
     public static HashSet<string> Les(string? tildelte) =>

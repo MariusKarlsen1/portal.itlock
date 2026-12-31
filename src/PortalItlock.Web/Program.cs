@@ -128,6 +128,8 @@ builder.Services.AddScoped<RevisjonPdfService>();
 builder.Services.AddScoped<DorpakkePdfService>();
 builder.Services.AddScoped<LasplanPdfService>();
 builder.Services.AddScoped<LasplanGodkjenningService>();
+builder.Services.AddScoped<ElektroService>();
+builder.Services.AddScoped<ModulValg>();
 builder.Services.AddScoped<ServiceavtaleTilbudPdfService>();
 builder.Services.AddScoped<TripletexOrdreCsvService>();
 builder.Services.AddScoped<PrisimportService>();
@@ -383,6 +385,13 @@ builder.Services.AddRateLimiter(options =>
         Window = TimeSpan.FromMinutes(1),
         QueueLimit = 0
     }));
+    // Kundens side for elektrotilbud: meldinger hentes jevnlig mens samtalen er åpen.
+    options.AddPolicy("kundelenke", http => RateLimitPartition.GetFixedWindowLimiter(KlientIp(http), _ => new FixedWindowRateLimiterOptions
+    {
+        PermitLimit = 60,
+        Window = TimeSpan.FromMinutes(1),
+        QueueLimit = 0
+    }));
     options.AddPolicy("passord-reset", http => RateLimitPartition.GetFixedWindowLimiter(KlientIp(http), _ => new FixedWindowRateLimiterOptions
     {
         PermitLimit = 3,
@@ -525,6 +534,14 @@ using (var seedScope = app.Services.CreateScope())
                     platformDb.TenantModuler.Add(new PortalItlock.Web.Models.TenantModul { TenantId = tenant.Id, Modul = modul, Aktiv = true, AktivertDato = DateTime.Now });
                     platformDb.SaveChanges();
                 }
+            }
+
+            // Elektro er bare for itlock foreløpig. Slås på én gang; blir den slått av i
+            // adminportalen, blir den stående av.
+            if (tenant.ErStandard && !platformDb.TenantModuler.Any(m => m.TenantId == tenant.Id && m.Modul == PortalItlock.Web.Models.TilleggsModuler.Elektro))
+            {
+                platformDb.TenantModuler.Add(new PortalItlock.Web.Models.TenantModul { TenantId = tenant.Id, Modul = PortalItlock.Web.Models.TilleggsModuler.Elektro, Aktiv = true, AktivertDato = DateTime.Now });
+                platformDb.SaveChanges();
             }
 
             // Eieren er skjult i alle organisasjoner (kan logge inn ved behov, men
@@ -678,6 +695,21 @@ app.Use(async (context, next) =>
 
 app.UseAuthorization();
 
+// Første gang på forsiden etter innlogging: velg mellom Lås og beslag og Elektro.
+// Gjelder bare brukere med tilgang til Elektro. Sist valgte modul styrer forsiden etterpå.
+app.Use(async (context, next) =>
+{
+    if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path == "/" && ModulValg.Les(context) != ModulValg.Las
+        && !context.Request.Query.ContainsKey("fullversjon")
+        && context.User.Identity?.IsAuthenticated == true && context.User.FindFirst(TofaktorInnlogging.KravClaim) is null
+        && await context.RequestServices.GetRequiredService<ModulValg>().HarElektroAsync(context.User))
+    {
+        context.Response.Redirect(ModulValg.Les(context) == ModulValg.Elektro ? "/elektro" : "/velg-modul");
+        return;
+    }
+    await next();
+});
+
 // Mobil skal alltid starte på montørforsiden ("/app"), ikke skrivebordets
 // prosjektoversikt på "/". Dette var tidligere en klientside-omdirigering
 // (window.location.replace i App.razor), men det ga et kaldstart-tilfelle
@@ -733,6 +765,7 @@ app.Use(async (context, next) =>
     var path = context.Request.Path.Value ?? "/";
     var erUnntatt = path.StartsWith("/plattform", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/account", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/e/", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/login", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/glemt-passord", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/sett-passord", StringComparison.OrdinalIgnoreCase)
@@ -890,6 +923,7 @@ app.MapPost("/account/login", async (HttpContext http, TenantOppslagService opps
         app.Logger.LogWarning(ex, "Kunne ikke lagre sist innlogget for bruker {BrukerId}", bruker.Id);
     }
 
+    ModulValg.Nullstill(http);
     var claims = new List<Claim>
     {
         new(ClaimTypes.Name, bruker.Navn),
@@ -971,6 +1005,7 @@ app.MapPost("/account/tofaktor", async (HttpContext http, PlatformDbContext plat
         TofaktorInnlogging.Husk(http, vern, tenant.Id, bruker);
     }
 
+    ModulValg.Nullstill(http);
     var claims = new List<Claim>
     {
         new(ClaimTypes.Name, bruker.Navn),
@@ -1103,6 +1138,7 @@ app.MapPost("/account/tilbakestill-passord", async (HttpContext http, PlatformDb
 app.MapPost("/account/logout", async (HttpContext http) =>
 {
     TofaktorInnlogging.FjernVenter(http);
+    ModulValg.Nullstill(http);
     await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.Redirect("/login");
 }).RequireAuthorization();
@@ -1971,6 +2007,92 @@ app.MapPost("/lasplan/g/{token}/godkjenn", async (string token, LasplanGodkjenni
     var feil = await tjeneste.GodkjennFraKundeAsync(token, body.Navn ?? "", body.Firma, body.Signatur ?? "", body.Kryss ?? [], baseUrl);
     return Results.Json(new { ok = feil is null, melding = feil });
 }).AllowAnonymous().RequireRateLimiting("login");
+
+// ---------- Elektro ----------
+// Valget mellom modulene. Bare en forside og en kapsel, så en vanlig lenke holder.
+app.MapGet("/modul/{modul}", async (string modul, string? husk, int? prosjekt, HttpContext http, ModulValg valg) =>
+{
+    if (!await valg.HarElektroAsync(http.User))
+    {
+        return Results.Redirect("/");
+    }
+    var elektro = modul == ModulValg.Elektro;
+    ModulValg.Sett(http, elektro ? ModulValg.Elektro : ModulValg.Las, husk is null ? ModulValg.ErHusket(http) : husk.EndsWith('1'));
+    return Results.Redirect(elektro ? "/elektro" : prosjekt is { } p ? $"/prosjekter/{p}" : "/");
+}).RequireAuthorization();
+
+app.MapGet("/elektro/tilbud/{id:int}/forhandsvis", async (int id, HttpContext http, ModulValg valg, ElektroService tjeneste, ITenantContext tenant) =>
+{
+    if (!await valg.HarElektroAsync(http.User) || await tjeneste.HentAsync(id) is not { } t)
+    {
+        return Results.NotFound();
+    }
+    http.Response.Headers.CacheControl = "no-store";
+    // Signerte tilbud vises slik kunden godtok dem, resten slik de blir hvis de sendes nå.
+    var v = t.Status == ElektroStatus.Signert && ElektroBeregning.LesVisning(t.KundeVisning) is { } sendt ? sendt
+        : ElektroBeregning.TilKunde(t, ElektroBeregning.Les<ElektroInnhold>(t.Innhold)) with { GyldigTil = NorskTid.Idag.AddDays(t.GyldigDager) };
+    return Results.Content(ElektroKundeSide.Side(tenant.Current, t, v, (await tjeneste.OppsettAsync()).Svartid, "", true), "text/html; charset=utf-8");
+}).RequireAuthorization();
+
+app.MapGet("/elektro/tilbud/{id:int}/pdf", async (int id, HttpContext http, ModulValg valg, ElektroService tjeneste, ITenantContext tenant, PdfLogo logo) =>
+    !await valg.HarElektroAsync(http.User) || await tjeneste.HentAsync(id) is not { } t
+        ? Results.NotFound()
+        : Results.File(ElektroPdf.Lag(t, ElektroBeregning.LesVisning(t.KundeVisning) ?? ElektroBeregning.TilKunde(t, ElektroBeregning.Les<ElektroInnhold>(t.Innhold)), tenant.Current, logo), "application/pdf"))
+    .RequireAuthorization();
+
+// Kundens side. Kunden er ikke innlogget - lenken er tilgangen, og organisasjonen ligger i
+// den. Organisasjonen settes før databasen åpnes, derfor hentes tjenesten først etterpå.
+static async Task<(ElektroService Tjeneste, ElektroTilbud Tilbud, ElektroKundeTilbud Visning, Tenant Org, string Token)?> ElektroLenkeAsync(HttpContext http, string nokkel)
+{
+    http.Response.Headers.CacheControl = "no-store";
+    if (ElektroService.LesNokkel(nokkel) is not { } n)
+    {
+        return null;
+    }
+    var platform = http.RequestServices.GetRequiredService<PlatformDbContext>();
+    var org = await platform.Tenants.FirstOrDefaultAsync(t => t.Id == n.TenantId && t.Status == TenantStatus.Aktiv);
+    if (org is null || !await platform.TenantModuler.AnyAsync(m => m.TenantId == org.Id && m.Modul == TilleggsModuler.Elektro && m.Aktiv))
+    {
+        return null;
+    }
+    http.RequestServices.GetRequiredService<ITenantContext>().Bruk(org);
+    var tjeneste = http.RequestServices.GetRequiredService<ElektroService>();
+    return await tjeneste.FinnAsync(n.Token) is { } t && ElektroBeregning.LesVisning(t.KundeVisning) is { } v ? (tjeneste, t, v, org, n.Token) : null;
+}
+static IResult ElektroSvar(string? feil) => Results.Json(new { ok = feil is null, melding = feil });
+const string ElektroBorte = "Lenken er ikke lenger i bruk.";
+
+app.MapGet("/e/{nokkel}", async (string nokkel, HttpContext http) =>
+    Results.Content(await ElektroLenkeAsync(http, nokkel) is { } x
+        ? ElektroKundeSide.Side(x.Org, x.Tilbud, x.Visning, (await x.Tjeneste.OppsettAsync()).Svartid, $"/e/{nokkel}", false)
+        : ElektroKundeSide.Melding("Full Kontroll", "Fant ikke tilbudet", "Lenken er ugyldig eller ikke lenger i bruk. Ta kontakt med den som sendte deg tilbudet."), "text/html; charset=utf-8"))
+    .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapGet("/e/{nokkel}/pdf", async (string nokkel, HttpContext http, PdfLogo logo) =>
+    await ElektroLenkeAsync(http, nokkel) is { } x ? Results.File(ElektroPdf.Lag(x.Tilbud, x.Visning, x.Org, logo), "application/pdf", $"Tilbud {x.Tilbud.Nummer}.pdf") : Results.NotFound())
+    .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapGet("/e/{nokkel}/meldinger", async (string nokkel, HttpContext http) =>
+    await ElektroLenkeAsync(http, nokkel) is { } x ? Results.Json(ElektroKundeSide.Meldinger(x.Tilbud)) : Results.NotFound())
+    .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapPost("/e/{nokkel}/apnet", async (string nokkel, HttpContext http) =>
+{
+    // Teller ikke når en av våre egne ser på siden.
+    if (http.User.Identity?.IsAuthenticated != true && await ElektroLenkeAsync(http, nokkel) is { } x)
+    {
+        await x.Tjeneste.ApnetAsync(x.Token);
+    }
+    return ElektroSvar(null);
+}).AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapPost("/e/{nokkel}/melding", async (string nokkel, ElektroMeldingBody body, HttpContext http) =>
+    ElektroSvar(await ElektroLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.KundeMeldingAsync(x.Token, body.Tekst, $"{http.Request.Scheme}://{http.Request.Host}") : ElektroBorte))
+    .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapPost("/e/{nokkel}/signer", async (string nokkel, ElektroService.Signering body, HttpContext http) =>
+    ElektroSvar(await ElektroLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.SignerAsync(x.Token, body, $"{http.Request.Scheme}://{http.Request.Host}") : ElektroBorte))
+    .AllowAnonymous().RequireRateLimiting("login");
 
 // «Be om demo» på nettsiden (wwwroot/nettside/be-om-demo.html): sendes som
 // e-post til eieren. Svar går rett til den som spurte. Feltet «nettsted» er
@@ -3317,5 +3439,6 @@ sealed class InlineFileResult(byte[] data, string contentType, string filename) 
     }
 }
 
+record ElektroMeldingBody(string? Tekst);
 record LasplanGodkjenningBody(string? Navn, string? Firma, string? Signatur, List<string>? Kryss);
 record DemoForesporselBody(string? Bedrift, string? Navn, string? Epost, string? Telefon, string? Melding, string? Nettsted);

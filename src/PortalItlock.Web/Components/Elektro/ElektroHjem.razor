@@ -1,0 +1,167 @@
+@page "/elektro"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+
+<PageTitle>Elektro</PageTitle>
+
+<div class="el-topp"><h1>Hei, @BrukerNavn.Split(' ')[0]</h1><a class="el-kn p" href="/elektro/nytt"><Icon Name="plus" />Nytt tilbud</a></div>
+@if (!Klar)
+{
+    <p class="el-mut">Henter …</p>
+}
+else if (_oppsett.Timepris <= 0 || _alle.Count == 0)
+{
+    <div class="el-kort el-start">
+        <h2>Kom i gang</h2>
+        <ol>
+            <li class="@(_oppsett.Timepris > 0 ? "ok" : "")"><b>Fyll inn prisene</b><span>Timepris, hva en time koster dere og påslag på materiell.</span><a class="el-kn @(_oppsett.Timepris > 0 ? "" : "p")" href="/elektro/innstillinger">@(_oppsett.Timepris > 0 ? "Endre" : "Fyll inn")</a></li>
+            <li class="@(_harBibliotek ? "ok" : "")"><b>Legg inn produkter og pakker</b><span>Start gjerne med eksemplene, og rett prisene.</span><a class="el-kn" href="/elektro/bibliotek">Åpne biblioteket</a></li>
+            <li><b>Lag det første tilbudet</b><span>Velg kunde, legg til en pakke og send lenken.</span><a class="el-kn" href="/elektro/nytt">Nytt tilbud</a></li>
+        </ol>
+    </div>
+}
+@if (Klar && _alle.Count > 0)
+{
+    var (fra, til) = ElektroOversikt.Periode(_periode, Idag);
+    var utvalg = _alle.Where(Vis).ToList();
+    var sendt = ElektroOversikt.Sendte(utvalg, fra, til);
+    var visSendt = _sendt == "venter" ? sendt.Where(t => t.Status == ElektroStatus.Sendt && !ElektroOversikt.Utlopt(t, Idag)).ToList() : sendt;
+    var signert = ElektroOversikt.Signerte(utvalg, fra, til);
+    var sendtFor = ElektroOversikt.Sendte(utvalg, fra.AddYears(-1), til.AddYears(-1));
+    var signertFor = ElektroOversikt.Signerte(utvalg, fra.AddYears(-1), til.AddYears(-1));
+    var (s1, s2) = (ElektroOversikt.Sum(visSendt), ElektroOversikt.Sum(signert));
+    var andel = ElektroOversikt.Vinnandel(sendt, _vinn == "belop");
+    var folg = ElektroOversikt.TrengerOppfolging(utvalg, NorskTid.Na);
+    var maneder = ElektroOversikt.Maneder(utvalg, fra, til);
+    var belop = _akt == "belop";
+    decimal V(ElektroOversikt.Tall t) => belop ? t.Sum : t.Antall;
+    var topp = Topp(maneder.Select(m => Math.Max(V(m.Sendt), V(m.Signert))).DefaultIfEmpty().Max(), belop);
+
+    <div class="el-filter">
+        <select @bind="_periode" aria-label="Periode"><option value="ar">Periode: Hittil i år</option><option value="tolv">Periode: Siste 12 måneder</option><option value="tre">Periode: Siste 3 måneder</option><option value="mnd">Periode: Denne måneden</option></select>
+        <select @bind="_kontakt" aria-label="Kontaktperson"><option value="">Kontaktperson: Alle</option>@foreach (var k in _alle.Select(t => t.KontaktNavn).Where(n => !string.IsNullOrEmpty(n)).Distinct().Order()) { <option value="@k">Kontaktperson: @k</option> }</select>
+        <select @bind="_type" aria-label="Kundetype"><option value="">Kundetype: Alle</option><option value="p">Kundetype: Privat</option><option value="b">Kundetype: Bedrift</option></select>
+        <select @bind="_sum" aria-label="Tilbudssum"><option value="">Tilbudssum: Alle</option><option value="u">Tilbudssum: Under 25 000 kr</option><option value="m">Tilbudssum: 25 000 til 100 000 kr</option><option value="o">Tilbudssum: Over 100 000 kr</option></select>
+    </div>
+    <div class="el-hjem">
+        <div class="el-kort el-tall"><div>Sendt<select class="mini" @bind="_sendt" aria-label="Sendt"><option value="alle">Alle</option><option value="venter">Venter svar</option></select></div><b>@Kr(s1.Sum) <small>@s1.Antall tilbud</small></b>@Endring(s1.Sum, _sendt == "alle" ? sendtFor.Sum(t => t.Sum) : null)</div>
+        <div class="el-kort el-tall"><div>Signert</div><b>@Kr(s2.Sum) <small>@s2.Antall tilbud</small></b>@Endring(s2.Sum, signertFor.Sum(t => t.Sum))</div>
+        <div class="el-kort el-tall"><div>Vinnprosent<select class="mini" @bind="_vinn" aria-label="Vinnprosent"><option value="antall">Antall</option><option value="belop">Beløp</option></select></div><b>@((andel * 100).ToString("0")) % <small>@sendt.Count(t => t.Status == ElektroStatus.Signert) av @sendt.Count sendte</small></b><span class="el-mut">Av tilbud sendt i perioden</span></div>
+
+        <div class="el-kort b2">
+            <div class="el-kh"><span class="el-leg">Aktivitet<span><i></i>Sendt</span><span><i class="s"></i>Signert</span></span><select class="mini" @bind="_akt" aria-label="Aktivitet"><option value="belop">Beløp</option><option value="antall">Antall</option></select></div>
+            <div class="el-graf">
+                <div class="akse"><span>@Tall(topp)</span><span>@Tall(topp / 2)</span><span>0</span></div>
+                <div class="stolper" style="grid-template-columns:repeat(@maneder.Count,1fr)">
+                    @foreach (var m in maneder)
+                    {
+                        <div tabindex="0"><i style="height:@Pst(V(m.Sendt), topp)"></i><i class="s" style="height:@Pst(V(m.Signert), topp)"></i>
+                            <span class="tips"><b>@m.Start.ToString("MMMM yyyy", Nb)</b>Sendt: @m.Sendt.Antall · @Kr(m.Sendt.Sum)<br />Signert: @m.Signert.Antall · @Kr(m.Signert.Sum)</span></div>
+                    }
+                </div>
+                <div class="mnd" style="grid-template-columns:repeat(@maneder.Count,1fr)">@foreach (var m in maneder) { <span>@m.Start.ToString("MMM", Nb).TrimEnd('.')</span> }</div>
+            </div>
+        </div>
+        <div class="el-kort">
+            <div class="el-kh">Trenger oppfølging<span class="el-mut">@folg.Count</span></div>
+            @foreach (var f in _alleFolg ? folg : folg.Take(4))
+            {
+                <div class="el-rad"><a class="dekk" href="/elektro/tilbud/@f.Tilbud.Id"><b>@Navn(f.Tilbud)</b><small>@f.Tekst</small></a><button type="button" class="el-kn s" disabled="@_opptatt" @onclick="@(() => Gjor(f))">@f.Knapp</button></div>
+            }
+            @if (folg.Count == 0) { <p class="el-tom">Alt er i orden</p> }
+            @if (folg.Count > 4) { <button type="button" class="el-mer" @onclick="@(() => _alleFolg = !_alleFolg)">@(_alleFolg ? "Vis færre" : $"Vis alle {folg.Count}")</button> }
+        </div>
+        <div class="el-kort b2">
+            @{ var meldinger = utvalg.Where(t => t.Meldinger.Any(m => m.FraKunde) && (_meld == "alle" || ElektroOversikt.HarUlest(t))).OrderByDescending(t => t.Meldinger[^1].Id).Take(5).ToList(); }
+            <div class="el-kh">Siste meldinger<select class="mini" @bind="_meld" aria-label="Meldinger"><option value="alle">Alle</option><option value="ulest">Uleste</option></select></div>
+            @foreach (var t in meldinger)
+            {
+                <a class="el-rad" href="/elektro/meldinger/@t.Id"><span class="el-av">@Initialer(t.KundeNavn)</span><span class="dekk"><b>@t.KundeNavn</b><small class="kutt">@(t.Meldinger[^1].FraKunde ? "" : "Du: ")@t.Meldinger[^1].Tekst</small></span>@if (ElektroOversikt.HarUlest(t)) { <span class="el-pille apnet">Ny</span> }<Icon Name="chevron-right" /></a>
+            }
+            @if (meldinger.Count == 0) { <p class="el-tom">Ingen meldinger</p> }
+        </div>
+        <div class="el-kort">
+            <div class="el-kh">Sist signert</div>
+            @foreach (var t in signert.OrderByDescending(t => t.SignertDato).Take(5))
+            {
+                <a class="el-rad" href="/elektro/tilbud/@t.Id"><span class="dekk"><b>@t.KundeNavn</b><small>@t.SignertDato?.ToString("dd.MM.yyyy") · @Navn(t)</small></span><b class="tall">@Kr(t.Sum)</b></a>
+            }
+            @if (signert.Count == 0) { <p class="el-tom">Ingen signerte i perioden</p> }
+        </div>
+    </div>
+}
+@if (_lenke is not null) { <ElektroLenke Tilbud="_lenke" Lukk="@(() => _lenke = null)" /> }
+
+@code {
+    private static readonly CultureInfo Nb = CultureInfo.GetCultureInfo("nb-NO");
+    private List<ElektroTilbud> _alle = [];
+    private ElektroOppsett _oppsett = new();
+    private ElektroTilbud? _lenke;
+    private bool _alleFolg, _opptatt, _harBibliotek;
+    private string _periode = "ar", _kontakt = "", _type = "", _sum = "", _sendt = "alle", _vinn = "antall", _akt = "belop", _meld = "alle";
+
+    private static DateTime Idag => NorskTid.Idag;
+
+    protected override async Task HentAsync()
+    {
+        _oppsett = await Tjeneste.OppsettAsync();
+        _alle = await Tjeneste.AlleAsync();
+        _harBibliotek = _alle.Count > 0 || (await Tjeneste.ProdukterAsync()).Count > 0;
+    }
+
+    private bool Vis(ElektroTilbud t) => (_kontakt == "" || t.KontaktNavn == _kontakt) && (_type == "" || t.ErPrivat == (_type == "p"))
+        && _sum switch { "u" => t.Sum < 25_000, "m" => t.Sum is >= 25_000 and <= 100_000, "o" => t.Sum > 100_000, _ => true };
+
+    private static string Navn(ElektroTilbud t) => string.IsNullOrWhiteSpace(t.Navn) ? $"Tilbud {t.Nummer}" : t.Navn;
+    private static string Pst(decimal v, decimal topp) => FormattableString.Invariant($"{(topp == 0 ? 0 : v / topp * 100):0.#}%");
+    private static string Tall(decimal d) => d.ToString("#,##0.#", Nb);
+
+    // Øverste tall på aksen: nærmeste runde tall over det største.
+    private static decimal Topp(decimal maks, bool belop)
+    {
+        if (maks <= 0)
+        {
+            return belop ? 10_000 : 4;
+        }
+        var trinn = (decimal)Math.Pow(10, Math.Floor(Math.Log10((double)maks)));
+        return Math.Max(belop ? 100 : 2, new[] { 1, 2, 4, 6, 8, 10 }.Select(x => x * trinn).First(x => x >= maks));
+    }
+
+    private static RenderFragment Endring(decimal na, decimal? for_) => for_ is null ? @<span class="el-mut">Venter på svar fra kunden</span>
+        : for_ == 0 ? @<span class="el-mut">Ingen tall fra i fjor</span>
+        : @<span class="@(na >= for_ ? "opp" : "ned")">@((na >= for_ ? "+" : "−") + Math.Abs((na - for_.Value) / for_.Value * 100).ToString("0")) % fra i fjor</span>;
+
+    private async Task Gjor(ElektroOversikt.Oppfolging f)
+    {
+        _opptatt = true;
+        try
+        {
+            switch (f.Handling)
+            {
+                case ElektroOversikt.Handling.Svar or ElektroOversikt.Handling.Meld:
+                    Nav.NavigateTo($"/elektro/meldinger/{f.Tilbud.Id}");
+                    break;
+                case ElektroOversikt.Handling.Prosjekt:
+                    await Tjeneste.OpprettProsjektAsync(f.Tilbud.Id);
+                    _alle = await Tjeneste.AlleAsync();
+                    break;
+                case ElektroOversikt.Handling.Forleng:
+                    await Tjeneste.ForlengAsync(f.Tilbud.Id);
+                    _alle = await Tjeneste.AlleAsync();
+                    break;
+                case ElektroOversikt.Handling.SendLenke:
+                    _lenke = await Tjeneste.HentAsync(f.Tilbud.Id);
+                    break;
+                default:
+                    Nav.NavigateTo($"/elektro/tilbud/{f.Tilbud.Id}");
+                    break;
+            }
+        }
+        finally
+        {
+            _opptatt = false;
+        }
+    }
+}

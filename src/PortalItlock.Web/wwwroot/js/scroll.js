@@ -55,3 +55,11 @@ document.addEventListener('keydown', function (e) {
         lukkUtenfor();
     }
 });
+
+// Hopper til en del på tilbudet i Elektro.
+window.scrollTilId = function (id) {
+    requestAnimationFrame(function () {
+        const e = document.getElementById(id);
+        if (e) { e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    });
+};

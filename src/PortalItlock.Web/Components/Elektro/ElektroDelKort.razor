@@ -1,0 +1,117 @@
+@* Én del, ett rom eller ett tillegg på tilbudet, med linjer og rom inni. *@
+<div class="el-kort el-del @(Apen ? "apen" : "")" id="del-@Del.Id">
+    <div class="hode">
+        <button type="button" class="vis" aria-expanded="@(Apen ? "true" : "false")" aria-label="@($"Vis {Del.Navn}")" @onclick="Veksle"><Icon Name="chevron-right" /></button>
+        @if (Laast) { <b class="dekk">@Del.Navn</b> }
+        else { <input class="navn" value="@Del.Navn" maxlength="120" aria-label="Navn på delen" @onchange="@(e => { var n = e.Value?.ToString()?.Trim(); if (!string.IsNullOrEmpty(n)) Del.Navn = n; return Endret.InvokeAsync(); })" /> }
+        @if (ErTillegg) { <span class="el-pille sendt">Tillegg</span> }
+        <b class="tall">@Kr(Sum(Innhold, Del))</b>
+        @if (!Laast)
+        {
+            <span class="knapper">
+                <button type="button" class="el-kn ik" title="Flytt opp" aria-label="Flytt opp" disabled="@(Nr == 0)" @onclick="@(() => Flytt(-1))"><Icon Name="arrow-up" /></button>
+                <button type="button" class="el-kn ik" title="Flytt ned" aria-label="Flytt ned" disabled="@(Nr == Liste.Count - 1)" @onclick="@(() => Flytt(1))"><Icon Name="arrow-down" /></button>
+                <button type="button" class="el-kn ik" title="Lag kopi" aria-label="Lag kopi" @onclick="Kopier"><Icon Name="copy" /></button>
+                <button type="button" class="el-kn ik" title="Fjern" aria-label="Fjern" @onclick="Fjern"><Icon Name="trash" /></button>
+            </span>
+        }
+    </div>
+    @if (Apen)
+    {
+        <div class="inni">
+            @foreach (var r in Del.Rom)
+            {
+                <ElektroDelKort @key="r.Id" Del="r" Liste="Del.Rom" Innhold="Innhold" Laast="Laast" Apne="Apne" UnderDel="true" Endret="Endret" Produkt="Produkt" Rom="Rom" Linje="Linje" Fjernet="Fjernet" />
+            }
+            @foreach (var l in Del.Linjer)
+            {
+                <div class="linje" @key="l.Id">
+                    <button type="button" class="n" disabled="@Laast" @onclick="@(() => Linje.InvokeAsync(l))"><b>@l.Navn</b><small>@Kr(l.Materiell) materiell · @ElektroSide.VisTall(l.Timer) t per stk@(l.Valgt ? " · valgt av kunden" : "")</small></button>
+                    @if (Laast) { <span>@ElektroSide.VisTall(l.Antall) stk</span> }
+                    else
+                    {
+                        <span class="el-antall"><button type="button" aria-label="Færre" disabled="@(l.Antall <= 1)" @onclick="@(() => Antall(l, l.Antall - 1))">−</button><input value="@ElektroSide.VisTall(l.Antall)" inputmode="decimal" aria-label="@($"Antall {l.Navn}")" @onchange="@(e => Antall(l, ElektroSide.LesTall(e.Value) ?? l.Antall))" /><button type="button" aria-label="Flere" @onclick="@(() => Antall(l, l.Antall + 1))">+</button></span>
+                    }
+                    <b class="tall">@Kr(Pris(Innhold, l))</b>
+                    @if (!Laast) { <button type="button" class="el-kn ik" title="Fjern" aria-label="@($"Fjern {l.Navn}")" @onclick="@(() => FjernLinje(l))"><Icon Name="x" /></button> }
+                </div>
+            }
+            @if (!Laast)
+            {
+                <div class="nytt"><button type="button" class="el-kn m s" @onclick="@(() => Produkt.InvokeAsync(Del))"><Icon Name="plus" />Produkt</button>@if (!UnderDel && !ErTillegg) { <button type="button" class="el-kn m s" @onclick="@(() => Rom.InvokeAsync(Del))"><Icon Name="plus" />Rom</button> }</div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ElektroDel Del { get; set; } = null!;
+    [Parameter, EditorRequired] public List<ElektroDel> Liste { get; set; } = null!;
+    [Parameter, EditorRequired] public ElektroInnhold Innhold { get; set; } = null!;
+    [Parameter, EditorRequired] public HashSet<string> Apne { get; set; } = null!;
+    [Parameter] public bool Laast { get; set; }
+    [Parameter] public bool UnderDel { get; set; }
+    [Parameter] public bool ErTillegg { get; set; }
+    [Parameter] public EventCallback Endret { get; set; }
+    [Parameter] public EventCallback<ElektroDel> Produkt { get; set; }
+    [Parameter] public EventCallback<ElektroDel> Rom { get; set; }
+    [Parameter] public EventCallback<ElektroLinje> Linje { get; set; }
+    // Det som ble fjernet, og hvordan det legges tilbake.
+    [Parameter] public EventCallback<(string Navn, Action Angre)> Fjernet { get; set; }
+
+    private bool Apen => Apne.Contains(Del.Id);
+    private int Nr => Liste.IndexOf(Del);
+
+    private void Veksle()
+    {
+        if (!Apne.Remove(Del.Id))
+        {
+            Apne.Add(Del.Id);
+        }
+    }
+
+    private Task Flytt(int d)
+    {
+        var (fra, til) = (Nr, Nr + d);
+        if (fra < 0 || til < 0 || til >= Liste.Count)
+        {
+            return Task.CompletedTask;
+        }
+        (Liste[fra], Liste[til]) = (Liste[til], Liste[fra]);
+        return Endret.InvokeAsync();
+    }
+
+    private Task Kopier()
+    {
+        var k = ElektroBeregning.Kopi(Del);
+        k.Navn += " kopi";
+        Liste.Insert(Nr + 1, k);
+        return Endret.InvokeAsync();
+    }
+
+    private async Task Fjern()
+    {
+        var (liste, del, nr) = (Liste, Del, Nr);
+        if (nr >= 0)
+        {
+            liste.RemoveAt(nr);
+            await Fjernet.InvokeAsync((del.Navn, () => liste.Insert(Math.Min(nr, liste.Count), del)));
+        }
+    }
+
+    private async Task FjernLinje(ElektroLinje l)
+    {
+        var (liste, nr) = (Del.Linjer, Del.Linjer.IndexOf(l));
+        if (nr >= 0)
+        {
+            liste.RemoveAt(nr);
+            await Fjernet.InvokeAsync((l.Navn, () => liste.Insert(Math.Min(nr, liste.Count), l)));
+        }
+    }
+
+    private Task Antall(ElektroLinje l, decimal antall)
+    {
+        l.Antall = antall > 0 ? Math.Min(antall, 99_999) : l.Antall;
+        return Endret.InvokeAsync();
+    }
+}

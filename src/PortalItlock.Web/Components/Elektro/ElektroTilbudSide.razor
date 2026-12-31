@@ -1,0 +1,422 @@
+@page "/elektro/tilbud/{Id:int}"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+@inject IJSRuntime JS
+
+<PageTitle>@(_t?.Navn is { Length: > 0 } n ? n : "Tilbud")</PageTitle>
+
+@if (!Klar) { <p class="el-mut">Henter …</p> }
+else if (_t is null) { <div class="el-kort"><p class="el-tom">Fant ikke tilbudet. <a href="/elektro/tilbud">Alle tilbud</a></p></div> }
+else
+{
+    var (status, klasse) = ElektroOversikt.Status(_t, NorskTid.Idag);
+    var linjer = Medregnet(_i).ToList();
+    var (pris, kost) = (Total(_i), TotalKost(_i));
+    var tomt = _i.Deler.Count == 0 && _i.Tillegg.Count == 0;
+    <div class="el-topp liten">
+        <span class="el-pille @klasse">@status</span><span class="el-mut">@_t.Nummer · @_t.KundeNavn@(_t.GyldigTil is { } g && _t.Status == ElektroStatus.Sendt ? $" · gyldig til {g:dd.MM.yyyy}" : "")</span><i class="luft"></i>
+        <a class="el-kn" href="/elektro/tilbud/@_t.Id/forhandsvis" target="_blank"><Icon Name="eye" />Forhåndsvis</a>
+        <a class="el-kn" href="/elektro/tilbud/@_t.Id/pdf" target="_blank"><Icon Name="download" />PDF</a>
+        @if (_t.Status != ElektroStatus.Kladd) { <a class="el-kn" href="/elektro/meldinger/@_t.Id"><Icon Name="melding" />Meldinger</a> }
+        <details class="el-flere"><summary class="el-kn ik" aria-label="Flere valg"><Icon Name="more-horizontal" /></summary><div>
+            @if (_t.Status == ElektroStatus.Sendt) { <button type="button" @onclick="@(() => _vindu = "lenke")">Vis lenken til kunden</button><button type="button" @onclick="@(() => _vindu = "trekk")">Trekk tilbake tilbudet</button> }
+            <button type="button" @onclick="KopierTilbud">Lag kopi av tilbudet</button>
+            @if (!tomt) { <button type="button" @onclick="@(() => (_vindu, _navn) = ("lagrepakke", _t.Navn))">Lagre som pakke</button> }
+            @if (_t.Status == ElektroStatus.Kladd && _t.SendtDato is null) { <button type="button" class="rod" @onclick="@(() => _vindu = "slett")">Slett kladden</button> }
+        </div></details>
+        @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(() => (_vindu, _feil) = ("send", null))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send til kunde" : "Send på nytt")</button> }
+        else if (_t.ProsjektId is { } p) { <a class="el-kn p" href="/modul/las?prosjekt=@p" data-enhance-nav="false"><Icon Name="folder" />Åpne prosjektet</a> }
+        else { <button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Prosjekt"><Icon Name="folder" />Opprett prosjekt</button> }
+    </div>
+    <input class="el-tittel" readonly="@Laast" maxlength="150" aria-label="Navn på tilbudet" placeholder="Gi tilbudet et navn" value="@_t.Navn" @onchange="@(e => { _t.Navn = e.Value?.ToString()?.Trim() ?? ""; return Lagre(); })" />
+
+    @if (Laast) { <p class="el-stripe ok">Signert av @_t.SignertAv @_t.SignertDato?.ToString("dd.MM.yyyy"). Ønsket oppstart: @_t.Oppstart. Tilbudet er låst.</p> }
+    else if (_t.Status == ElektroStatus.Sendt && _t.Innhold != _t.SendtInnhold) { <p class="el-stripe gul">Du har endret tilbudet etter at det ble sendt. Kunden ser fortsatt det gamle til du sender på nytt.</p> }
+
+    <div class="el-kort el-sum">
+        <div><b>Tilbud</b><p><span>Pris</span><span>@Kr(pris)</span></p><p><span>Kostnad</span><span>@Kr(kost)</span></p></div>
+        <div><b>Margin</b><p><span>Dekningsgrad</span><span>@((pris > 0 ? (pris - kost) / pris * 100 : 0).ToString("0")) %</span></p><p><span>Fortjeneste</span><span>@Kr(pris - kost)</span></p></div>
+        <div><b>Materiell</b><p><span>Kostpris</span><span>@Kr(linjer.Sum(l => l.Antall * l.Materiell))</span></p><p><span>Påslag %</span>@Tallfelt(_i.Paslag, "Påslag i prosent", v => _i.Paslag = Math.Min(v, 1000))</p></div>
+        <div><b>Arbeid</b><p><span>Timer</span><span>@VisTall(linjer.Sum(l => l.Antall * l.Timer))</span></p><p><span>Timepris</span>@Tallfelt(_i.Timepris, "Timepris", v => _i.Timepris = v)</p></div>
+        <div><b>Rabatt</b><p><span>Rabatt %</span>@Tallfelt(_i.Rabatt, "Rabatt i prosent", v => _i.Rabatt = Math.Min(v, 100))</p><p><span>Inkl. mva</span><span>@Kr(pris * (1 + Mva))</span></p></div>
+    </div>
+
+    @if (tomt)
+    {
+        <div class="el-kort el-tom stor"><h2>Tilbudet er tomt</h2><p>Start med en ferdig pakke, eller bygg det opp selv.</p><button type="button" class="el-kn p" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button> <button type="button" class="el-kn" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button></div>
+    }
+    else
+    {
+        @if (!Laast)
+        {
+            <div class="el-topp liten"><button type="button" class="el-kn m" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button><button type="button" class="el-kn m" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button><button type="button" class="el-kn m" @onclick="@(() => NyDel("tillegg"))"><Icon Name="plus" />Legg til tillegg</button></div>
+        }
+        <div class="el-bygg">
+            <div class="el-kort tre">
+                <div class="el-kh">Innhold</div>
+                @foreach (var d in _i.Deler)
+                {
+                    <button type="button" @key="d.Id" @onclick="@(() => Hopp(d))"><b>@d.Navn</b></button>
+                    @foreach (var r in d.Rom) { <button type="button" class="u" @key="r.Id" @onclick="@(() => Hopp(r, d))">@r.Navn<span>@Kr(Sum(_i, r))</span></button> }
+                }
+                @foreach (var d in _i.Tillegg) { <button type="button" @key="d.Id" @onclick="@(() => Hopp(d))">@d.Navn<span>Tillegg</span></button> }
+            </div>
+            <div class="deler">
+                @foreach (var d in _i.Deler) { <ElektroDelKort @key="d.Id" Del="d" Liste="_i.Deler" Innhold="_i" Laast="Laast" Apne="_apne" Endret="Lagre" Produkt="VelgProdukt" Rom="@(x => NyDel("rom", x))" Linje="VisLinje" Fjernet="VedFjernet" /> }
+                @if (_i.Tillegg.Count > 0)
+                {
+                    <h2>Tillegg kunden kan velge</h2>
+                    @foreach (var d in _i.Tillegg) { <ElektroDelKort @key="d.Id" Del="d" Liste="_i.Tillegg" Innhold="_i" Laast="Laast" Apne="_apne" ErTillegg="true" Endret="Lagre" Produkt="VelgProdukt" Linje="VisLinje" Fjernet="VedFjernet" /> }
+                }
+            </div>
+        </div>
+    }
+
+    @if (_angre is not null) { <div class="el-angre" role="status">@_fjernet er fjernet <button type="button" @onclick="Angre">Angre</button><button type="button" aria-label="Lukk" @onclick="@(() => _angre = null)">×</button></div> }
+
+    @switch (_vindu)
+    {
+        case "pakke":
+            <ElektroVindu Tittel="Legg til pakke" Lukk="Lukk">
+                @foreach (var x in _pakker)
+                {
+                    var i = MedDagensPriser(x, _produkter);
+                    (i.Timepris, i.Timekost, i.Paslag) = (_i.Timepris, _i.Timekost, _i.Paslag);
+                    <button type="button" class="el-rad" @onclick="@(() => BrukPakke(x))"><span class="dekk"><b>@x.Navn</b><small>@string.Join(", ", i.Deler.Select(d => d.Navn))@(i.Tillegg.Count > 0 ? " + tillegg" : "")</small></span><b class="tall">@Kr(Total(i))</b></button>
+                }
+                @if (_pakker.Count == 0) { <p class="el-tom">Ingen pakker ennå. <a href="/elektro/bibliotek">Legg inn i biblioteket</a></p> }
+            </ElektroVindu>
+            break;
+        case "del":
+        case "rom":
+        case "tillegg":
+            <ElektroVindu Tittel="@(_vindu == "del" ? "Ny del" : _vindu == "rom" ? "Nytt rom" : "Nytt tillegg")" Lukk="Lukk">
+                <ChildContent><form id="nydel" @onsubmit="LeggTilDel"><label class="el-felt">Navn<input class="el-inp" @ref="_felt" maxlength="120" @bind="_navn" @bind:event="oninput" placeholder="@(_vindu == "del" ? "F.eks. 1. etasje" : _vindu == "rom" ? "F.eks. Bad" : "F.eks. Elbillader")" /></label></form>@if (_vindu == "tillegg") { <p class="el-mut">Kunden kan krysse av hvert produkt i et tillegg, og summen endres med en gang.</p> }</ChildContent>
+                <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="submit" form="nydel" class="el-kn p" disabled="@string.IsNullOrWhiteSpace(_navn)">Legg til</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "produkt":
+            var treff = _produkter.Where(x => _sok.Trim().Split(' ').All(o => $"{x.Navn} {x.Beskrivelse} {x.Materiell}".Contains(o, StringComparison.CurrentCultureIgnoreCase))).ToList();
+            <ElektroVindu Tittel="@($"Legg til i {_mal?.Navn}")" Lukk="Lukk">
+                <ChildContent>
+                    <input class="el-inp" type="search" @ref="_felt" placeholder="Søk navn, innhold eller varenummer" aria-label="Søk" @bind="_sok" @bind:event="oninput" @bind:after="SokVarer" />
+                    @if (treff.Count > 0) { <p class="el-gruppe">Produkter med arbeid</p> }
+                    @foreach (var x in treff.Take(60))
+                    {
+                        var l = FraProdukt(x);
+                        <button type="button" class="el-rad" @key="x.Id" @onclick="@(() => LeggTil(l))"><span class="dekk"><b>@x.Navn</b><small>@VisTall(x.Timer) t · @Kr(l.Materiell) materiell</small></span><b class="tall">@Kr(Pris(_i, l))</b></button>
+                    }
+                    @if (_varer.Count > 0)
+                    {
+                        <p class="el-gruppe">Varer fra komponentregisteret, uten arbeid</p>
+                        @foreach (var v in _varer)
+                        {
+                            var l = new ElektroLinje { Navn = v.Navn, Beskrivelse = v.Varenr, Materiell = v.Kost };
+                            <button type="button" class="el-rad" @onclick="@(() => LeggTil(l))"><span class="dekk"><b>@v.Navn</b><small>@v.Varenr@(v.Kost == 0 ? " · mangler kostpris" : "")</small></span><b class="tall">@Kr(Pris(_i, l))</b></button>
+                        }
+                    }
+                    @if (treff.Count == 0 && _varer.Count == 0) { <p class="el-tom">Ingen treff</p> }
+                </ChildContent>
+                <Knapper><span class="el-mut luft">@_lagtTil</span><button type="button" class="el-kn" @onclick="@(() => { var l = new ElektroLinje { Navn = _sok.Trim() }; _nyLinje = true; VisLinje(l); })">Egen linje</button><button type="button" class="el-kn p" @onclick="Lukk">Ferdig</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "linje" when _linje is not null:
+            <ElektroVindu Tittel="@(_nyLinje ? "Egen linje" : "Endre linjen")" Lukk="Lukk">
+                <ChildContent>
+                    <label class="el-felt">Navn<input class="el-inp" maxlength="200" @bind="_linje.Navn" @bind:event="oninput" /></label>
+                    <label class="el-felt">Tekst til kunden<input class="el-inp" maxlength="500" @bind="_linje.Beskrivelse" /></label>
+                    <div class="el-to"><label class="el-felt">Materiell, kostpris per stk<input class="el-inp" inputmode="decimal" value="@VisTall(_linje.Materiell)" @onchange="@(e => _linje.Materiell = LesTall(e.Value) ?? _linje.Materiell)" /></label><label class="el-felt">Timer per stk<input class="el-inp" inputmode="decimal" value="@VisTall(_linje.Timer)" @onchange="@(e => _linje.Timer = LesTall(e.Value) ?? _linje.Timer)" /></label></div>
+                    <p>Pris til kunden: <b>@Kr(Pris(_i, _linje))</b> eks. mva for @VisTall(_linje.Antall) stk</p>
+                    <p class="el-mut">Endringen gjelder bare dette tilbudet.</p>
+                </ChildContent>
+                <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn p" disabled="@string.IsNullOrWhiteSpace(_linje.Navn)" @onclick="LagreLinje">Lagre</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "send":
+            <ElektroVindu Tittel="@($"Send til {_t.KundeNavn}")" Side="true" Lukk="LukkSend">
+                <ChildContent>
+                    <details open><summary>Levering</summary><div>
+                        <label class="el-felt">E-post<input class="el-inp" type="email" @bind="_t.KundeEpost" /></label>
+                        <label class="el-felt">Telefon<input class="el-inp" type="tel" @bind="_t.KundeTelefon" /></label>
+                        <label class="el-felt">Gyldig i<select class="el-inp" @bind="_t.GyldigDager">@foreach (var d in new[] { 14, 30, 60, 90 }.Append(_t.GyldigDager).Distinct().Order()) { <option value="@d">@d dager</option> }</select></label>
+                    </div></details>
+                    <details open><summary>Melding til kunden</summary><div><textarea class="el-inp" rows="5" aria-label="Melding til kunden" maxlength="2000" @bind="_t.Melding"></textarea><p class="el-mut">Lenken til tilbudet blir lagt inn automatisk.</p></div></details>
+                    <details open><summary>Hva kunden ser</summary><div>
+                        <label class="el-valg"><input type="checkbox" @bind="_t.VisPriser" /><span>Vis pris per del og produkt</span></label>
+                        <label class="el-valg"><input type="checkbox" @bind="_t.MedForbehold" /><span>Ta med forbehold</span></label>
+                        <label class="el-valg"><input type="checkbox" @bind="_t.ErPrivat" /><span>Privatkunde<small>Prisene vises inkl. mva</small></span></label>
+                        @if (_t.ErPrivat) { <label class="el-valg"><input type="checkbox" @bind="_t.MedAngrerett" /><span>Ta med angrerett<small>Angreskjemaet legges bakerst i PDF-en</small></span></label> }
+                    </div></details>
+                    <details><summary>Beskrivelse i tilbudet</summary><div><textarea class="el-inp" rows="5" aria-label="Beskrivelse" maxlength="5000" @bind="_t.Beskrivelse"></textarea></div></details>
+                    <details><summary>Forbehold</summary><div><textarea class="el-inp" rows="5" aria-label="Forbehold" maxlength="5000" @bind="_t.Forbehold"></textarea><p class="el-mut">Ett forbehold per linje.</p></div></details>
+                    @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+                </ChildContent>
+                <Knapper><b class="luft">@Kr(pris) <span class="el-mut">eks. mva</span></b><button type="button" class="el-kn" @onclick="Forhandsvis">Forhåndsvis</button><button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Send"><Icon Name="send" />Lag lenke</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "lenke":
+            <ElektroLenke Tilbud="_t" Tittel="@(_nettopp ? "Tilbudet er klart for kunden" : "Lenken til kunden")" Lukk="@(() => { _nettopp = false; Lukk(); })" />
+            break;
+        case "lagrepakke":
+            <ElektroVindu Tittel="Lagre som pakke" Lukk="Lukk">
+                <ChildContent><label class="el-felt">Navn på pakken<input class="el-inp" maxlength="120" @bind="_navn" @bind:event="oninput" /></label><p class="el-mut">Pakken får alle delene og tilleggene, og ligger i biblioteket. Produktene får dagens pris hver gang pakken brukes.</p></ChildContent>
+                <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn p" disabled="@string.IsNullOrWhiteSpace(_navn)" @onclick="@(async () => { await Tjeneste.LagrePakkeAsync(_navn, _i); Lukk(); })">Lagre pakken</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "trekk":
+            <ElektroVindu Tittel="Trekke tilbake tilbudet?" Lukk="Lukk">
+                <ChildContent><p>Lenken slutter å virke for kunden, og tilbudet blir en kladd igjen. Sender du det på nytt, får kunden en ny lenke.</p></ChildContent>
+                <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn p" @onclick="@(async () => { await Tjeneste.TrekkTilbakeAsync(_t.Id); Lukk(); await Last(); })">Trekk tilbake</button></Knapper>
+            </ElektroVindu>
+            break;
+        case "slett":
+            <ElektroVindu Tittel="Slette kladden?" Lukk="Lukk">
+                <ChildContent><p>«@(_t.Navn == "" ? $"Tilbud {_t.Nummer}" : _t.Navn)» blir borte for godt.</p></ChildContent>
+                <Knapper><button type="button" class="el-kn" @onclick="Lukk">Avbryt</button><button type="button" class="el-kn rod" @onclick="Slett">Slett</button></Knapper>
+            </ElektroVindu>
+            break;
+    }
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private ElektroTilbud? _t;
+    private ElektroInnhold _i = new();
+    private List<ElektroProdukt> _produkter = [];
+    private List<ElektroPakke> _pakker = [];
+    private List<ElektroMateriell> _varer = [];
+    private readonly HashSet<string> _apne = [];
+    private string? _vindu, _feil, _fjernet, _lagtTil;
+    private string _navn = "", _sok = "";
+    private ElektroDel? _mal;
+    private ElektroLinje? _linje, _original;
+    private bool _nyLinje, _opptatt, _nettopp;
+    private Action? _angre;
+    private ElementReference _felt;
+    private string? _fokusVindu;
+
+    private bool Laast => _t?.Status == ElektroStatus.Signert;
+
+    protected override async Task HentAsync()
+    {
+        await Last();
+        _produkter = await Tjeneste.ProdukterAsync();
+        _pakker = await Tjeneste.PakkerAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Klar && _t?.Id != Id)
+        {
+            _apne.Clear();
+            await Last();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool forste)
+    {
+        if (_vindu != _fokusVindu)
+        {
+            _fokusVindu = _vindu;
+            if (_vindu is "produkt" or "del" or "rom" or "tillegg")
+            {
+                await _felt.FocusAsync();
+            }
+        }
+    }
+
+    private async Task Last()
+    {
+        _t = await Tjeneste.HentAsync(Id);
+        _i = Les<ElektroInnhold>(_t?.Innhold);
+        if (_apne.Count == 0)
+        {
+            _apne.UnionWith(_i.Deler.Select(d => d.Id));
+        }
+    }
+
+    private async Task Lagre()
+    {
+        if (_t is null || Laast)
+        {
+            return;
+        }
+        if (!await Tjeneste.LagreAsync(_t, _i))
+        {
+            // Kunden signerte mens siden sto åpen.
+            _vindu = null;
+            await Last();
+        }
+    }
+
+    private void Lukk() => (_vindu, _feil, _linje, _original, _nyLinje, _lagtTil) = (null, null, null, null, false, null);
+
+    private RenderFragment Tallfelt(decimal verdi, string navn, Action<decimal> sett) => Laast
+        ? @<span>@VisTall(verdi)</span>
+        : @<input value="@VisTall(verdi)" inputmode="decimal" aria-label="@navn" @onchange="@(e => { if (LesTall(e.Value) is { } v) sett(v); return Lagre(); })" />;
+
+    private async Task VisPakker()
+    {
+        (_produkter, _pakker) = (await Tjeneste.ProdukterAsync(), await Tjeneste.PakkerAsync());
+        _vindu = "pakke";
+    }
+
+    private Task BrukPakke(ElektroPakke p)
+    {
+        var i = MedDagensPriser(p, _produkter);
+        _i.Deler.AddRange(i.Deler);
+        _i.Tillegg.AddRange(i.Tillegg);
+        _apne.UnionWith(i.Deler.Select(d => d.Id));
+        if (_t!.Navn == "")
+        {
+            _t.Navn = p.Navn;
+        }
+        Lukk();
+        return Lagre();
+    }
+
+    private void NyDel(string type, ElektroDel? i = null) => (_vindu, _navn, _mal) = (type, "", i);
+
+    private Task LeggTilDel()
+    {
+        if (string.IsNullOrWhiteSpace(_navn))
+        {
+            return Task.CompletedTask;
+        }
+        var d = new ElektroDel { Navn = _navn.Trim() };
+        (_vindu switch { "tillegg" => _i.Tillegg, "rom" => _mal!.Rom, _ => _i.Deler }).Add(d);
+        _apne.Add(d.Id);
+        Lukk();
+        return Lagre();
+    }
+
+    private void VelgProdukt(ElektroDel d) => (_vindu, _mal, _sok, _varer, _lagtTil) = ("produkt", d, "", [], null);
+
+    private async Task SokVarer()
+    {
+        var sok = _sok;
+        var varer = sok.Trim().Length < 2 ? [] : await Tjeneste.SokVarerAsync(sok);
+        if (sok == _sok)
+        {
+            _varer = varer;
+        }
+    }
+
+    private Task LeggTil(ElektroLinje l)
+    {
+        if (l.ProduktId is { } id && _mal!.Linjer.FirstOrDefault(x => x.ProduktId == id && x.Materiell == l.Materiell && x.Timer == l.Timer) is { } finnes)
+        {
+            finnes.Antall++;
+            _lagtTil = $"{l.Navn}: {VisTall(finnes.Antall)} stk";
+        }
+        else
+        {
+            _mal!.Linjer.Add(l);
+            _lagtTil = $"{l.Navn} er lagt til";
+        }
+        return Lagre();
+    }
+
+    private void VisLinje(ElektroLinje l) => (_vindu, _original, _linje) = ("linje", l, new ElektroLinje
+    {
+        Id = l.Id, ProduktId = l.ProduktId, Navn = l.Navn, Beskrivelse = l.Beskrivelse, Antall = l.Antall, Materiell = l.Materiell, Timer = l.Timer
+    });
+
+    private Task LagreLinje()
+    {
+        (_original!.Navn, _original.Beskrivelse, _original.Materiell, _original.Timer) = (_linje!.Navn.Trim(), _linje.Beskrivelse?.Trim(), _linje.Materiell, _linje.Timer);
+        if (_nyLinje)
+        {
+            _mal!.Linjer.Add(_original);
+        }
+        Lukk();
+        return Lagre();
+    }
+
+    private Task VedFjernet((string Navn, Action Angre) x)
+    {
+        (_fjernet, _angre) = x;
+        return Lagre();
+    }
+
+    private Task Angre()
+    {
+        _angre?.Invoke();
+        _angre = null;
+        return Lagre();
+    }
+
+    private async Task Hopp(ElektroDel d, ElektroDel? i = null)
+    {
+        _apne.Add(d.Id);
+        if (i is not null)
+        {
+            _apne.Add(i.Id);
+        }
+        StateHasChanged();
+        await Task.Yield();
+        await JS.InvokeVoidAsync("scrollTilId", $"del-{d.Id}");
+    }
+
+    private async Task LukkSend()
+    {
+        Lukk();
+        await Lagre();
+    }
+
+    private async Task Forhandsvis()
+    {
+        await Lagre();
+        await JS.InvokeVoidAsync("open", $"/elektro/tilbud/{Id}/forhandsvis", "_blank");
+    }
+
+    private async Task Send()
+    {
+        if (_opptatt)
+        {
+            return;
+        }
+        _opptatt = true;
+        try
+        {
+            await Lagre();
+            _feil = await Tjeneste.SendAsync(Id);
+            await Last();
+            if (_feil is null)
+            {
+                (_nettopp, _vindu) = (true, "lenke");
+            }
+        }
+        finally
+        {
+            _opptatt = false;
+        }
+    }
+
+    private async Task KopierTilbud()
+    {
+        if (await Tjeneste.KopierAsync(Id, BrukerId) is { } ny)
+        {
+            Nav.NavigateTo($"/elektro/tilbud/{ny}");
+        }
+    }
+
+    private async Task Slett()
+    {
+        if (await Tjeneste.SlettKladdAsync(Id))
+        {
+            Nav.NavigateTo("/elektro/tilbud");
+        }
+    }
+
+    private async Task Prosjekt()
+    {
+        _opptatt = true;
+        await Tjeneste.OpprettProsjektAsync(Id);
+        await Last();
+        _opptatt = false;
+    }
+}
