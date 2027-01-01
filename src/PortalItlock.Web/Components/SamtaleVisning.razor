@@ -1,0 +1,124 @@
+@using PortalItlock.Web.Components.Elektro
+@using PortalItlock.Web.Services
+
+@* Samtale med bobler og skrivefelt. Brukes på tilbudet og på Meldinger. Den som bruker den, setter @key så utkastet ikke blir med til neste samtale. *@
+<div class="sv">
+    <div class="sv-bobler">
+        @for (var n = Bobler.Count - 1; n >= 0; n--)
+        {
+            var m = Bobler[n];
+            var html = m.Html is not null && (_byttet.Contains(m.Id) ? !m.VisHtml : m.VisHtml);
+            <div @key="m.Id" class="sv-rad @(m.FraKunde ? "" : "vi") @(html ? "bred" : "")">
+                <span class="sv-av" title="@m.Navn">@Initialer(m.Navn)</span>
+                <div class="sv-bo">
+                    @if (html)
+                    {
+                        @* E-posten slik den ble sendt. Sandkasse uten allow-scripts: ingen skript fra e-posten kan kjøre. *@
+                        <iframe title="E-post" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcdoc="@m.Html"
+                                onload="this.style.height=0;this.style.height=(this.contentDocument.documentElement.scrollHeight+8)+'px'"></iframe>
+                    }
+                    else if (m.Tekst.Length > 0) { <span>@m.Tekst</span> }
+                    @foreach (var f in m.Filer)
+                    {
+                        <a href="@f.Url" target="_blank" class="@(f.Bilde ? "bilde" : "")">@if (f.Bilde) { <img loading="lazy" src="@f.Url" alt="@f.Navn" /> } else { <Icon Name="paperclip" />@f.Navn }</a>
+                    }
+                    @if (m.Html is not null) { <button type="button" class="sv-hele" @onclick="@(() => { if (!_byttet.Remove(m.Id)) { _byttet.Add(m.Id); } })">@(html ? "Vis bare teksten" : "Vis hele e-posten")</button> }
+                    <small>@(m.FraKunde ? "" : $"{m.Navn} · ")@m.Tid.ToString("HH:mm")@(m.Lest ? " · Lest" : "")</small>
+                </div>
+            </div>
+            @if (n == 0 || Bobler[n - 1].Tid.Date != m.Tid.Date) { <p @key="@($"dag{m.Id}")" class="sv-dag">@Dag(m.Tid)</p> }
+        }
+        @if (Bobler.Count == 0) { <div class="sv-ingen"><b>Ingen meldinger ennå</b><p>@TomTekst</p></div> }
+        @Topp
+    </div>
+    @if (Send is not null)
+    {
+        @if (_feil is not null) { <p class="sv-feil" role="alert">@_feil</p> }
+        @if (_info is not null) { <p class="sv-info" role="status">@_info</p> }
+        <form class="sv-skriv" @onsubmit="Sender">
+            @if (_filer.Count > 0 || _leser)
+            {
+                <div class="sv-valgte">@foreach (var f in _filer) { <button type="button" title="Fjern" aria-label="@($"Fjern {f.Navn}")" @onclick="@(() => _filer.Remove(f))">@f.Navn<Icon Name="x" /></button> }@if (_leser) { <small role="status">Henter filen …</small> }</div>
+            }
+            <textarea maxlength="@TilbudSendService.MaksTekst" placeholder="@Plassholder" aria-label="@Plassholder" @bind="_tekst" @bind:event="oninput"></textarea>
+            <div class="sv-bunn">
+                <label class="sv-fil" title="Legg ved bilde eller PDF"><Icon Name="paperclip" /><InputFile multiple accept="@ElektroVedlegg.Godtar" aria-label="Legg ved bilde eller PDF" OnChange="Velg" /></label>
+                <small>@Under</small>
+                <button class="sv-send" disabled="@(_opptatt || _leser || (string.IsNullOrWhiteSpace(_tekst) && _filer.Count == 0))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send")</button>
+            </div>
+        </form>
+    }
+    else if (Under.Length > 0) { <p class="sv-lukket">@Under</p> }
+</div>
+
+@code {
+    /// Html er den opprinnelige e-posten. VisHtml sier om den vises først, eller bare teksten.
+    public sealed record Boble(string Id, bool FraKunde, string Navn, string Tekst, DateTime Tid, bool Lest, IReadOnlyList<TilbudSendService.Fil> Filer, string? Html = null, bool VisHtml = false);
+
+    /// Eldste først.
+    [Parameter, EditorRequired] public IReadOnlyList<Boble> Bobler { get; set; } = [];
+    [Parameter] public RenderFragment? Topp { get; set; }
+    [Parameter] public string TomTekst { get; set; } = "";
+    [Parameter] public string Under { get; set; } = "";
+    [Parameter] public string Plassholder { get; set; } = "Skriv en melding til kunden";
+    /// Null når det ikke går an å svare.
+    [Parameter] public Func<string, IReadOnlyList<ElektroService.Vedlegg>, Task<(string? Feil, string? Info)>>? Send { get; set; }
+
+    private bool _opptatt, _leser;
+    private string _tekst = "";
+    private string? _feil, _info;
+    private List<ElektroService.Vedlegg> _filer = [];
+    private readonly HashSet<string> _byttet = [];
+
+    public static string Initialer(string navn)
+    {
+        var d = navn.Split([' ', '.', '@', '-'], StringSplitOptions.RemoveEmptyEntries).Where(x => char.IsLetterOrDigit(x[0])).ToList();
+        return d.Count == 0 ? "?" : (d.Count == 1 || navn.Contains('@') ? d[0][..1] : $"{d[0][0]}{d[1][0]}").ToUpperInvariant();
+    }
+
+    private static string Dag(DateTime d) => (NorskTid.Idag - d.Date).Days switch { 0 => "I dag", 1 => "I går", _ => d.ToString("dd.MM.yyyy") };
+
+    private async Task Velg(InputFileChangeEventArgs e)
+    {
+        (_feil, _leser) = (null, true);
+        try
+        {
+            foreach (var f in e.GetMultipleFiles(20))
+            {
+                if (_filer.Count >= ElektroVedlegg.MaksFiler)
+                {
+                    _feil = $"Du kan sende {ElektroVedlegg.MaksFiler} filer om gangen.";
+                    break;
+                }
+                var (fil, feil) = await ElektroFilLeser.LesAsync(f, false);
+                if (fil is not null) { _filer.Add(fil); } else { _feil = feil; }
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            _feil = $"Du kan sende {ElektroVedlegg.MaksFiler} filer om gangen.";
+        }
+        _leser = false;
+    }
+
+    private async Task Sender()
+    {
+        if (Send is null || _opptatt || _leser || (string.IsNullOrWhiteSpace(_tekst) && _filer.Count == 0))
+        {
+            return;
+        }
+        (_opptatt, _feil, _info) = (true, null, null);
+        try
+        {
+            (_feil, _info) = await Send(_tekst, _filer);
+            if (_feil is null)
+            {
+                (_tekst, _filer) = ("", []);
+            }
+        }
+        finally
+        {
+            _opptatt = false;
+        }
+    }
+}

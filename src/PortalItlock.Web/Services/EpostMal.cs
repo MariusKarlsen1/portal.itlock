@@ -108,7 +108,10 @@ public static class EpostMal
             sb.Append($"<div style=\"border-left:3px solid #D9B48A;background:#FBFAF7;padding:10px 14px;margin:0 0 20px;font-size:14px;color:#5C554B;line-height:1.55;white-space:pre-line\">{E(i.Sitat)}</div>");
         }
 
-        sb.Append($"<a href=\"{E(i.KnappUrl)}\" style=\"display:inline-block;background:{i.Farge.Hoved};color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:13px 22px;border-radius:9px\">{E(i.KnappTekst)}</a>");
+        if (i.KnappTekst.Length > 0)
+        {
+            sb.Append($"<a href=\"{E(i.KnappUrl)}\" style=\"display:inline-block;background:{i.Farge.Hoved};color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:13px 22px;border-radius:9px\">{E(i.KnappTekst)}</a>");
+        }
         if (!string.IsNullOrWhiteSpace(i.Lenke2Tekst) && !string.IsNullOrWhiteSpace(i.Lenke2Url))
         {
             sb.Append($"<a href=\"{E(i.Lenke2Url)}\" style=\"display:inline-block;margin-left:14px;font-size:14px;color:#8A5A34;font-weight:bold;text-decoration:none\">{E(i.Lenke2Tekst)} &rarr;</a>");

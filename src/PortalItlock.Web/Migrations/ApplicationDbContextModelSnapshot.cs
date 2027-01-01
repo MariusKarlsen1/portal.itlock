@@ -3586,9 +3586,14 @@ namespace PortalItlock.Web.Migrations
                     b.Property<int>("ForesporselId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("NotatId")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ForesporselId");
+
+                    b.HasIndex("NotatId");
 
                     b.ToTable("ForesporselMedia");
                 });
@@ -3597,6 +3602,9 @@ namespace PortalItlock.Web.Migrations
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ErSvar")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("ErSystem")
@@ -10943,7 +10951,14 @@ namespace PortalItlock.Web.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("PortalItlock.Web.Models.ForesporselNotat", "Notat")
+                        .WithMany()
+                        .HasForeignKey("NotatId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.Navigation("Foresporsel");
+
+                    b.Navigation("Notat");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.ForesporselNotat", b =>

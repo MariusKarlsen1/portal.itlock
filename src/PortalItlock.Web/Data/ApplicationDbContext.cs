@@ -1653,6 +1653,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .HasForeignKey(f => f.KundeId)
             .OnDelete(DeleteBehavior.SetNull);
 
+        modelBuilder.Entity<ForesporselMedia>().HasOne(m => m.Notat).WithMany().HasForeignKey(m => m.NotatId).OnDelete(DeleteBehavior.Cascade);
+
         modelBuilder.Entity<ForesporselNotat>()
             .HasOne(n => n.Foresporsel)
             .WithMany(f => f.Notater)

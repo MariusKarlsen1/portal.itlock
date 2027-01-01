@@ -16,4 +16,7 @@ public class ForesporselNotat
     // Automatisk logglinje (status, tildeling, arbeidsordre laget …), ikke et notat
     // en person har skrevet. Vises under Aktivitet, ikke under Interne notater.
     public bool ErSystem { get; set; }
+
+    /// Svar vi har sendt til kunden eller vaktmesteren. Vises i samtalen.
+    public bool ErSvar { get; set; }
 }

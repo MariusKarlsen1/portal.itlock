@@ -340,7 +340,7 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
             await d.Foresporsler.Where(f => ider.Contains(f.Id) && !f.Lest).ExecuteUpdateAsync(s => s.SetProperty(f => f.Lest, true));
         }
         var ulest = merkLest ? 0 : await d.Foresporsler.CountAsync(f => ider.Contains(f.Id) && !f.Lest);
-        var fraKunden = (await d.ForesporselMedia.AsNoTracking().Where(x => ider.Contains(x.ForesporselId) && !x.ErInline).Select(x => new { x.ForesporselId, x.Id, x.Filnavn }).ToListAsync()).ToLookup(x => x.ForesporselId);
+        var fraKunden = (await d.ForesporselMedia.AsNoTracking().Where(x => ider.Contains(x.ForesporselId) && !x.ErInline && x.NotatId == null).Select(x => new { x.ForesporselId, x.Id, x.Filnavn }).ToListAsync()).ToLookup(x => x.ForesporselId);
         var vare = await d.TilbudMeldingFiler.AsNoTracking().Where(x => x.TilbudMelding!.TilbudId == tilbudId).OrderBy(x => x.Id).Select(x => new { x.TilbudMeldingId, x.Id, x.Navn }).ToListAsync();
         var filer = vare.Select(x => (x.TilbudMeldingId, Fil: new Fil($"/tilbud/meldingfil/{x.Id}", x.Navn, ElektroVedlegg.ErBilde(x.Navn))))
             .Concat(meldinger.Where(m => m is { FraKunde: true, ForesporselId: not null }).SelectMany(m => fraKunden[m.ForesporselId!.Value].Select(x => (TilbudMeldingId: m.Id, Fil: new Fil($"/foresporselmedia/{x.Id}/fil", x.Filnavn, ElektroVedlegg.ErBilde(x.Filnavn))))))

@@ -130,6 +130,7 @@ builder.Services.AddScoped<LasplanPdfService>();
 builder.Services.AddScoped<LasplanGodkjenningService>();
 builder.Services.AddScoped<ElektroService>();
 builder.Services.AddScoped<TilbudSendService>();
+builder.Services.AddScoped<MeldingSvarService>();
 builder.Services.AddScoped<ElektroTegningService>();
 builder.Services.AddScoped<ModulValg>();
 builder.Services.AddScoped<ServiceavtaleTilbudPdfService>();

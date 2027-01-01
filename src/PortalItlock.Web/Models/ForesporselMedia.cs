@@ -13,4 +13,8 @@ public class ForesporselMedia
     // HTML-en peker på med src="cid:...". De vises i e-posten, ikke som vedlegg.
     public string? ContentId { get; set; }
     public bool ErInline { get; set; }
+
+    /// Satt på filer vi har sendt med et svar. Ellers kom filen med meldingen.
+    public int? NotatId { get; set; }
+    public ForesporselNotat? Notat { get; set; }
 }
