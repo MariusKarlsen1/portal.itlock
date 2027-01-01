@@ -186,7 +186,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         t.Status == ElektroStatus.Signert ? "Tilbudet er signert og kan ikke sendes på nytt."
         : string.IsNullOrWhiteSpace(t.Navn) ? "Gi tilbudet et navn først."
         : ErTomt(i) ? "Tilbudet er tomt. Legg til en pakke eller et produkt først."
-        : i.Timepris <= 0 && i.Deler.Concat(i.Tillegg).SelectMany(AlleLinjer).Any(l => l.Timer > 0) ? "Timeprisen er 0 kr. Fyll den inn under Arbeid på tilbudet."
+        : i.Timepris <= 0 && i.Deler.Concat(i.Tillegg).SelectMany(AlleLinjer).Any(l => l.Timer > 0) ? "Timeprisen er 0 kr. Fyll den inn under Priser på tilbudet."
         : null;
 
     /// Gjør tilbudet klart for kunden. Lenken er den samme når det sendes på nytt.

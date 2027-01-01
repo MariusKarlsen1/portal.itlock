@@ -14,7 +14,6 @@
 else if (_t is null) { <div class="el-kort"><p class="el-tom">Fant ikke tilbudet. <a href="/elektro/tilbud">Alle tilbud</a></p></div> }
 else
 {
-    var linjer = Medregnet(_i).ToList();
     var (pris, kost) = (Total(_i), TotalKost(_i));
     var tomt = _i.Deler.Count == 0 && _i.Tillegg.Count == 0;
     <a class="el-tilbake" href="/elektro/tilbud"><Icon Name="arrow-left" />Til tilbud</a>
@@ -31,9 +30,6 @@ else
             @if (!tomt) { <button type="button" @onclick="@(() => (_vindu, _navn) = ("lagrepakke", _t.Navn))">Lagre som pakke</button> }
             @if (_t.Status == ElektroStatus.Kladd && _t.SendtDato is null) { <button type="button" class="rod" @onclick="@(() => _vindu = "slett")">Slett utkastet</button> }
         </div></details>
-        @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(() => (_vindu, _feil) = ("send", KanIkkeSendes(_t, _i)))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send tilbud" : "Send på nytt")</button> }
-        else if (_t.ProsjektId is { } p) { <a class="el-kn p" href="/modul/las?prosjekt=@p" data-enhance-nav="false"><Icon Name="folder" />Åpne prosjektet</a> }
-        else { <button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Prosjekt"><Icon Name="folder" />Opprett prosjekt</button> }
         <ElektroUtvid />
     </div>
     <ElektroApnet Tilbud="_t" />
@@ -42,51 +38,83 @@ else
     @if (Laast) { <p class="el-stripe ok">Signert av @_t.SignertAv @_t.SignertDato?.ToString("dd.MM.yyyy"). Ønsket oppstart: @_t.Oppstart. Tilbudet er låst.</p> }
     else if (_t.Status == ElektroStatus.Sendt && _t.Innhold != _t.SendtInnhold) { <p class="el-stripe gul">Du har endret tilbudet etter at det ble sendt. Kunden ser fortsatt det gamle til du sender på nytt.</p> }
 
-    <div class="el-kort el-sum">
-        <div><b>Tilbud</b><p><span>Pris</span><span>@Kr(pris)</span></p><p><span>Kostnad</span><span>@Kr(kost)</span></p></div>
-        <div><b>Margin</b><p><span>Dekningsgrad</span><span>@((pris > 0 ? (pris - kost) / pris * 100 : 0).ToString("0")) %</span></p><p><span>Fortjeneste</span><span>@Kr(pris - kost)</span></p></div>
-        <div><b>Materiell</b><p><span>Kostpris</span><span>@Kr(linjer.Sum(l => l.Antall * l.Materiell))</span></p><p><span>Påslag %</span>@Tallfelt(_i.Paslag, "Påslag i prosent", v => _i.Paslag = Math.Min(v, 1000))</p></div>
-        <div><b>Arbeid</b><p><span>Timer</span><span>@VisTall(linjer.Sum(l => l.Antall * l.Timer))</span></p><p><span>Timepris</span>@Tallfelt(_i.Timepris, "Timepris", v => _i.Timepris = v)</p></div>
-        <div><b>Rabatt</b><p><span>Rabatt %</span>@Tallfelt(_i.Rabatt, "Rabatt i prosent", v => _i.Rabatt = Math.Min(v, 100))</p><p><span>Inkl. mva</span><span>@Kr(pris * (1 + Mva))</span></p></div>
-    </div>
-
-    @if (_tegninger.Count > 0)
-    {
-        <section class="el-kort tg-deler"><div class="el-kh">Tegninger<i class="luft"></i>@if (!Laast) { <button type="button" class="el-kn s" @onclick="@(() => _vindu = "tegning")"><Icon Name="plus" />Legg til tegning</button> }</div>
-            <div class="tg-kort">@foreach (var x in _tegninger) { <ElektroTegningKort @key="x.Id" Tegning="x" /> }</div></section>
-    }
-
-    @if (tomt)
-    {
-        <div class="el-kort el-tom stor"><h2>Tilbudet er tomt</h2><p>Start med en ferdig pakke, eller bygg det opp selv.</p><button type="button" class="el-kn p" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button> <button type="button" class="el-kn m" @onclick="@(() => _vindu = "tegning")"><Icon Name="map" />Legg til tegning</button> <button type="button" class="el-kn" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button></div>
-    }
-    else
-    {
+    <div class="el-tre-ytre"><div class="el-tre @(Laast ? "laast" : "")">
         @if (!Laast)
         {
-            <div class="el-topp liten"><button type="button" class="el-kn m" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button><button type="button" class="el-kn m" @onclick="@(() => _vindu = "tegning")"><Icon Name="map" />Legg til tegning</button><button type="button" class="el-kn m" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Legg til del</button><button type="button" class="el-kn m" @onclick="@(() => NyDel("tillegg"))"><Icon Name="plus" />Legg til tillegg</button></div>
+            var treff = Treff();
+            <aside class="el-kort el-bib" aria-label="Produkter">
+                <div class="el-kh"><span>Legg til i</span>
+                    @if (Maal is not { } maal) { <b class="dekk">ny del</b> }
+                    else if (AlleMaal.Count() == 1) { <b class="dekk kutt">@maal.Navn</b> }
+                    else { <select class="mini" aria-label="Legg til i" value="@maal.Id" @onchange="@(e => _maalId = e.Value?.ToString())">@foreach (var (d, navn) in AlleMaal) { <option @key="d.Id" value="@d.Id" selected="@(d == maal)">@navn</option> }</select> }
+                </div>
+                <div class="sokefelt"><input class="el-inp" type="search" @ref="_sokFelt" placeholder="Søk på produkt eller varenummer" aria-label="Søk på produkt eller varenummer" @bind="_sok" @bind:event="oninput" @bind:after="SokVarer" /></div>
+                <div class="treff">
+                    @foreach (var x in treff.Take(60))
+                    {
+                        var l = FraProdukt(x);
+                        <button type="button" class="el-rad" @key="x.Id" title="Legg til" @onclick="@(() => LeggTilFraListe(l))">@Symbol(x.Id)<span class="dekk"><b>@x.Navn</b><small>@Kr(Pris(_i, l))</small></span><Icon Name="plus" /></button>
+                    }
+                    @if (_varer.Count > 0)
+                    {
+                        <p class="el-gruppe">Varer uten arbeid</p>
+                        @foreach (var v in _varer)
+                        {
+                            var l = FraVare(v);
+                            <button type="button" class="el-rad" title="Legg til" @onclick="@(() => LeggTilFraListe(l))">@Symbol(null)<span class="dekk"><b>@v.Navn</b><small>@v.Varenr · @(v.Kost == 0 ? "mangler kostpris" : Kr(Pris(_i, l)))</small></span><Icon Name="plus" /></button>
+                        }
+                    }
+                    @if (treff.Count == 0 && _varer.Count == 0) { <p class="el-tom">@if (_produkter.Count == 0 && _sok == "") { <text>Ingen produkter ennå. <a href="/elektro/bibliotek">Legg dem inn i biblioteket</a></text> } else { <text>Ingen treff</text> }</p> }
+                </div>
+                <div class="under"><button type="button" class="el-kn s" @onclick="@(() => { _mal = Maal; _nyLinje = true; VisLinje(new ElektroLinje { Navn = _sok.Trim() }); })"><Icon Name="plus" />Egen linje</button><small role="status">@_lagtTil</small></div>
+            </aside>
         }
-        <div class="el-bygg">
-            <div class="el-kort tre">
-                <div class="el-kh">Innhold</div>
-                @foreach (var d in _i.Deler)
-                {
-                    <button type="button" @key="d.Id" @onclick="@(() => Hopp(d))"><b>@d.Navn</b></button>
-                    @foreach (var r in d.Rom) { <button type="button" class="u" @key="r.Id" @onclick="@(() => Hopp(r, d))">@r.Navn<span>@Kr(Sum(_i, r))</span></button> }
-                }
-                @foreach (var d in _i.Tillegg) { <button type="button" @key="d.Id" @onclick="@(() => Hopp(d))">@d.Navn<span>Tillegg</span></button> }
-            </div>
-            <div class="deler">
-                @foreach (var d in _i.Deler) { <ElektroDelKort @key="d.Id" Del="d" Liste="_i.Deler" Innhold="_i" Laast="Laast" Apne="_apne" Endret="Lagre" Produkt="VelgProdukt" Rom="@(x => NyDel("rom", x))" Linje="VisLinje" Fjernet="VedFjernet" /> }
-                @if (_i.Tillegg.Count > 0)
-                {
-                    <h2>Tillegg kunden kan velge</h2>
-                    @foreach (var d in _i.Tillegg) { <ElektroDelKort @key="d.Id" Del="d" Liste="_i.Tillegg" Innhold="_i" Laast="Laast" Apne="_apne" ErTillegg="true" Endret="Lagre" Produkt="VelgProdukt" Linje="VisLinje" Fjernet="VedFjernet" /> }
-                }
-            </div>
-        </div>
-    }
 
+        <div class="midt">
+            @if (!Laast)
+            {
+                <div class="el-topp liten"><button type="button" class="el-kn s" @onclick="VisPakker"><Icon Name="box" />Legg til pakke</button><button type="button" class="el-kn s" @onclick="@(() => _vindu = "tegning")"><Icon Name="map" />Legg til tegning</button><button type="button" class="el-kn s" @onclick="@(() => NyDel("del"))"><Icon Name="plus" />Del</button><button type="button" class="el-kn s" @onclick="@(() => NyDel("tillegg"))"><Icon Name="plus" />Tillegg</button></div>
+            }
+            @if (Vist is not { } vist)
+            {
+                <div class="el-kort el-tom stor"><h2>Tilbudet er tomt</h2><p><span class="bare-bred">Trykk på et produkt til venstre, eller start med en ferdig pakke.</span><span class="bare-smal">Start med en ferdig pakke, eller legg til en del.</span></p></div>
+            }
+            else
+            {
+                var antall = _i.Deler.Count + _i.Tillegg.Count;
+                @if (antall > 1)
+                {
+                    <div class="el-delvalg" role="group" aria-label="Vis del">
+                        <button type="button" aria-pressed="@(_visAlle ? "true" : "false")" @onclick="@(() => _visAlle = true)">Alle<small>@Kr(_i.Deler.Sum(d => Sum(_i, d)))</small></button>
+                        @foreach (var d in _i.Deler.Concat(_i.Tillegg)) { <button type="button" @key="d.Id" aria-pressed="@(!_visAlle && d == vist ? "true" : "false")" @onclick="@(() => Velg(d))">@d.Navn<small>@(_i.Tillegg.Contains(d) ? "Tillegg" : Kr(Sum(_i, d)))</small></button> }
+                    </div>
+                }
+                @foreach (var d in _visAlle ? _i.Deler.Concat(_i.Tillegg) : [vist])
+                {
+                    var tillegg = _i.Tillegg.Contains(d);
+                    <ElektroDelKort @key="d.Id" Del="d" Liste="@(tillegg ? _i.Tillegg : _i.Deler)" Innhold="_i" Laast="Laast" Apne="_apne" ErTillegg="tillegg" Symbol="Symbol" Endret="Lagre" Produkt="VelgProdukt" TilListen="SokTil" Rom="@(x => NyDel("rom", x))" Linje="VisLinje" Fjernet="VedFjernet" />
+                }
+                @if (_i.Tillegg.Count > 0) { <p class="el-mut">Kunden velger selv om tilleggene skal være med. De er ikke med i summen før kunden har valgt dem.</p> }
+            }
+            @if (_tegninger.Count > 0)
+            {
+                <section class="el-kort tg-deler"><div class="el-kh">Tegninger</div><div class="tg-kort">@foreach (var x in _tegninger) { <ElektroTegningKort @key="x.Id" Tegning="x" /> }</div></section>
+            }
+        </div>
+
+        <ElektroSumKort Innhold="_i" Laast="Laast" Endret="Lagre" />
+    </div></div>
+
+    <div class="el-bunn" role="group" aria-label="Sum">
+        <p><span>Pris eks. mva</span><b class="tall">@Kr(pris)</b></p>
+        <p><span>Inkl. mva</span><b class="tall">@Kr(pris * (1 + Mva))</b></p>
+        <p><span>Fortjeneste</span><b class="tall">@Kr(pris - kost)</b></p>
+        <p><span>Dekningsgrad</span><b class="tall">@((pris > 0 ? (pris - kost) / pris * 100 : 0).ToString("0")) %</b></p>
+        <i class="luft"></i>
+        @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(() => (_vindu, _feil) = ("send", KanIkkeSendes(_t, _i)))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send tilbud" : "Send på nytt")</button> }
+        else if (_t.ProsjektId is { } p) { <a class="el-kn p" href="/modul/las?prosjekt=@p" data-enhance-nav="false"><Icon Name="folder" />Åpne prosjektet</a> }
+        else { <button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Prosjekt"><Icon Name="folder" />Opprett prosjekt</button> }
+    </div>
     </div>
 
     @if (_angre is not null) { <div class="el-angre" role="status">@_fjernet er fjernet <button type="button" @onclick="Angre">Angre</button><button type="button" aria-label="Lukk" @onclick="@(() => _angre = null)">×</button></div> }
@@ -116,7 +144,7 @@ else
             </ElektroVindu>
             break;
         case "produkt":
-            var treff = _produkter.Where(x => _sok.Trim().Split(' ').All(o => $"{x.Navn} {x.Beskrivelse} {x.Materiell}".Contains(o, StringComparison.CurrentCultureIgnoreCase))).ToList();
+            var treff = Treff();
             <ElektroVindu Tittel="@($"Legg til i {_mal?.Navn}")" Lukk="Lukk">
                 <ChildContent>
                     <input class="el-inp" type="search" @ref="_felt" placeholder="Søk navn, innhold eller varenummer" aria-label="Søk" @bind="_sok" @bind:event="oninput" @bind:after="SokVarer" />
@@ -131,7 +159,7 @@ else
                         <p class="el-gruppe">Varer fra komponentregisteret, uten arbeid</p>
                         @foreach (var v in _varer)
                         {
-                            var l = new ElektroLinje { Navn = v.Navn, Beskrivelse = v.Varenr, Materiell = v.Kost };
+                            var l = FraVare(v);
                             <button type="button" class="el-rad" @onclick="@(() => LeggTil(l))"><span class="dekk"><b>@v.Navn</b><small>@v.Varenr@(v.Kost == 0 ? " · mangler kostpris" : "")</small></span><b class="tall">@Kr(Pris(_i, l))</b></button>
                         }
                     }
@@ -214,6 +242,20 @@ else
     private ElektroLinje? _linje, _original;
     private bool _nyLinje, _opptatt, _nettopp;
     private Action? _angre;
+    // Delen eller rommet produktene legges i. Finnes den ikke lenger, brukes den første.
+    private string? _maalId;
+    private bool _visAlle;
+    private ElementReference _sokFelt;
+    private Dictionary<int, string> _symboler = [];
+
+    private IEnumerable<(ElektroDel Del, string Navn)> AlleMaal =>
+        _i.Deler.SelectMany(d => d.Rom.Select(r => (r, $"{d.Navn} – {r.Navn}")).Prepend((d, d.Navn)))
+            .Concat(_i.Tillegg.Select(d => (d, $"{d.Navn} (tillegg)")));
+
+    private ElektroDel? Maal => AlleMaal.Select(x => x.Del).FirstOrDefault(d => d.Id == _maalId) ?? AlleMaal.Select(x => x.Del).FirstOrDefault();
+
+    /// Delen som vises: den valgte, eller delen rommet ligger i.
+    private ElektroDel? Vist => Maal is { } m ? _i.Deler.Concat(_i.Tillegg).First(d => d == m || d.Rom.Contains(m)) : null;
     private ElementReference _felt;
     private string? _fokusVindu;
 
@@ -224,6 +266,51 @@ else
         await Last();
         _produkter = await Tjeneste.ProdukterAsync();
         _pakker = await Tjeneste.PakkerAsync();
+        // Produktene får samme symbol som på tegningen.
+        _symboler = (await Tegninger.OppsettAsync()).Symboler.SelectMany(x => x.Produkter.Select(p => (Id: p, x.Ikon)))
+            .GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Ikon);
+    }
+
+    private RenderFragment Symbol(int? produkt) => produkt is { } p && _symboler.GetValueOrDefault(p) is { } ikon && ElektroTegningOppsett.Ikoner.GetValueOrDefault(ikon) is { } strek
+        ? @<span class="el-symbol"><svg viewBox="0 0 24 24" aria-hidden="true">@((MarkupString)strek)</svg></span>
+        : @<span class="el-symbol"><Icon Name="box" /></span>;
+
+    private List<ElektroProdukt> Treff() =>
+        _produkter.Where(x => _sok.Trim().Split(' ').All(o => $"{x.Navn} {x.Beskrivelse} {x.Materiell}".Contains(o, StringComparison.CurrentCultureIgnoreCase))).ToList();
+
+    private static ElektroLinje FraVare(ElektroMateriell v) => new() { Navn = v.Navn, Beskrivelse = v.Varenr, Materiell = v.Kost };
+
+    private void Velg(ElektroDel d)
+    {
+        (_maalId, _visAlle) = (d.Id, false);
+        _apne.Add(d.Id);
+    }
+
+    /// «Produkt» i en del eller et rom når listen står åpen ved siden av.
+    private async Task SokTil(ElektroDel d)
+    {
+        _maalId = d.Id;
+        await _sokFelt.FocusAsync();
+    }
+
+    private Task LeggTilFraListe(ElektroLinje l)
+    {
+        _mal = Maal ?? ForsteDel();
+        _apne.Add(_mal.Id);
+        if (Vist is { } v)
+        {
+            _apne.Add(v.Id);
+        }
+        return LeggTil(l);
+    }
+
+    private ElektroDel ForsteDel()
+    {
+        var d = new ElektroDel { Navn = "Del 1" };
+        _i.Deler.Add(d);
+        _apne.Add(d.Id);
+        _maalId = d.Id;
+        return d;
     }
 
     protected override async Task OnParametersSetAsync()
@@ -231,6 +318,7 @@ else
         if (Klar && _t?.Id != Id)
         {
             _apne.Clear();
+            (_maalId, _visAlle, _ok, _angre, _lagtTil) = (null, false, null, null, null);
             await Last();
         }
     }
@@ -274,10 +362,6 @@ else
 
     private void Lukk() => (_vindu, _feil, _linje, _original, _nyLinje, _lagtTil) = (null, null, null, null, false, null);
 
-    private RenderFragment Tallfelt(decimal verdi, string navn, Action<decimal> sett) => Laast
-        ? @<span>@VisTall(verdi)</span>
-        : @<input value="@VisTall(verdi)" inputmode="decimal" aria-label="@navn" @onchange="@(e => { if (LesTall(e.Value) is { } v) sett(v); return Lagre(); })" />;
-
     private async Task VisPakker()
     {
         (_produkter, _pakker) = (await Tjeneste.ProdukterAsync(), await Tjeneste.PakkerAsync());
@@ -290,6 +374,7 @@ else
         _i.Deler.AddRange(i.Deler);
         _i.Tillegg.AddRange(i.Tillegg);
         _apne.UnionWith(i.Deler.Select(d => d.Id));
+        (_maalId, _visAlle) = (i.Deler.Concat(i.Tillegg).FirstOrDefault()?.Id ?? _maalId, i.Deler.Count + i.Tillegg.Count > 1);
         if (_t!.Navn == "")
         {
             _t.Navn = p.Navn;
@@ -309,6 +394,7 @@ else
         var d = new ElektroDel { Navn = _navn.Trim() };
         (_vindu switch { "tillegg" => _i.Tillegg, "rom" => _mal!.Rom, _ => _i.Deler }).Add(d);
         _apne.Add(d.Id);
+        (_maalId, _visAlle) = (d.Id, false);
         Lukk();
         return Lagre();
     }
@@ -327,7 +413,7 @@ else
 
     private Task LeggTil(ElektroLinje l)
     {
-        if (l.ProduktId is { } id && _mal!.Linjer.FirstOrDefault(x => x.ProduktId == id && x.Materiell == l.Materiell && x.Timer == l.Timer) is { } finnes)
+        if (_mal!.Linjer.FirstOrDefault(x => x.ProduktId == l.ProduktId && (l.ProduktId is not null || (x.Navn == l.Navn && x.Beskrivelse == l.Beskrivelse)) && x.Materiell == l.Materiell && x.Timer == l.Timer) is { } finnes)
         {
             finnes.Antall++;
             _lagtTil = $"{l.Navn}: {VisTall(finnes.Antall)} stk";
@@ -350,7 +436,7 @@ else
         (_original!.Navn, _original.Beskrivelse, _original.Materiell, _original.Timer) = (_linje!.Navn.Trim(), _linje.Beskrivelse?.Trim(), _linje.Materiell, _linje.Timer);
         if (_nyLinje)
         {
-            _mal!.Linjer.Add(_original);
+            (_mal ?? ForsteDel()).Linjer.Add(_original);
         }
         Lukk();
         return Lagre();
@@ -367,18 +453,6 @@ else
         _angre?.Invoke();
         _angre = null;
         return Lagre();
-    }
-
-    private async Task Hopp(ElektroDel d, ElektroDel? i = null)
-    {
-        _apne.Add(d.Id);
-        if (i is not null)
-        {
-            _apne.Add(i.Id);
-        }
-        StateHasChanged();
-        await Task.Yield();
-        await JS.InvokeVoidAsync("scrollTilId", $"del-{d.Id}");
     }
 
     private async Task LukkSend()

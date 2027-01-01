@@ -172,7 +172,9 @@ public class OrdrenummerTests : IDisposable
         var klar = Png(SkiaSharp.SKColors.Transparent, blaa);
         Assert.Same(klar, LogoGraatone.EgneFarger(klar, "#EFF1F4", "#1F4E8C"));
         using var hvit = SkiaSharp.SKBitmap.Decode(LogoGraatone.EgneFarger(Png(SkiaSharp.SKColors.Transparent, SkiaSharp.SKColors.White), "#EFF1F4", "#1F4E8C"));
-        Assert.True(hvit.GetPixel(15, 10).Red < 100);
+        // Tomme kanter er skåret bort, så bare merket på 10 x 10 er igjen.
+        Assert.Equal((10, 10), (hvit.Width, hvit.Height));
+        Assert.True(hvit.GetPixel(5, 5).Red < 100);
         Assert.Null(LogoGraatone.EgneFarger([1, 2, 3], "#EFF1F4", "#1F4E8C"));
     }
 }
