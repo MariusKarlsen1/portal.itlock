@@ -24,9 +24,13 @@ public static class TilbudEnkelPdf
             ? v : Math.Round(utpris / (1 - rabatt / 100m), 2);
     }
 
+    /// Tekstene på en linje når antall og beløp ikke kan regnes rett fra linjen (Elektro).
+    public sealed record LinjeTall(string Antall, string Pris, string Rabatt, decimal Belop, string? Under);
+
     public static byte[] Lag(RapportProfil org, PdfLogo logo, Tilbud tilbud, string tittel, string revTekst, string bunnLinje,
         List<string> kundeLinjer, string? deresKontakt, string? varKontakt, List<TilbudLinje> linjer,
-        List<(string Navn, decimal Belop)> montering, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, decimal totaltEks, Action<ColumnDescriptor>? dorer = null, Action<IDocumentContainer>? forside = null)
+        List<(string Navn, decimal Belop)> montering, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, decimal totaltEks, Action<ColumnDescriptor>? dorer = null, Action<IDocumentContainer>? forside = null,
+        Func<TilbudLinje, LinjeTall>? tallFor = null, Action<ColumnDescriptor>? etter = null, Action<IDocumentContainer>? sider = null, string? nr = null)
     {
         var visLinjer = linjer.Count > 0 || montering.Count > 0;
         var visPris = tilbud.VisEnhetspris;
@@ -84,7 +88,7 @@ public static class TilbudEnkelPdf
                     }
                     r.RelativeItem(1.5f).Column(k =>
                     {
-                        F(k, 88, $"{tittel}snummer", tilbud.Nr);
+                        F(k, 88, $"{tittel}snummer", nr ?? tilbud.Nr);
                         F(k, 88, "Gjelder", tilbud.Tittel);
                         F(k, 88, "Deres kontakt", deresKontakt);
                         F(k, 88, "Vår kontakt", varKontakt);
@@ -140,7 +144,7 @@ public static class TilbudEnkelPdf
                         var txt = (strek ? c.BorderTop(0.5f).BorderColor(Tynn) : c).PaddingVertical(3).PaddingLeft(4).AlignRight().Text(s);
                         if (fet) txt.Bold();
                     }
-                    void Linje(string navn, string antall, decimal pris, string rabatt, decimal belop, string? varenr = null)
+                    void Linje(string navn, string antall, string pris, string rabatt, decimal belop, string? varenr = null, string? under = null)
                     {
                         t.Cell().PaddingVertical(3).Text(x =>
                         {
@@ -149,9 +153,13 @@ public static class TilbudEnkelPdf
                             {
                                 x.Span($"\n{varenr.Trim()}").FontSize(7.5f).FontColor(Dempet);
                             }
+                            if (!string.IsNullOrWhiteSpace(under))
+                            {
+                                x.Span($"\n{under.Trim()}").FontSize(7.5f).FontColor(Dempet);
+                            }
                         });
                         Tall(antall);
-                        if (visPris) Tall(Kr(pris));
+                        if (visPris) Tall(pris);
                         if (visRabatt) Tall(rabatt);
                         if (belopKol) Tall(visBelop ? Kr(belop) : "");
                         if (visMva) { Tall(visBelop ? Kr(Math.Round(belop * Mva, 2)) : ""); Tall(visBelop ? Inkl(belop) : ""); }
@@ -185,9 +193,17 @@ public static class TilbudEnkelPdf
                             delsum = 0;
                             continue;
                         }
+                        if (tallFor is not null)
+                        {
+                            var x = tallFor(l);
+                            Linje(l.Navn, x.Antall, x.Pris, x.Rabatt, x.Belop, under: x.Under);
+                            delsum += x.Belop;
+                            iGruppe++;
+                            continue;
+                        }
                         var rabatt = visRabatt ? rabattFor(l) : 0;
                         var belop = l.Utpris * l.Antall;
-                        Linje(l.Navn, $"{l.Antall} {(string.IsNullOrWhiteSpace(l.Enhet) ? "stk" : l.Enhet)}", ForRabatt(l.Utpris, l.PrisVeiledende, rabatt),
+                        Linje(l.Navn, $"{l.Antall} {(string.IsNullOrWhiteSpace(l.Enhet) ? "stk" : l.Enhet)}", Kr(ForRabatt(l.Utpris, l.PrisVeiledende, rabatt)),
                             rabatt > 0 ? $"{rabatt.ToString("0.##", Kultur)} %" : "", belop, l.Component?.Produktkode);
                         delsum += belop;
                         iGruppe++;
@@ -203,7 +219,7 @@ public static class TilbudEnkelPdf
                         }
                         foreach (var (navn, belop) in montering)
                         {
-                            Linje(navn, "1 stk", belop, "", belop);
+                            Linje(navn, "1 stk", Kr(belop), "", belop);
                             delsum += belop;
                             iGruppe++;
                         }
@@ -243,6 +259,7 @@ public static class TilbudEnkelPdf
                     col.Item().Height(22);
                     ForsideRenderer.Render(col, tilbud.Forside);
                 }
+                etter?.Invoke(col);
             });
 
             page.Footer().PaddingTop(8).Row(r =>
@@ -257,6 +274,6 @@ public static class TilbudEnkelPdf
                     x.TotalPages();
                 });
             });
-        }); }).GeneratePdf();
+        }); sider?.Invoke(doc); }).GeneratePdf();
     }
 }

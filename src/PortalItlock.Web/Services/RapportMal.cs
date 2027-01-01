@@ -377,7 +377,7 @@ public sealed class RapportProfil
     public required string Bunntekst { get; init; }
     public required Color Aksent { get; init; }
     public required Color AksentLys { get; init; }
-    private string TemaHex { get; init; } = "#292927";
+    public string TemaHex { get; private init; } = "#292927";
 
     // Avsenderens kontaktdetaljer hver for seg (null når de ikke er registrert) -
     // brukt der malen viser dem i egne felt, f.eks. forsiden på tilbud.

@@ -17,7 +17,7 @@ public static class ElektroOversikt
     public static (string Tekst, string Klasse) Status(ElektroTilbud t, DateTime idag) => t.Status switch
     {
         ElektroStatus.Signert => ("Signert", "signert"),
-        ElektroStatus.Kladd => ("Utkast", "kladd"),
+        ElektroStatus.Kladd => ("Tilbud under arbeid", "kladd"),
         _ when Utlopt(t, idag) => ("Utløpt", "utlopt"),
         _ when t.AntallApnet > 0 => ($"Åpnet {t.AntallApnet} g.", "apnet"),
         _ => ("Sendt til kunde", "sendt")

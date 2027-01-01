@@ -131,6 +131,22 @@ public class ElektroInnhold
     public decimal Timekost { get; set; }
     public decimal Paslag { get; set; }
     public decimal Rabatt { get; set; }
+
+    /// Hva kunden ser på linjene. Null = ikke valgt ennå, følger VisPriser på tilbudet.
+    public ElektroVis? Vis { get; set; }
+}
+
+/// Valgene i «Send tilbud», de samme som under «Enkelt tilbud» i Lås og beslag.
+public class ElektroVis
+{
+    public bool Enhetspris { get; set; }
+    public bool Belop { get; set; }
+    public bool Mva { get; set; }
+    public bool Delsum { get; set; }
+    public bool Rabatt { get; set; } = true;
+    public bool Tekst { get; set; } = true;
+
+    public static ElektroVis Standard(bool priser) => new() { Enhetspris = priser, Belop = priser, Mva = priser, Delsum = priser };
 }
 
 public class ElektroDel
@@ -174,4 +190,16 @@ public sealed record ElektroKundeDel(string Id, string Navn, decimal Sum, List<E
 public sealed record ElektroKundeTilbud(
     int Nummer, string Navn, string? Beskrivelse, string KundeNavn, string? KundeAdresse, bool ErPrivat,
     string? Kontakt, string? KontaktEpost, DateTime? Dato, DateTime? GyldigTil, bool VisPriser, bool Angrerett, decimal Rabatt,
-    List<string> Forbehold, List<ElektroKundeDel> Deler, List<ElektroKundeDel> Tillegg);
+    List<string> Forbehold, List<ElektroKundeDel> Deler, List<ElektroKundeDel> Tillegg, ElektroVis? Vis = null)
+{
+    // Tilbud sendt før valgene kom, vises som de ble sendt. Privatkunder får alltid se beløp med mva.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ElektroVis Valg
+    {
+        get
+        {
+            var x = Vis ?? ElektroVis.Standard(VisPriser);
+            return new() { Enhetspris = x.Enhetspris, Belop = x.Belop, Mva = (x.Mva || ErPrivat) && (x.Belop || x.Delsum), Delsum = x.Delsum, Rabatt = x.Rabatt && Rabatt > 0, Tekst = x.Tekst };
+        }
+    }
+}

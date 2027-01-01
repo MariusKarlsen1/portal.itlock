@@ -70,7 +70,7 @@ public static class ElektroBeregning
             t.VisPriser, t.ErPrivat && t.MedAngrerett, i.Rabatt,
             t.MedForbehold ? Linjer(t.Forbehold) : [],
             i.Deler.Select(Del).ToList(),
-            i.Tillegg.Where(d => AlleLinjer(d).Any()).Select(Del).ToList());
+            i.Tillegg.Where(d => AlleLinjer(d).Any()).Select(Del).ToList(), i.Vis);
     }
 
     public static List<string> Linjer(string? tekst) =>
@@ -81,6 +81,22 @@ public static class ElektroBeregning
     /// Sum eks. mva for kunden, med de valgte tilleggene.
     public static decimal KundeSum(ElektroKundeTilbud v, IReadOnlySet<string> valgte) => MedRabatt(
         v.Deler.Sum(d => d.Sum) + v.Tillegg.SelectMany(AlleLinjer).Where(l => valgte.Contains(l.Id)).Sum(l => l.Pris), v.Rabatt);
+
+    /// Beløpet på hver linje etter rabatt. Øreavrundingen legges på den største linjen, så linjene alltid blir lik summen.
+    public static Dictionary<string, decimal> KundeBelop(ElektroKundeTilbud v, IReadOnlySet<string> valgte)
+    {
+        var linjer = v.Deler.SelectMany(AlleLinjer).Concat(v.Tillegg.SelectMany(AlleLinjer).Where(l => valgte.Contains(l.Id))).ToList();
+        var ut = new Dictionary<string, decimal>();
+        foreach (var l in linjer)
+        {
+            ut[l.Id] = Math.Round(l.Pris * (1 - Math.Clamp(v.Rabatt, 0, 100) / 100), 2, MidpointRounding.AwayFromZero);
+        }
+        if (linjer.Count > 0)
+        {
+            ut[linjer.MaxBy(l => l.Pris)!.Id] += KundeSum(v, valgte) - ut.Values.Sum();
+        }
+        return ut;
+    }
 
     /// Kopi med nye id-er, så to like deler på samme tilbud ikke blandes.
     public static ElektroDel Kopi(ElektroDel d) => new()

@@ -321,8 +321,11 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
 
     // ---------- Lenken ----------
 
+    /// Skiller kundens lenke fra når vi selv ser på siden, så åpninger telles riktig.
+    public const string KundeMerke = "?k=1";
+
     public string? Lenke(ElektroTilbud t, string baseUrl) =>
-        t.Token is null || tenantContext.Current is not { } org ? null : $"{baseUrl.TrimEnd('/')}/e/{org.Id}-{t.Token}";
+        t.Token is null || tenantContext.Current is not { } org ? null : $"{baseUrl.TrimEnd('/')}/e/{org.Id}-{t.Token}{KundeMerke}";
 
     /// «7-ab12…» → organisasjon 7 og token. Organisasjonen ligger i lenken, så den virker på alle adresser.
     public static (int TenantId, string Token)? LesNokkel(string? nokkel)

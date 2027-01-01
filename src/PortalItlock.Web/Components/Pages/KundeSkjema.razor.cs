@@ -378,7 +378,7 @@ public partial class KundeSkjema
 
     private static string TilbudStatusTekst(Tilbud t) => t.Status switch
     {
-        EndringsmeldingStatus.Utkast => "Utkast",
+        EndringsmeldingStatus.Utkast => "Tilbud under arbeid",
         EndringsmeldingStatus.SendtTilKunde => $"Venter · {(DateTime.Today - (t.SendtDato ?? t.OpprettetDato.ToLocalTime()).Date).Days} d",
         EndringsmeldingStatus.Godkjent => "Vunnet",
         EndringsmeldingStatus.Avslatt => "Tapt",
@@ -387,7 +387,8 @@ public partial class KundeSkjema
 
     private static string TilbudPillKlasse(EndringsmeldingStatus s) => s switch
     {
-        EndringsmeldingStatus.SendtTilKunde => "s-gul",
+        EndringsmeldingStatus.Utkast => "s-gul",
+        EndringsmeldingStatus.SendtTilKunde => "s-bla",
         EndringsmeldingStatus.Godkjent => "s-ok",
         EndringsmeldingStatus.Avslatt => "s-rod",
         _ => "s-gra"

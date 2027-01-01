@@ -1,0 +1,87 @@
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@using Microsoft.EntityFrameworkCore
+@implements IDisposable
+@inject ApplicationDbContext Db
+@inject ITenantContext TenantCtx
+
+@* Har kunden åpnet eller signert tilbudet? Oppdaterer seg selv mens siden er åpen. *@
+<div class="tus @(_u.SignertDato is not null ? "ok" : "")">
+    <Icon Name="@(_u.SignertDato is not null ? "check" : _u.AntallApnet > 0 ? "eye" : "mail")" />
+    <div>
+        @if (_u.SignertDato is { } sig)
+        {
+            <b>Signert av @_u.SignertAv @sig.ToString("dd.MM.yyyy")</b>
+        }
+        else
+        {
+            <b>@(_u.AntallApnet == 0 ? "Kunden har ikke åpnet tilbudet ennå" : $"Kunden har åpnet tilbudet {(_u.AntallApnet == 1 ? "én gang" : $"{_u.AntallApnet} ganger")}")</b>
+        }
+        <small>@(_u.PaEpost ? $"Sendt til {_u.TilEpost}" : "Lenke laget") @_u.SendtDato.ToString("dd.MM.yyyy") kl. @_u.SendtDato.ToString("HH:mm")@(_u.SistApnet is { } sist ? $" · sist åpnet {sist:dd.MM.yyyy} kl. {sist:HH:mm}" : "")</small>
+        @if (_u.SignertDato is not null && Utsending.SignertDato is null)
+        {
+            <small class="gul">Kunden signerte nettopp. Last siden på nytt for å se tilbudet som godkjent.</small>
+        }
+        else if (Endret && _u.SignertDato is null)
+        {
+            <small class="gul">Tilbudet er endret etter at det ble sendt. Kunden ser fortsatt det gamle. Trykk «Send på nytt».</small>
+        }
+    </div>
+    @if (TenantCtx.Current is { } org)
+    {
+        <a href="@TilbudSendService.Sti(org.Id, _u.Token)" target="_blank" rel="noopener"><Icon Name="eye" />Se det kunden ser</a>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TilbudUtsending Utsending { get; set; } = null!;
+    [Parameter] public bool Endret { get; set; }
+
+    private TilbudUtsending _u = null!;
+    private readonly CancellationTokenSource _stopp = new();
+
+    protected override void OnParametersSet()
+    {
+        if (_u is null || _u.Id != Utsending.Id || Utsending.SignertDato is not null)
+        {
+            _u = Utsending;
+        }
+    }
+
+    protected override void OnAfterRender(bool forste)
+    {
+        if (forste && _u.SignertDato is null)
+        {
+            _ = FolgMed();
+        }
+    }
+
+    // Egen kobling, så den ikke kolliderer med det som lagres på siden.
+    private async Task FolgMed()
+    {
+        using var klokke = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await klokke.WaitForNextTickAsync(_stopp.Token) && _u.SignertDato is null)
+            {
+                await using var db = Db.UtenVersjon();
+                var ny = await db.TilbudUtsendinger.AsNoTracking().FirstOrDefaultAsync(x => x.Id == _u.Id, _stopp.Token);
+                if (ny is not null && (ny.AntallApnet != _u.AntallApnet || ny.SignertDato is not null))
+                {
+                    _u = ny;
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or Microsoft.Data.Sqlite.SqliteException)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        _stopp.Cancel();
+        _stopp.Dispose();
+    }
+}

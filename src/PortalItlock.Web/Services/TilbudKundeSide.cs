@@ -10,12 +10,12 @@ namespace PortalItlock.Web.Services;
 public static class TilbudKundeSide
 {
     private static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
+    private static string Kr(decimal d) => d.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("nb-NO"));
 
-    public static string Lag(Tenant? tenant, TilbudSendService.Side s, string sti, string pdf, bool forhandsvis)
+    public static string Lag(Tenant? tenant, TilbudSendService.Side s, string sti, string pdf, bool forhandsvis, PdfLogo? pdfLogo = null)
     {
         var (org, u) = (RapportProfil.Fra(tenant), s.Utsending);
         var kontakt = string.IsNullOrWhiteSpace(u.SendtAvNavn) ? org.Navn : u.SendtAvNavn;
-        var telefon = org.Telefon;
         var kan = forhandsvis || s.KanSigneres;
         var stripe = forhandsvis ? ("fv", "Forhåndsvisning. Slik ser kunden tilbudet.")
             : u.SignertDato is { } d ? ("ok", $"Godtatt av {u.SignertAv} {d:dd.MM.yyyy}")
@@ -26,24 +26,19 @@ public static class TilbudKundeSide
         // Gamle utsendinger har ikke PDF lenger.
         var vis = forhandsvis || u.Aktiv;
         var html = $"""
-<main>
-  <header class="topp">{ElektroKundeSide.Logo(tenant, org.Navn)}<small>Tilbud fra</small><h1>{E(org.Navn)}</h1><p><b>{E(u.KundeNavn)}</b></p></header>
-  {(stripe.Item1 == "" ? "" : $"<p class=\"stripe {stripe.Item1}\">{E(stripe.Item2)}</p>")}
-  <section class="inn">
-    <div class="kontakt"><span class="av">{E(ElektroKundeSide.Initialer(kontakt))}</span><div><b>{E(kontakt)}</b><small>Din kontaktperson</small>
-      {(string.IsNullOrWhiteSpace(telefon) ? "" : $"<a href=\"tel:{E(telefon.Replace(" ", ""))}\">{E(telefon)}</a>")}
-      {(string.IsNullOrWhiteSpace(s.KontaktEpost) ? "" : $"<a href=\"mailto:{E(s.KontaktEpost)}\">{E(s.KontaktEpost)}</a>")}</div></div>
-    <p class="mut midt">Tilbud {E(s.Nr)}{(u.GyldigTil is { } g ? $" · gyldig til {g:dd.MM.yyyy}" : "")}</p>
-    <h2>{E(u.Tittel)}</h2>
-    {(u.Sum > 0 ? $"<div class=\"sum\"><p><span>Sum eks. mva</span><span>{ElektroService.Kr(u.Sum)}</span></p><p><span>Mva 25 %</span><span>{ElektroService.Kr(u.Sum * 1.25m - u.Sum)}</span></p><p><span>Totalt</span><span>{ElektroService.Kr(u.Sum * 1.25m)}</span></p></div>" : "")}
-    {(vis ? $"<p><a class=\"kn p hel\" href=\"{E(pdf)}\" target=\"_blank\" rel=\"noopener\">Les hele tilbudet (PDF)</a></p><iframe class=\"pdf\" title=\"Tilbudet\" src=\"{E(pdf)}\" loading=\"lazy\"></iframe>" : "")}
-    {(u.Signatur is { } sig && u.SignertDato is { } sd ? $"<div class=\"boks\"><b>Underskrift</b><img class=\"signatur\" alt=\"Underskriften til {E(u.SignertAv)}\" src=\"{E(sig)}\"><p class=\"mut\">{E(u.SignertAv)}, {sd:dd.MM.yyyy}</p></div>" : "")}
-    <footer class="mut"><b>{E(org.Navn)}</b><br>{E(org.Bunntekst)}</footer>
-  </section>
+{(stripe.Item1 == "" ? "" : $"<p class=\"stripe {stripe.Item1}\">{E(stripe.Item2)}</p>")}
+<main class="papir">
+{ElektroKundeSide.Topp(org, pdfLogo, u.SignertDato is null ? "Tilbud" : "Tilbud · signert", ElektroKundeSide.KundeLinjer(u.KundeNavn, null),
+    [("Tilbudsnummer", s.Nr), ("Gjelder", u.Tittel), ("Vår kontakt", kontakt), ("E-post", s.KontaktEpost)],
+    [("Dato", u.SendtDato.ToString("dd.MM.yyyy")), ("Gyldig til", u.GyldigTil?.ToString("dd.MM.yyyy"))])}
+  {(u.Sum > 0 ? $"<div class=\"sum luftig\"><p><span>Sum eks. mva</span><span>{Kr(u.Sum)}</span></p><p><span>Mva 25 %</span><span>{Kr(Math.Round(u.Sum * 0.25m, 2))}</span></p><p><span>Sum inkl. mva</span><span>{Kr(u.Sum + Math.Round(u.Sum * 0.25m, 2))}</span></p></div>" : "")}
+  {(vis ? $"<p class=\"lastned\"><a class=\"kn p hel\" href=\"{E(pdf)}\" target=\"_blank\" rel=\"noopener\">Les hele tilbudet (PDF)</a></p><iframe class=\"pdf\" title=\"Tilbudet\" src=\"{E(pdf)}\" loading=\"lazy\"></iframe>" : "")}
+  {(u.Signatur is { } sig && u.SignertDato is { } sd ? $"<h3>Godtatt av kunden</h3><img class=\"signatur\" alt=\"Underskriften til {E(u.SignertAv)}\" src=\"{E(sig)}\"><p><b>{E(u.SignertAv)}, {sd:dd.MM.yyyy}</b></p>" : "")}
+  <footer>{E(org.Bunntekst)}</footer>
 </main>
 <div class="bunn"><b>{(u.Sum > 0 ? $"{ElektroService.Kr(u.Sum * 1.25m)}<small>inkl. mva</small>" : "")}</b><button type="button" class="kn" id="skriv">Spør oss</button>{(kan ? "<button type=\"button\" class=\"kn p\" id=\"godta\">Godta</button>" : "")}</div>
 <div id="lag"></div>
-<style>.hel{"{"}width:100%{"}"}.pdf{"{"}display:none;width:100%;height:80vh;border:1px solid var(--kant);border-radius:12px;margin-top:14px{"}"}@media(min-width:800px){"{"}.pdf{"{"}display:block{"}"}{"}"}.pdf+.boks{"{"}margin-top:16px{"}"}.signatur{"{"}display:block;max-width:280px;width:100%;margin:8px 0{"}"}.skrivfelt{"{"}width:100%;min-height:130px;border:1px solid #bfc5cf;border-radius:11px;padding:10px 12px;resize:vertical{"}"}</style>
+<style>.hel{"{"}width:100%{"}"}.pdf{"{"}display:none;width:100%;height:80vh;border:1px solid var(--kant);border-radius:12px;margin-top:14px{"}"}@media(min-width:800px){"{"}.pdf{"{"}display:block{"}"}{"}"}.luftig{"{"}margin-top:28px{"}"}.skrivfelt{"{"}width:100%;min-height:130px;border:1px solid #bfc5cf;border-radius:11px;padding:10px 12px;resize:vertical{"}"}</style>
 <script>var STI="{E(sti)}",FV={(forhandsvis ? "true" : "false")};</script>
 """;
         return ElektroKundeSide.Ramme($"{u.Tittel} – {org.Navn}", html, Skript);
@@ -56,7 +51,7 @@ var $=function(i){return document.getElementById(i)},tegnet=null,navn='';
 function lukk(){$('lag').innerHTML='';document.body.style.overflow=''}
 function ark(h,inn,knapp){document.body.style.overflow='hidden';$('lag').innerHTML='<div class="lag"><div class="ark" role="dialog" aria-modal="true" aria-label="'+h+'"><header><b>'+h+'</b><button type="button" id="lukk" aria-label="Lukk">×</button></header><div class="rull">'+inn+'<p class="feil" id="sf" role="alert"></p></div><div class="knapper"><button type="button" class="kn" id="tb">Tilbake</button><button type="button" class="kn p" id="nx">'+knapp+'</button></div></div></div>';$('lukk').onclick=$('tb').onclick=lukk}
 document.addEventListener('keydown',function(ev){if(ev.key==='Escape')lukk()});
-function post(hva,data){return fetch(STI+'/'+hva,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(r.status===429)return{ok:false,melding:'Litt for mange forsøk. Vent et minutt og prøv igjen.'};if(!r.ok)throw 0;return r.json()}).catch(function(){return{ok:false,melding:'Fikk ikke kontakt. Sjekk nettet og prøv igjen.'}})}
+function post(hva,data){return fetch(STI+'/'+hva+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(r.status===429)return{ok:false,melding:'Litt for mange forsøk. Vent et minutt og prøv igjen.'};if(!r.ok)throw 0;return r.json()}).catch(function(){return{ok:false,melding:'Fikk ikke kontakt. Sjekk nettet og prøv igjen.'}})}
 function godta(){
  ark('Godta tilbudet','<p class="mut">Du godtar tilbudet slik det står i PDF-en.</p><br><b>Skriv under med fingeren eller musa</b><canvas id="sig" width="900" height="300" aria-label="Felt for underskrift"></canvas><button type="button" class="lenk" id="tomsig">Tøm feltet</button><label class="felt">Fullt navn<input id="fn" maxlength="120" autocomplete="name"></label>','Godta og signer');
  $('fn').value=navn;

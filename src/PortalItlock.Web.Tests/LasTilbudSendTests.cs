@@ -81,7 +81,7 @@ public sealed class LasTilbudSendTests : IDisposable
         var u = await Sendt(await Nytt(), Utkast(pdf: true));
         var e = Assert.Single(_epost.Sendt);
         Assert.Equal(("kari@kunde.invalid", 1, "Ola Nes"), (e.Til, e.Vedlegg, e.Person));
-        Assert.Contains($"https://test.invalid/t/7-{u.Token}", e.Html);
+        Assert.Contains($"https://test.invalid/t/7-{u.Token}?k=1", e.Html);
         Assert.Contains("Hei &lt;Kari&gt;<br>Se her", e.Html);
         Assert.Equal($"7-{u.Token}", ElektroEpost.FinnLasNokkel([e.SvarTil!.ToUpperInvariant()]));
         Assert.Null(ElektroEpost.FinnNokkel([e.SvarTil]));
@@ -163,7 +163,9 @@ public sealed class LasTilbudSendTests : IDisposable
         var t = await Nytt();
         var u = await Sendt(t);
         await _s.ApnetAsync(u.Token);
-        Assert.Equal(1, (await _s.SisteAsync(t.Id))!.AntallApnet);
+        await _s.ApnetAsync(u.Token);
+        Assert.Equal(2, (await _s.SisteAsync(t.Id))!.AntallApnet);
+        Assert.Equal(1, await _db.TilbudHendelser.CountAsync(h => h.Beskrivelse.StartsWith("Kunden åpnet")));
         Assert.NotNull(await _s.KundeMeldingAsync(u.Token, " "));
         Assert.Null(await _s.KundeMeldingAsync(u.Token, "Når kan dere komme?"));
         var f = await _db.Foresporsler.SingleAsync();

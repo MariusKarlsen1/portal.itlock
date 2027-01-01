@@ -19,79 +19,84 @@ public static class ElektroKundeSide
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Encoder = JavaScriptEncoder.Default };
 
     public static string Melding(string org, string tittel, string tekst) =>
-        Ramme(tittel, $"<main><header class=\"topp\"><h1>{E(org)}</h1></header><section class=\"inn\"><h2>{E(tittel)}</h2><p class=\"mut\">{E(tekst)}</p></section></main>", "");
+        Ramme(tittel, $"<main class=\"papir\"><p class=\"mut\">{E(org)}</p><h1>{E(tittel)}</h1><p>{E(tekst)}</p></main>", "");
 
-    internal static string Logo(Tenant? tenant, string navn) => tenant?.LogoData is { Length: > 0 and < 400_000 } l
-        ? $"<img class=\"logo\" alt=\"{E(navn)}\" src=\"data:{E(FilSikkerhet.TryggContentType(tenant.LogoContentType ?? "image/png"))};base64,{Convert.ToBase64String(l)}\">"
-        : "";
+    /// Toppen av arket, lik «Enkelt tilbud» på PDF: kunden til venstre, firmaet til høyre, så tittel og fakta.
+    internal static string Topp(RapportProfil org, PdfLogo? logo, string tittel, IEnumerable<string?> kunde, (string Navn, string? Verdi)[] venstre, (string Navn, string? Verdi)[] hoyre)
+    {
+        var bilde = logo is null ? null : org.LogoTilSkjerm(logo);
+        string Linjer(IEnumerable<string?> l) => string.Concat(l.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => $"<div>{E(s!.Trim())}</div>"));
+        string Fakta((string Navn, string? Verdi)[] f) => "<dl>" + string.Concat(f.Where(x => !string.IsNullOrWhiteSpace(x.Verdi)).Select(x => $"<dt>{E(x.Navn)}</dt><dd>{E(x.Verdi)}</dd>")) + "</dl>";
+        var telefon = string.IsNullOrWhiteSpace(org.Telefon) ? "" : $"<div>Telefon <a href=\"tel:{E(org.Telefon.Replace(" ", ""))}\">{E(org.Telefon)}</a></div>";
+        var epost = string.IsNullOrWhiteSpace(org.Epost) ? "" : $"<div><a href=\"mailto:{E(org.Epost)}\">{E(org.Epost)}</a></div>";
+        return $"""
+<style>:root{"{"}--pri:{org.TemaHex};--navy:{org.TemaHex}{"}"}</style>
+<header class="hode"><div class="til">{Linjer(kunde)}</div><div class="fra">{(bilde is null ? "" : $"<img class=\"logo\" alt=\"{E(org.Navn)}\" src=\"{E(bilde)}\">")}<b>{E(org.Navn)}</b>{Linjer([org.Adresse, org.OrgNr is null ? null : $"Org.nr {org.OrgNr}"])}{telefon}{epost}{Linjer([org.Nettside])}</div></header>
+<h1>{E(tittel)}</h1>
+<div class="fakta">{Fakta(venstre)}{Fakta(hoyre)}</div>
+""";
+    }
+
+    internal static IEnumerable<string?> KundeLinjer(string? navn, string? adresse) => new[] { navn }.Concat((adresse ?? "").Split([',', '\n']));
 
     public static object Meldinger(ElektroTilbud t) => t.Meldinger.Select(m => new { kunde = m.FraKunde, tekst = m.Tekst, tid = m.Tid.ToString("dd.MM.yyyy HH:mm") });
 
-    public static string Side(Tenant? tenant, ElektroTilbud t, ElektroKundeTilbud v, string? svartid, string sti, bool forhandsvis)
+    public static string Side(Tenant? tenant, ElektroTilbud t, ElektroKundeTilbud v, string? svartid, string sti, bool forhandsvis, PdfLogo? pdfLogo = null)
     {
         var org = RapportProfil.Fra(tenant);
         var utlopt = ElektroBeregning.ErUtlopt(t.Status, v.GyldigTil, NorskTid.Idag);
         var valgte = ElektroBeregning.Les<ElektroInnhold>(t.Innhold).Tillegg.SelectMany(ElektroBeregning.AlleLinjer).Where(l => l.Valgt).Select(l => l.Id);
         var data = JsonSerializer.Serialize(new
         {
-            v, sti, forhandsvis, utlopt, versjon = ElektroService.Versjon(t),
+            v, vis = v.Valg, sti, forhandsvis, utlopt, versjon = ElektroService.Versjon(t),
             signert = t.Status == ElektroStatus.Signert ? new { av = t.SignertAv, dato = t.SignertDato?.ToString("dd.MM.yyyy"), oppstart = t.Oppstart, valgte } : null,
             meldinger = Meldinger(t), svartid
         }, Json);
-        var logo = Logo(tenant, org.Navn);
-        var kontakt = string.IsNullOrWhiteSpace(v.Kontakt) ? org.Navn : v.Kontakt;
-        var epost = string.IsNullOrWhiteSpace(v.KontaktEpost) ? org.Epost : v.KontaktEpost;
+        var signert = t.Status == ElektroStatus.Signert;
         var html = $"""
-<main>
-  <header class="topp">{logo}<small>Tilbud fra</small><h1>{E(org.Navn)}</h1><p><b>{E(v.KundeNavn)}</b></p><p class="svak">{E(v.KundeAdresse)}</p></header>
-  <div id="status"></div>
-  <section class="inn">
-    <div class="kontakt"><span class="av">{E(Initialer(kontakt))}</span><div><b>{E(kontakt)}</b><small>Din kontaktperson</small>
-      {(string.IsNullOrWhiteSpace(org.Telefon) ? "" : $"<a href=\"tel:{E(org.Telefon.Replace(" ", ""))}\">{E(org.Telefon)}</a>")}
-      {(string.IsNullOrWhiteSpace(epost) ? "" : $"<a href=\"mailto:{E(epost)}\">{E(epost)}</a>")}</div></div>
-    <p class="mut midt">Tilbud {v.Nummer}{(v.GyldigTil is { } g ? $" · gyldig til {g:dd.MM.yyyy}" : "")}{(forhandsvis ? "" : $" · <a href=\"{E(sti)}/pdf\">Last ned PDF</a>")}</p>
-    <h2>{E(v.Navn)}</h2>
-    <p class="tekst">{E(v.Beskrivelse)}</p>
-    <p class="mut" id="mva"></p>
-    <div id="deler"></div><div id="tillegg"></div><div class="sum" id="sum"></div><div id="forbehold"></div>
-    <footer class="mut"><b>{E(org.Navn)}</b><br>{E(org.Bunntekst)}</footer>
-  </section>
+<div id="status"></div>
+<main class="papir">
+{Topp(org, pdfLogo, signert ? "Tilbud · signert" : "Tilbud", KundeLinjer(v.KundeNavn, v.KundeAdresse),
+    [("Tilbudsnummer", v.Nummer.ToString()), ("Gjelder", v.Navn), ("Vår kontakt", string.IsNullOrWhiteSpace(v.Kontakt) ? null : v.Kontakt), ("E-post", v.KontaktEpost)],
+    [("Dato", (v.Dato ?? NorskTid.Idag).ToString("dd.MM.yyyy")), ("Gyldig til", v.GyldigTil?.ToString("dd.MM.yyyy"))])}
+  {(string.IsNullOrWhiteSpace(v.Beskrivelse) ? "" : $"<p class=\"tekst\">{E(v.Beskrivelse.Trim())}</p>")}
+  <div id="deler"></div><div class="sum" id="sum"></div><div id="tillegg"></div><div id="forbehold"></div>
+  {(signert && !string.IsNullOrWhiteSpace(t.Signatur) ? $"<h3>Godtatt av kunden</h3><img class=\"signatur\" alt=\"Underskriften til {E(t.SignertAv)}\" src=\"{E(t.Signatur)}\"><p><b>{E(t.SignertAv)}, {t.SignertDato:dd.MM.yyyy}</b></p><p class=\"mut\">Ønsket oppstart: {E(t.Oppstart)}</p>" : "")}
+  <footer>{E(org.Bunntekst)}</footer>
 </main>
-<div class="bunn"><b id="total"></b><button type="button" class="kn ik" id="aapneChat" aria-label="Meldinger"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button><button type="button" class="kn p" id="godta">Godta</button></div>
+<div class="bunn"><b id="total"></b><a class="kn ned" {(forhandsvis ? "" : $"href=\"{E(sti)}/pdf\"")} aria-label="Last ned PDF"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></svg><span>Last ned PDF</span></a><button type="button" class="kn ik" id="aapneChat" aria-label="Meldinger"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button><button type="button" class="kn p" id="godta">Godta</button></div>
 <div id="lag"></div>
 <script type="application/json" id="data">{data}</script>
 """;
         return Ramme($"{v.Navn} – {org.Navn}", html, Skript);
     }
 
-    internal static string Initialer(string navn) => string.Concat(navn.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(s => char.ToUpperInvariant(s[0])));
-
     internal static string Ramme(string tittel, string innhold, string skript) => $$"""
 <!doctype html>
 <html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>{{E(tittel)}}</title>
 <style>
-:root{--navy:#0F1B33;--ink:#14213D;--mut:#5C667C;--pri:#194783;--kant:#DADDE3;--lys:#F7F7F8}
-*{box-sizing:border-box}body{margin:0;font:16px/1.5 "Inter Tight","Segoe UI",system-ui,sans-serif;color:var(--ink);background:#fff}
+:root{--navy:#1E2430;--ink:#1E2430;--mut:#5B6680;--pri:#194783;--kant:#D9DDE3;--lys:#F7F7F8}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 "Inter Tight","Segoe UI",system-ui,sans-serif;color:var(--ink);background:#ECEDEF}
 h1,h2,h3,p{margin:0}button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:2px solid #5B8DEF;outline-offset:2px}
-main{max-width:760px;margin:0 auto;padding-bottom:110px}.mut,small{color:var(--mut);font-size:14px}.midt{text-align:center}a{color:var(--pri)}
-.topp{background:linear-gradient(140deg,var(--navy),var(--pri));color:#fff;text-align:center;padding:34px 18px 26px;overflow-wrap:anywhere}.topp h1{font-size:27px;margin-bottom:12px}.topp small,.svak{color:#c5cee0;font-size:14px}
-.logo{display:block;max-width:200px;max-height:64px;margin:0 auto 14px;background:#fff;border-radius:10px;padding:8px}
-.inn{padding:16px;overflow-wrap:anywhere}.inn h2{font-size:23px;margin:14px 0 4px}.tekst{white-space:pre-line;margin-bottom:12px}
-.kontakt{display:flex;gap:14px;align-items:center;background:var(--navy);color:#fff;border-radius:14px;padding:15px;margin-bottom:14px}.kontakt small{display:block;color:#c5cee0}.kontakt a{color:#fff;display:block;font-size:14.5px}.kontakt>div{min-width:0}
-.av{width:50px;height:50px;border-radius:50%;background:#E7EEF8;color:var(--pri);display:grid;place-items:center;font-weight:700;flex:none}
-.del{border:1px solid var(--kant);border-radius:12px;margin:8px 0;overflow:hidden}.del>button{width:100%;border:0;background:#fff;padding:13px;display:flex;gap:9px;align-items:center;font-weight:700;text-align:left}.del>button:before{content:"";width:8px;height:8px;border:solid;border-width:0 2px 2px 0;transform:rotate(-45deg);flex:none;transition:.15s}.del>button[aria-expanded=true]:before{transform:rotate(45deg)}
-.del>button span:last-child,.linje>span:last-child{margin-left:auto;white-space:nowrap}.del>div{padding:2px 13px 10px}.linje{display:flex;gap:12px;padding:9px 0;border-top:1px solid #e8eaee}.linje:first-child{border:0}.linje small{display:block}
+.mut,small{color:var(--mut);font-size:14px}a{color:var(--pri)}
+.papir{max-width:820px;margin:24px auto 120px;background:#fff;padding:52px 56px 34px;box-shadow:0 1px 3px rgba(30,36,48,.12),0 10px 34px rgba(30,36,48,.1);font-size:15px;line-height:1.45;overflow-wrap:anywhere}
+.hode{display:flex;justify-content:space-between;gap:24px}.til{padding-top:44px;font-size:16px;min-width:0}.fra{text-align:right;font-size:14px;max-width:55%}.fra b{display:block;font-size:15px}.fra a{color:inherit;text-decoration:none}.logo{display:block;max-width:220px;max-height:56px;margin:0 0 12px auto}
+.papir h1{font-size:32px;line-height:1.2;margin:38px 0 12px}.fakta{display:flex;gap:8px 30px;border-left:3px solid var(--pri);padding-left:14px}.fakta dl{display:grid;grid-template-columns:auto 1fr;gap:4px 18px;margin:0;align-content:start}.fakta dl:first-child{flex:1.5}.fakta dl:last-child{flex:1}.fakta dt{color:var(--mut)}.fakta dd{margin:0;font-weight:600;min-width:0}
+.tgr{margin:12px 0 6px}.tekst{white-space:pre-line;margin-top:26px}
+.tab{width:100%;border-collapse:collapse;margin-top:30px}.tab th,.tab td{text-align:right;padding:5px 0 5px 12px;vertical-align:top;white-space:nowrap}.tab th:first-child,.tab td:first-child{text-align:left;padding-left:0;white-space:normal}.tab th{font-size:14px;border-bottom:1.5px solid var(--ink);padding-bottom:6px}.tab th small,.tab td small{display:block;font-weight:400;font-size:12px}.tab .gr td{font-weight:700;font-size:16px;padding-top:16px}.tab .ds td{border-top:1px solid var(--kant);font-weight:600}.tab .tot td{border-top:1.5px solid var(--ink);font-weight:700;padding-top:9px}.tab .luft td{padding:7px}
+h3{font-size:16px;margin:28px 0 8px}.sum{margin-top:16px;border-top:1.5px solid var(--ink)}.sum p{display:flex;justify-content:space-between;gap:10px;padding:6px 0}.sum p:last-child{border-top:1.5px solid var(--ink);font-size:17px;font-weight:700}.medtab{display:none}
+.papir ul{margin:4px 0 0;padding-left:20px}.signatur{display:block;max-width:280px;width:100%;margin:8px 0;border-bottom:1px solid var(--ink)}.lastned{margin-top:26px}footer{border-top:1px solid var(--kant);padding-top:12px;margin-top:30px;font-size:12px;color:var(--mut)}.boks{border:1px solid var(--kant);border-radius:12px;padding:14px;margin-bottom:16px}
+@media(max-width:640px){.papir{margin:0 0 84px;padding:22px 18px 28px;box-shadow:none}.hode{flex-direction:column-reverse;gap:22px}.til{padding-top:0}.fra{text-align:left;max-width:none}.logo{margin-left:0}.papir h1{font-size:28px;margin-top:24px}.fakta{flex-direction:column}.fakta dl{grid-template-columns:108px 1fr}.pc{display:none!important}.ned{width:44px;padding:0!important}.ned span{display:none}.medtab{display:block} }
 .valg{display:flex;gap:12px;align-items:center;border:1px solid var(--kant);border-radius:12px;padding:13px;margin-bottom:8px;cursor:pointer}.valg.pa{border-color:var(--pri);box-shadow:0 0 0 1px var(--pri);background:#f5f8fd}.valg input{width:20px;height:20px;accent-color:var(--pri);flex:none;margin:0}.valg div{flex:1;min-width:0}.valg small{display:block}.valg b:last-child{white-space:nowrap}
-h3{font-size:17px;margin:16px 0 8px}.sum{margin:18px 0}.sum p{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #e8eaee}.sum p:last-child{border:0;font-size:20px;font-weight:800}
-.boks{border:1px solid var(--kant);border-radius:12px;padding:14px;margin-bottom:16px}.boks ul{margin:8px 0 0;padding-left:20px}footer{border-top:1px solid var(--kant);padding-top:14px;margin-top:20px}
-.bunn{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--kant);padding:11px max(16px,calc(50vw - 364px)) calc(11px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center}.bunn b{flex:1;line-height:1.25}.bunn b small{font-weight:500;display:block}
+.boks ul{margin:8px 0 0;padding-left:20px}
+.bunn{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--kant);padding:11px max(16px,calc(50vw - 410px)) calc(11px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center}.bunn b{flex:1;line-height:1.25}.bunn b small{font-weight:500;display:block}
 .kn{height:44px;border:1px solid #c3c8d1;border-radius:11px;background:#fff;padding:0 17px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;color:var(--ink)}.kn.p{background:var(--pri);border-color:var(--pri);color:#fff}.kn:disabled{opacity:.45;cursor:default}.kn.ik{width:44px;padding:0;position:relative}.kn svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .stripe{padding:13px 16px;text-align:center;font-weight:700}.stripe.ok{background:#E6F3EB;color:#1F6B41}.stripe.ut{background:#FBEAE5;color:#A33A1E}.stripe.fv{background:#E7EEF8;color:var(--pri);font-weight:600;font-size:14px}
 .lag{position:fixed;inset:0;background:rgba(15,27,51,.5);display:flex;justify-content:center;align-items:flex-end}.ark{background:#fff;width:min(560px,100%);height:min(720px,100dvh);display:flex;flex-direction:column;border-radius:16px 16px 0 0;overflow:hidden}@media(min-width:600px){.lag{align-items:center}.ark{border-radius:16px} }
 .ark header{background:var(--navy);color:#fff;padding:13px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px}.ark header b{display:block}.ark header small{color:#c5cee0}.ark header button{border:0;background:none;color:#fff;font-size:28px;line-height:1;width:40px;height:40px}
 .rull{flex:1;overflow:auto;padding:16px}.steg{display:flex;justify-content:center;gap:26px;margin-bottom:16px;font-size:14px;color:var(--mut);text-align:center}.steg i{display:grid;place-items:center;font-style:normal;width:29px;height:29px;border-radius:50%;border:1px solid var(--kant);margin:0 auto 3px;font-weight:700}.steg .na{color:var(--ink);font-weight:700}.steg .na i{background:var(--navy);color:#fff}
-.ark .knapper{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--kant);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}.bo{max-width:82%;width:fit-content;padding:10px 14px;border-radius:14px;background:#eceff4;margin-bottom:10px;white-space:pre-line;overflow-wrap:anywhere}.bo.meg{background:var(--navy);color:#fff;margin-left:auto}.bo small{display:block;font-size:12px;margin-top:3px}.bo.meg small{color:#c5cee0}
+.rull .sum{margin:0 0 14px}.ark .knapper{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--kant);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}.bo{max-width:82%;width:fit-content;padding:10px 14px;border-radius:14px;background:#eceff4;margin-bottom:10px;white-space:pre-line;overflow-wrap:anywhere}.bo.meg{background:var(--navy);color:#fff;margin-left:auto}.bo small{display:block;font-size:12px;margin-top:3px}.bo.meg small{color:#c5cee0}
 .skriv{display:flex;gap:9px;padding:12px;border-top:1px solid var(--kant)}.skriv input,.felt input{flex:1;width:100%;height:46px;border:1px solid #bfc5cf;border-radius:11px;padding:0 12px;min-width:0}.felt{display:block;font-weight:600;font-size:14.5px;margin-bottom:12px}.felt input{display:block;margin-top:5px;font-weight:400;font-size:16px}
 canvas{width:100%;height:150px;border:1px dashed #9aa4b5;border-radius:12px;touch-action:none;display:block;margin:6px 0 4px}.lenk{border:0;background:none;color:var(--pri);padding:4px 0 12px;text-decoration:underline;font-size:14px}.feil{color:#A33A1E;font-weight:600}.kryss{display:flex;gap:10px;margin-top:10px;font-size:14.5px}.kryss input{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:var(--pri)}
 </style></head><body>{{innhold}}{{skript}}</body></html>
@@ -100,7 +105,7 @@ canvas{width:100%;height:150px;border:1px dashed #9aa4b5;border-radius:12px;touc
     private const string Skript = """
 <script>
 (function(){
-var d=JSON.parse(document.getElementById('data').textContent),v=d.v,$=function(i){return document.getElementById(i)},valgt={},aapen={},steg=0,oppstart='',datoer=['','',''],navn='',frist=false,tegnet=null,mf=v.erPrivat?1.25:1;
+var d=JSON.parse(document.getElementById('data').textContent),v=d.v,vis=d.vis,kol=vis.belop||vis.delsum,$=function(i){return document.getElementById(i)},valgt={},steg=0,oppstart='',datoer=['','',''],navn='',frist=false,tegnet=null,mf=v.erPrivat?1.25:1;
 var laast=!!d.signert||d.utlopt;
 if(d.signert)d.signert.valgte.forEach(function(i){valgt[i]=1});
 function e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -109,26 +114,38 @@ function ant(n){return n.toLocaleString('nb-NO')}
 function linjer(x){return x.linjer.concat.apply(x.linjer,x.rom.map(linjer))}
 function runde(n){return Math.floor(n+.5)}
 function total(){var s=0;v.deler.forEach(function(x){s+=x.sum});v.tillegg.forEach(function(x){linjer(x).forEach(function(l){if(valgt[l.id])s+=l.pris})});return runde(s*(1-v.rabatt/100))}
-function pris(n){return v.visPriser?kr(n*mf):''}
-function del(x){var o=aapen[x.id];return '<div class="del"><button type="button" aria-expanded="'+!!o+'" data-del="'+e(x.id)+'"><span>'+e(x.navn)+'</span><span>'+pris(x.sum)+'</span></button>'+(o?'<div>'+x.rom.map(del).join('')+x.linjer.map(function(l){return '<div class="linje"><span>'+e(l.navn)+'<small>'+ant(l.antall)+' stk'+(l.beskrivelse?' · '+e(l.beskrivelse):'')+'</small></span><span>'+pris(l.pris)+'</span></div>'}).join('')+'</div>':'')+'</div>'}
-function tillegg(){return v.tillegg.map(function(x){return '<h3>'+e(x.navn)+'</h3>'+linjer(x).map(function(l){return '<label class="valg '+(valgt[l.id]?'pa':'')+'"><input type="checkbox" data-valg="'+e(l.id)+'" '+(valgt[l.id]?'checked ':'')+(laast?'disabled':'')+'><div>'+e(l.navn)+'<small>'+ant(l.antall)+' stk'+(l.beskrivelse?' · '+e(l.beskrivelse):'')+'</small></div><b>'+kr(l.pris*mf*(1-v.rabatt/100))+'</b></label>'}).join('')}).join('')}
+function kr2(n){return n.toLocaleString('nb-NO',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function r2(n){return Math.round(n*100+1e-6)/100}
+// Samme tabell og valg som på PDF-en. På mobil skjules kolonnene som ikke får plass (pc).
+var EKS=v.erPrivat&&vis.mva?'pc':'',INK=v.erPrivat?'':'pc';
+function belop(t){var l=[],b={},s=0,st=null;v.deler.forEach(function(x){l=l.concat(linjer(x))});v.tillegg.forEach(function(x){l=l.concat(linjer(x).filter(function(y){return valgt[y.id]}))});
+ l.forEach(function(y){b[y.id]=r2(y.pris*(1-v.rabatt/100));s+=b[y.id];if(!st||y.pris>st.pris)st=y});if(st)b[st.id]=r2(b[st.id]+t-s);return b}
+function rad(k,navn,a,enh,rab,b,under){var p=function(x){return x===''?'':kr2(x)},c=function(x,y){return '<td class="'+(y||'')+'">'+x+'</td>'};
+ return '<tr class="'+k+'"><td>'+e(navn)+(under&&vis.tekst?'<small>'+e(under)+'</small>':'')+'</td>'+c(a)+(vis.enhetspris?c(p(enh),kol?'pc':''):'')+(vis.rabatt?c(rab,kol?'pc':''):'')+(kol?c(p(b),EKS):'')+(vis.mva?c(k==='ds'||b===''?'':p(r2(b*.25)),'pc')+c(p(b===''?'':b+r2(b*.25)),INK):'')+'</tr>'}
+function gruppe(x,over,med,bl){var n=over?over+' – '+x.navn:x.navn,l=x.linjer.filter(med),s=0,h='';
+ if(l.length){h='<tr class="gr"><td colspan="7">'+e(n)+'</td></tr>'+l.map(function(y){var b=bl[y.id];s+=b;return rad('',y.navn,ant(y.antall)+' stk',y.antall?r2((vis.rabatt?y.pris:b)/y.antall):'',ant(v.rabatt)+' %',vis.belop?b:'',y.beskrivelse)}).join('')+(vis.delsum?rad('ds','Delsum','','','',s):'')}
+ return h+x.rom.map(function(y){return gruppe(y,n,med,bl)}).join('')}
+function tabell(t){var bl=belop(t),k=function(a,b,c){return '<th class="'+(c||'')+'">'+a+'<small>'+(b||'&nbsp;')+'</small></th>'};
+ return '<table class="tab"><thead><tr><th>Beskrivelse</th>'+k('Antall')+(vis.enhetspris?k('Enh.pris','eks. mva',kol?'pc':''):'')+(vis.rabatt?k('Rabatt','',kol?'pc':''):'')+(kol?k('Beløp','eks. mva',EKS):'')+(vis.mva?k('Mva','25 %','pc')+k('Beløp','inkl. mva',INK):'')+'</tr></thead><tbody>'
+ +v.deler.map(function(x){return gruppe(x,'',function(){return 1},bl)}).join('')+v.tillegg.map(function(x){return gruppe(x,'Tillegg',function(l){return valgt[l.id]},bl)}).join('')
+ +(vis.mva?'<tr class="luft pc"><td></td></tr>'+rad('tot pc','Sum','','','',t):'')+'</tbody></table>'}
+function tillegg(){return v.tillegg.map(function(x){return '<p class="tgr"><b>'+e(x.navn)+'</b></p>'+linjer(x).map(function(l){return '<label class="valg '+(valgt[l.id]?'pa':'')+'"><input type="checkbox" data-valg="'+e(l.id)+'" '+(valgt[l.id]?'checked ':'')+(laast?'disabled':'')+'><div>'+e(l.navn)+'<small>'+ant(l.antall)+' stk'+(l.beskrivelse&&vis.tekst?' · '+e(l.beskrivelse):'')+'</small></div><b>'+kr(l.pris*mf*(1-v.rabatt/100))+'</b></label>'}).join('')}).join('')}
 function tegn(){
  var t=total();
- $('mva').textContent=v.visPriser||v.tillegg.length?(v.erPrivat?'Prisene er inkl. mva.':'Prisene er eks. mva.'):'';
- $('deler').innerHTML=v.deler.map(del).join('');
- $('tillegg').innerHTML=v.tillegg.length?'<h2>Tillegg du kan velge</h2><p class="mut">Summen endres med en gang.</p>'+tillegg():'';
- $('sum').innerHTML=(v.rabatt?'<p><span>Rabatt</span><span>'+ant(v.rabatt)+' %</span></p>':'')+'<p><span>Sum eks. mva</span><span>'+kr(t)+'</span></p><p><span>Mva 25 %</span><span>'+kr(t*1.25-t)+'</span></p><p><span>Totalt</span><span>'+kr(t*1.25)+'</span></p>';
- $('forbehold').innerHTML=v.forbehold.length?'<div class="boks"><b>Tilbudet forutsetter</b><ul>'+v.forbehold.map(function(f){return '<li>'+e(f)+'</li>'}).join('')+'</ul></div>':'';
+ $('deler').innerHTML=tabell(t);
+ $('sum').className='sum'+(vis.mva?' medtab':'');
+ $('sum').innerHTML='<p><span>Sum eks. mva</span><span>'+kr2(t)+'</span></p><p><span>Mva 25 %</span><span>'+kr2(r2(t*.25))+'</span></p><p><span>Sum inkl. mva</span><span>'+kr2(t+r2(t*.25))+'</span></p>';
+ $('tillegg').innerHTML=v.tillegg.length&&!d.signert?'<h3>Tillegg du kan velge</h3><p class="mut">Kryss av det du vil ha med, så endres summen. Prisene er '+(v.erPrivat?'inkl.':'eks.')+' mva.</p>'+tillegg():'';
+ $('forbehold').innerHTML=v.forbehold.length?'<h3>Tilbudet forutsetter</h3><ul>'+v.forbehold.map(function(f){return '<li>'+e(f)+'</li>'}).join('')+'</ul>':'';
  $('total').innerHTML=kr(t*1.25)+'<small>inkl. mva</small>';
  $('status').innerHTML=d.forhandsvis?'<p class="stripe fv">Forhåndsvisning. Slik ser kunden tilbudet.</p>':d.signert?'<p class="stripe ok">Signert av '+e(d.signert.av)+' '+e(d.signert.dato)+'</p>':d.utlopt?'<p class="stripe ut">Tilbudet har gått ut. Skriv til oss hvis du vil ha det likevel.</p>':'';
  $('godta').style.display=laast?'none':'';
 }
-document.addEventListener('click',function(ev){var b=ev.target.closest('[data-del]');if(b){aapen[b.dataset.del]=!aapen[b.dataset.del];tegn()}});
 document.addEventListener('change',function(ev){var i=ev.target.dataset;if(i&&i.valg){if(ev.target.checked)valgt[i.valg]=1;else delete valgt[i.valg];tegn();if(steg)godta()}});
 function lukk(){steg=0;chat=false;$('lag').innerHTML='';document.body.style.overflow=''}
 function ark(h,u,inn){document.body.style.overflow='hidden';$('lag').innerHTML='<div class="lag"><div class="ark" role="dialog" aria-modal="true" aria-label="'+e(h)+'"><header><div><b>'+e(h)+'</b>'+(u?'<small>'+e(u)+'</small>':'')+'</div><button type="button" id="lukk" aria-label="Lukk">×</button></header>'+inn+'</div></div>';$('lukk').onclick=lukk}
 document.addEventListener('keydown',function(ev){if(ev.key==='Escape')lukk()});
-function post(hva,data){return fetch(d.sti+'/'+hva,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(r.status===429)return{ok:false,melding:'Litt for mange forsøk. Vent et minutt og prøv igjen.'};if(!r.ok)throw 0;return r.json()}).catch(function(){return{ok:false,melding:'Fikk ikke kontakt. Sjekk nettet og prøv igjen.'}})}
+function post(hva,data){return fetch(d.sti+'/'+hva+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(r.status===429)return{ok:false,melding:'Litt for mange forsøk. Vent et minutt og prøv igjen.'};if(!r.ok)throw 0;return r.json()}).catch(function(){return{ok:false,melding:'Fikk ikke kontakt. Sjekk nettet og prøv igjen.'}})}
 var chat=false;
 function visChat(){chat=true;
  ark('Meldinger',d.svartid,'<div class="rull" id="bobler"></div><form class="skriv"><input id="ny" maxlength="2000" autocomplete="off" placeholder="Skriv en melding" aria-label="Skriv en melding"><button class="kn p">Send</button></form><p class="feil" id="cf" role="alert" style="padding:0 14px 8px"></p>');bobler();
@@ -160,7 +177,7 @@ function sign(){var c=$('sig'),x=c.getContext('2d'),p=false;x.lineWidth=5;x.line
   var k=this;k.disabled=true;f.textContent='';post('signer',{navn:navn,oppstart:naar(),signatur:tegnet,startForFrist:frist,tillegg:Object.keys(valgt),versjon:d.versjon}).then(function(r){if(r.ok)location.reload();else{k.disabled=false;f.textContent=r.melding}})}
 }
 $('aapneChat').onclick=visChat;$('godta').onclick=function(){steg=1;godta()};
-tegn();if(!d.forhandsvis)post('apnet',{});
+tegn();if(!d.forhandsvis)post('apnet',{});else{scrollTo(0,+window.name||0);addEventListener('scroll',function(){window.name=String(scrollY)})}
 })();
 </script>
 """;

@@ -62,7 +62,7 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         db.Entry(lagret).State = EntityState.Detached;
         db.Entry(ny).State = EntityState.Detached;
 
-        if (medEpost && !await EpostAsync(org, ny, t.Nr, ny.Tekst, false, $"{baseUrl.TrimEnd('/')}{Sti(org.Id, ny.Token)}", u.MedPdf ? pdf : null, ny.TilEpost!, u.BrukerNavn))
+        if (medEpost && !await EpostAsync(org, ny, t.Nr, ny.Tekst, false, KundeUrl(baseUrl, org.Id, ny.Token), u.MedPdf ? pdf : null, ny.TilEpost!, u.BrukerNavn))
         {
             await db.TilbudUtsendinger.Where(x => x.Id == ny.Id).ExecuteDeleteAsync();
             await lagretPdf.SlettAsync(lagret.Id);
@@ -80,6 +80,9 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
     }
 
     public static string Sti(int tenantId, string token) => $"/t/{tenantId}-{token}";
+
+    /// Lenken kunden får. Med merket telles åpningen alltid, også i en nettleser der noen er logget inn i portalen.
+    public static string KundeUrl(string baseUrl, int tenantId, string token) => baseUrl.TrimEnd('/') + Sti(tenantId, token) + ElektroService.KundeMerke;
 
     /// E-posten slik kunden får den. Brukes også til forhåndsvisningen.
     public static string EpostHtml(Tenant org, string nr, string tittel, DateTime? gyldigTil, string? kontakt, string tekst, string url, bool svar)
@@ -156,8 +159,17 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
     public async Task<byte[]?> PdfAsync(TilbudUtsending u) =>
         await db.LagredePdfer.AsNoTracking().Where(p => p.Id == u.PdfId && p.EntityType == PdfType).Select(p => p.Data).FirstOrDefaultAsync();
 
-    public Task ApnetAsync(string token) => db.TilbudUtsendinger.Where(x => x.Token == token && x.Aktiv && x.SignertDato == null).ExecuteUpdateAsync(s => s
-        .SetProperty(x => x.AntallApnet, x => x.AntallApnet + 1).SetProperty(x => x.SistApnet, NorskTid.Na));
+    public async Task ApnetAsync(string token)
+    {
+        var na = NorskTid.Na;
+        if (await db.TilbudUtsendinger.Where(x => x.Token == token && x.Aktiv && x.SignertDato == null).ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.AntallApnet, x => x.AntallApnet + 1).SetProperty(x => x.SistApnet, na)) == 1
+            && await db.TilbudUtsendinger.Where(x => x.Token == token && x.AntallApnet == 1).Select(x => (int?)x.TilbudId).FirstOrDefaultAsync() is { } tilbudId)
+        {
+            db.TilbudHendelser.Add(new TilbudHendelse { TilbudId = tilbudId, Beskrivelse = "Kunden åpnet tilbudet for første gang." });
+            await db.SaveChangesAsync();
+        }
+    }
 
     public sealed record Signering(string? Navn, string? Signatur);
 
@@ -294,6 +306,6 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         }
         // Er tilbudet sendt på nytt, får kunden den nyeste lenken.
         var siste = await SisteAsync(u.TilbudId) ?? u;
-        return await EpostAsync(org, siste, u.Tilbud.Nr, tekst, true, $"{baseUrl.TrimEnd('/')}{Sti(org.Id, siste.Token)}", null, f.FraEpost, avsender) ? null : "E-posten ble ikke sendt. Prøv igjen.";
+        return await EpostAsync(org, siste, u.Tilbud.Nr, tekst, true, KundeUrl(baseUrl, org.Id, siste.Token), null, f.FraEpost, avsender) ? null : "E-posten ble ikke sendt. Prøv igjen.";
     }
 }

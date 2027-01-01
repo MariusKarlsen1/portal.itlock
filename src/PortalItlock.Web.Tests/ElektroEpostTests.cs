@@ -64,7 +64,7 @@ public sealed class ElektroEpostTests : IDisposable
         Assert.Null(await _s.EpostAsync(t.Id, "Hei <Kari>\nSe her", "Ola", Url, [1, 2]));
         var e = Assert.Single(_epost.Sendt);
         Assert.Equal(("kari@kunde.invalid", 1, 7), (e.Til, e.Vedlegg, e.Org));
-        Assert.Contains($"{Url}/e/7-{t.Token}", e.Html);
+        Assert.Contains($"{Url}/e/7-{t.Token}?k=1", e.Html);
         Assert.Contains("Hei &lt;Kari&gt;<br>Se her", e.Html);
         Assert.Equal($"7-{t.Token}", ElektroEpost.FinnNokkel(["annen@x.invalid", e.SvarTil!.ToUpperInvariant()]));
         var m = Assert.Single((await _s.HentAsync(t.Id))!.Meldinger);

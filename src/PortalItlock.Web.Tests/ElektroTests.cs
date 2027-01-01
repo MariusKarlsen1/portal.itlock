@@ -105,6 +105,26 @@ public sealed class ElektroTests : IDisposable
     }
 
     [Fact]
+    public async Task Valgene_i_send_tilbud_styrer_det_kunden_ser()
+    {
+        var t = await Sendt();
+        var i = Innhold();
+        Assert.True(TilKunde(t, i).Valg.Belop == t.VisPriser);
+        i.Rabatt = 7;
+        i.Vis = new ElektroVis { Delsum = true };
+        var v = LesVisning(Skriv(TilKunde(t, i)))!;
+        Assert.True(v.Valg is { Delsum: true, Belop: false, Enhetspris: false, Rabatt: true });
+        Assert.Equal(t.ErPrivat, v.Valg.Mva);
+        // Linjene blir alltid lik summen, også med rabatt.
+        var alle = v.Tillegg.SelectMany(AlleLinjer).Select(l => l.Id).ToHashSet();
+        Assert.Equal(KundeSum(v, alle), KundeBelop(v, alle).Values.Sum());
+        foreach (var vis in new[] { new ElektroVis(), new ElektroVis { Enhetspris = true, Belop = true }, ElektroVis.Standard(true) })
+        {
+            Assert.True(ElektroPdf.Lag(t, v with { Vis = vis }, null, new PdfLogo(new Miljo())).Length > 1000);
+        }
+    }
+
+    [Fact]
     public async Task Tekst_fra_tilbudet_kan_ikke_kjore_skript_hos_kunden()
     {
         var t = await Sendt();

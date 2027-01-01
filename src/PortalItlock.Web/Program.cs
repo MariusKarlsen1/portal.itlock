@@ -2034,7 +2034,7 @@ app.MapGet("/elektro/tilbud/{id:int}/forhandsvis", async (int id, HttpContext ht
     // Signerte tilbud vises slik kunden godtok dem, resten slik de blir hvis de sendes nå.
     var v = t.Status == ElektroStatus.Signert && ElektroBeregning.LesVisning(t.KundeVisning) is { } sendt ? sendt
         : ElektroBeregning.TilKunde(t, ElektroBeregning.Les<ElektroInnhold>(t.Innhold)) with { GyldigTil = NorskTid.Idag.AddDays(t.GyldigDager) };
-    return Results.Content(ElektroKundeSide.Side(tenant.Current, t, v, (await tjeneste.OppsettAsync()).Svartid, "", true), "text/html; charset=utf-8");
+    return Results.Content(ElektroKundeSide.Side(tenant.Current, t, v, (await tjeneste.OppsettAsync()).Svartid, "", true, http.RequestServices.GetRequiredService<PdfLogo>()), "text/html; charset=utf-8");
 }).RequireAuthorization();
 
 app.MapGet("/elektro/tilbud/{id:int}/pdf", async (int id, HttpContext http, ModulValg valg, ElektroService tjeneste, ITenantContext tenant, PdfLogo logo) =>
@@ -2099,7 +2099,7 @@ const string ElektroBorte = "Lenken er ikke lenger i bruk.";
 
 app.MapGet("/e/{nokkel}", async (string nokkel, HttpContext http) =>
     Results.Content(await ElektroLenkeAsync(http, nokkel) is { } x
-        ? ElektroKundeSide.Side(x.Org, x.Tilbud, x.Visning, (await x.Tjeneste.OppsettAsync()).Svartid, $"/e/{nokkel}", false)
+        ? ElektroKundeSide.Side(x.Org, x.Tilbud, x.Visning, (await x.Tjeneste.OppsettAsync()).Svartid, $"/e/{nokkel}", false, http.RequestServices.GetRequiredService<PdfLogo>())
         : ElektroKundeSide.Melding("Full Kontroll", "Fant ikke tilbudet", "Lenken er ugyldig eller ikke lenger i bruk. Ta kontakt med den som sendte deg tilbudet."), "text/html; charset=utf-8"))
     .AllowAnonymous().RequireRateLimiting("kundelenke");
 
@@ -2113,8 +2113,8 @@ app.MapGet("/e/{nokkel}/meldinger", async (string nokkel, HttpContext http) =>
 
 app.MapPost("/e/{nokkel}/apnet", async (string nokkel, HttpContext http) =>
 {
-    // Teller ikke når en av våre egne ser på siden.
-    if (http.User.Identity?.IsAuthenticated != true && await ElektroLenkeAsync(http, nokkel) is { } x)
+    // Lenken kunden fikk (?k=1) teller alltid. Ellers telles ikke våre egne.
+    if ((http.User.Identity?.IsAuthenticated != true || http.Request.Query.ContainsKey("k")) && await ElektroLenkeAsync(http, nokkel) is { } x)
     {
         await x.Tjeneste.ApnetAsync(x.Token);
     }
@@ -2146,7 +2146,7 @@ static async Task<(TilbudSendService Tjeneste, TilbudSendService.Side Side, Tena
 
 app.MapGet("/t/{nokkel}", async (string nokkel, HttpContext http) =>
     Results.Content(await TilbudLenkeAsync(http, nokkel) is { } x
-        ? TilbudKundeSide.Lag(x.Org, x.Side, $"/t/{nokkel}", $"/t/{nokkel}/pdf", false)
+        ? TilbudKundeSide.Lag(x.Org, x.Side, $"/t/{nokkel}", $"/t/{nokkel}/pdf", false, http.RequestServices.GetRequiredService<PdfLogo>())
         : ElektroKundeSide.Melding("Full Kontroll", "Fant ikke tilbudet", "Lenken er ugyldig eller ikke lenger i bruk. Ta kontakt med den som sendte deg tilbudet."), "text/html; charset=utf-8"))
     .AllowAnonymous().RequireRateLimiting("kundelenke");
 
@@ -2156,8 +2156,8 @@ app.MapGet("/t/{nokkel}/pdf", async (string nokkel, HttpContext http) =>
 
 app.MapPost("/t/{nokkel}/apnet", async (string nokkel, HttpContext http) =>
 {
-    // Teller ikke når en av våre egne ser på siden.
-    if (http.User.Identity?.IsAuthenticated != true && await TilbudLenkeAsync(http, nokkel) is { } x)
+    // Lenken kunden fikk (?k=1) teller alltid. Ellers telles ikke våre egne.
+    if ((http.User.Identity?.IsAuthenticated != true || http.Request.Query.ContainsKey("k")) && await TilbudLenkeAsync(http, nokkel) is { } x)
     {
         await x.Tjeneste.ApnetAsync(x.Side.Utsending.Token);
     }
@@ -2182,8 +2182,8 @@ app.MapGet("/tilbud/{id:int}/kundeside", async (int id, HttpContext http, Applic
     _ = int.TryParse(http.User.FindFirst("BrukerId")?.Value, out var brukerId);
     var b = await db.Brukere.AsNoTracking().FirstOrDefaultAsync(x => x.Id == brukerId);
     http.Response.Headers.CacheControl = "no-store";
-    var u = new TilbudUtsending { Tittel = t.Tittel, KundeNavn = t.ForKunde?.Navn ?? "", Sum = TilbudBeregningHelper.BeregnTotaltUtenMva(t), GyldigTil = t.GyldigTil, SendtAvNavn = b?.Navn };
-    return Results.Content(TilbudKundeSide.Lag(tenant.Current, new TilbudSendService.Side(u, t.Nr, EndringsmeldingStatus.SendtTilKunde, b?.Epost), "", $"/tilbud/{id}/pdf", true), "text/html; charset=utf-8");
+    var u = new TilbudUtsending { Tittel = t.Tittel, KundeNavn = t.ForKunde?.Navn ?? "", Sum = TilbudBeregningHelper.BeregnTotaltUtenMva(t), GyldigTil = t.GyldigTil, SendtDato = NorskTid.Na, SendtAvNavn = b?.Navn };
+    return Results.Content(TilbudKundeSide.Lag(tenant.Current, new TilbudSendService.Side(u, t.Nr, EndringsmeldingStatus.SendtTilKunde, b?.Epost), "", $"/tilbud/{id}/pdf", true, http.RequestServices.GetRequiredService<PdfLogo>()), "text/html; charset=utf-8");
 }).RequireAuthorization();
 
 // «Be om demo» på nettsiden (wwwroot/nettside/be-om-demo.html): sendes som

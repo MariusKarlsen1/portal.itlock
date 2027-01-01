@@ -6,7 +6,7 @@ public static class EndringsmeldingStatusExtensions
 {
     public static string Visningsnavn(this EndringsmeldingStatus status) => status switch
     {
-        EndringsmeldingStatus.Utkast => "Utkast",
+        EndringsmeldingStatus.Utkast => "Tilbud under arbeid",
         EndringsmeldingStatus.SendtTilKunde => "Sendt til kunde",
         EndringsmeldingStatus.Godkjent => "Godkjent",
         EndringsmeldingStatus.Avslatt => "Avslått",
@@ -24,8 +24,8 @@ public static class EndringsmeldingStatusExtensions
 
     public static string PillFarge(this EndringsmeldingStatus status) => status switch
     {
-        EndringsmeldingStatus.Utkast => "noytral",
-        EndringsmeldingStatus.SendtTilKunde => "gul",
+        EndringsmeldingStatus.Utkast => "gul",
+        EndringsmeldingStatus.SendtTilKunde => "blaa",
         EndringsmeldingStatus.Godkjent => "gronn",
         EndringsmeldingStatus.Avslatt => "rod",
         _ => "noytral"
