@@ -1,0 +1,111 @@
+@using PortalItlock.Web.Models
+@using System.Text.RegularExpressions
+
+@* Lagrede PDF-er (FDV og beslagsliste): den nyeste stort med bilde av forsiden, tidligere i en liste under. Samme oppsett som PDF-fanen på tilbud (TilbudDokumenter). *@
+@if (_alle.Count > 0)
+{
+    var n = _alle[0];
+    var velg = TillatSammenligning && _alle.Count > 1;
+    <div class="lv">
+        <section class="lv-helt">
+            <button type="button" class="lv-ark" title="Åpne PDF" @onclick="@(() => Vis(n))"><img src="@($"/lagretpdf/{n.Pdf.Id}/forside")" alt="Første side" /></button>
+            <div class="lv-om">
+                <div class="lv-piller">
+                    <span class="lv-pille gronn">Nyeste</span>
+                    @if (Varsel is not null) { <span class="lv-pille gul">@Varsel</span> }
+                </div>
+                <h3>@Tittel</h3>
+                <dl>
+                    @if (n.Gjelder is not null) { <div><dt>Gjelder</dt><dd>@n.Gjelder</dd></div> }
+                    <div><dt>Lagret</dt><dd>@Tid(n.Pdf)</dd></div>
+                    <div><dt>Versjon</dt><dd>@n.Nr</dd></div>
+                    @if (n.Pdf.RevisjonNr is int r) { <div><dt>Prosjektversjon</dt><dd>@ProsjektRevisjon.NavnFor(r)</dd></div> }
+                </dl>
+                <div class="lv-knapper">
+                    <button type="button" class="lv-kn p" @onclick="@(() => Vis(n))"><Icon Name="eye" />Åpne PDF</button>
+                    <a class="lv-kn" href="@($"/lagretpdf/{n.Pdf.Id}")" download="@n.Pdf.Navn"><Icon Name="download" />Last ned</a>
+                </div>
+                @if (velg) { <label class="lv-velg"><input type="checkbox" checked="@_valgte.Contains(n.Pdf.Id)" @onchange="@(e => Velg(n.Pdf.Id, (bool)e.Value!))" />Ta med i sammenligning</label> }
+            </div>
+        </section>
+
+        @if (_alle.Count > 1)
+        {
+            <h4>Tidligere versjoner</h4>
+            <ul>
+                @foreach (var d in _alle.Skip(1).Take(_visAlle ? int.MaxValue : 3))
+                {
+                    <li @key="d.Pdf.Id">
+                        @if (velg) { <input type="checkbox" checked="@_valgte.Contains(d.Pdf.Id)" @onchange="@(e => Velg(d.Pdf.Id, (bool)e.Value!))" aria-label="@($"Sammenlign versjon {d.Nr}")" /> }
+                        <span class="lv-ik">PDF</span>
+                        <button type="button" class="lv-navn" title="@d.Pdf.Navn" @onclick="@(() => Vis(d))"><b>Versjon @d.Nr</b><small>@string.Join(" · ", new[] { Tid(d.Pdf), d.Gjelder, d.Pdf.RevisjonNr is int rev ? ProsjektRevisjon.NavnFor(rev) : null }.Where(x => x is not null))</small></button>
+                        <button type="button" class="lv-kn ik" title="Åpne" aria-label="@($"Åpne versjon {d.Nr}")" @onclick="@(() => Vis(d))"><Icon Name="eye" /></button>
+                        <a class="lv-kn ik" title="Last ned" aria-label="@($"Last ned versjon {d.Nr}")" href="@($"/lagretpdf/{d.Pdf.Id}")" download="@d.Pdf.Navn"><Icon Name="download" /></a>
+                    </li>
+                }
+            </ul>
+            @if (_alle.Count > 4 || velg)
+            {
+                <div class="lv-fot">
+                    @if (_alle.Count > 4) { <button type="button" class="lv-kn" @onclick="@(() => _visAlle = !_visAlle)">@(_visAlle ? "Vis færre" : $"Vis alle ({_alle.Count - 1})")</button> }
+                    @if (velg) { <button type="button" class="lv-kn lv-hoyre" title="Huk av to versjoner" disabled="@(_valgte.Count != 2)" @onclick="Sammenlign">Sammenlign (@_valgte.Count/2)</button> }
+                </div>
+            }
+            @if (_par is { } par) { <LagredePdfListe Pdfer="Pdfer" Par="par" LukkPar="@(() => _par = null)" /> }
+        }
+    </div>
+    <PdfPreviewModal Url="@_visUrl" Tittel="@_visTittel" OnClose="@(() => _visUrl = null)" />
+}
+
+@code {
+    private sealed record Dok(LagretPdf Pdf, int Nr, string? Gjelder);
+
+    [Parameter, EditorRequired] public List<LagretPdf> Pdfer { get; set; } = [];
+    [Parameter, EditorRequired] public string Tittel { get; set; } = "";
+    /// Gul merkelapp ved den nyeste, f.eks. når noe er endret etter at den ble laget.
+    [Parameter] public string? Varsel { get; set; }
+    /// Krever at varelinjene er lagret sammen med PDF-en (beslagsliste).
+    [Parameter] public bool TillatSammenligning { get; set; }
+
+    private List<Dok> _alle = [];
+    private readonly List<int> _valgte = [];
+    private (LagretPdf Gammel, LagretPdf Ny)? _par;
+    private bool _visAlle;
+    private string? _visUrl;
+    private string _visTittel = "";
+
+    protected override void OnParametersSet() =>
+        _alle = Pdfer.OrderBy(p => p.OpprettetDato).ThenBy(p => p.Id).Select((p, i) => new Dok(p, i + 1, Gjelder(p.Navn))).Reverse().ToList();
+
+    /// Byggetrinnet står i filnavnet. Null når navnet slutter på en annen parentes: den kan være prosjektnavnet
+    /// eller byggetrinn på en gammel beslagsliste, så da sier vi ikke noe.
+    public static string? Gjelder(string navn)
+    {
+        if (Regex.Match(navn, @"\(byggetrinn (.+?)\) - \d{2}\.\d{2}\.\d{4}") is { Success: true } m)
+        {
+            return $"Byggetrinn {m.Groups[1].Value}";
+        }
+        return Regex.IsMatch(navn, @"[^)] - \d{2}\.\d{2}\.\d{4}") ? "Hele prosjektet" : null;
+    }
+
+    private static string Tid(LagretPdf p) => p.OpprettetDato.ToString("dd.MM.yyyy HH:mm");
+
+    private void Vis(Dok d) => (_visUrl, _visTittel) = ($"/lagretpdf/{d.Pdf.Id}?vis=1", $"{Tittel}, versjon {d.Nr}");
+
+    private void Velg(int id, bool pa)
+    {
+        _par = null;
+        _valgte.Remove(id);
+        if (pa)
+        {
+            if (_valgte.Count >= 2) { _valgte.RemoveAt(0); }
+            _valgte.Add(id);
+        }
+    }
+
+    private void Sammenlign()
+    {
+        var to = _alle.Where(d => _valgte.Contains(d.Pdf.Id)).OrderBy(d => d.Nr).Select(d => d.Pdf).ToList();
+        _par = to.Count == 2 ? (to[0], to[1]) : null;
+    }
+}
