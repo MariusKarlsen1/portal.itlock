@@ -1,0 +1,64 @@
+@* Bilder på tilbudet, for eksempel fra befaringen. På mobil åpner knappen kameraet. *@
+@inject ElektroService Tjeneste
+
+@if (_bilder.Count > 0 || !Laast)
+{
+    <section class="el-kort el-bilder">
+        <div class="el-kh"><span>Bilder @if (_bilder.Count > 0) { <span class="el-mut">@_bilder.Count</span> }</span><i class="luft"></i>
+            @if (!Laast)
+            {
+                <label class="el-kn s el-fil bare-mobil"><Icon Name="camera" />Ta bilde<InputFile accept="image/jpeg,image/png" capture="environment" disabled="@_leser" OnChange="Velg" /></label>
+                <label class="el-kn s el-fil"><Icon Name="image" />Legg til<InputFile multiple accept="@ElektroVedlegg.GodtarBilder" disabled="@_leser" OnChange="Velg" /></label>
+            }
+        </div>
+        @if (_leser) { <p class="el-tom" role="status">Lagrer bildet …</p> }
+        @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+        @if (_bilder.Count > 0)
+        {
+            <div class="rute">@foreach (var b in _bilder) { <div @key="b.Id"><a href="/elektro/fil/@b.Id" target="_blank"><img loading="lazy" src="/elektro/fil/@b.Id" alt="@b.Navn" /></a>@if (!Laast) { <button type="button" class="el-kn ik" aria-label="@($"Fjern {b.Navn}")" title="Fjern" @onclick="@(() => _fjern = b.Id)"><Icon Name="trash" /></button> }</div> }</div>
+            @if (!Laast) { <p class="el-mut merk">@(Sendt ? "Nye bilder blir med når du sender tilbudet på nytt." : "Bildene blir med når du sender tilbudet.")</p> }
+        }
+    </section>
+}
+@if (_fjern is { } id)
+{
+    <ElektroVindu Tittel="Fjerne bildet?" Lukk="@(() => _fjern = null)">
+        <ChildContent><p>Bildet blir borte for godt@(Sendt ? ", også for kunden" : "").</p></ChildContent>
+        <Knapper><button type="button" class="el-kn" @onclick="@(() => _fjern = null)">Avbryt</button><button type="button" class="el-kn rod" @onclick="@(async () => { await Tjeneste.SlettBildeAsync(TilbudId, id); _fjern = null; await Hent(); })">Fjern</button></Knapper>
+    </ElektroVindu>
+}
+
+@code {
+    [Parameter, EditorRequired] public int TilbudId { get; set; }
+    [Parameter] public bool Laast { get; set; }
+    [Parameter] public bool Sendt { get; set; }
+
+    private List<(int Id, string Navn)> _bilder = [];
+    private bool _leser;
+    private int? _fjern;
+    private string? _feil;
+
+    protected override Task OnInitializedAsync() => Hent();
+
+    private async Task Hent() => _bilder = await Tjeneste.BilderAsync(TilbudId);
+
+    private async Task Velg(InputFileChangeEventArgs e)
+    {
+        (_feil, _leser) = (null, true);
+        StateHasChanged();
+        if (e.FileCount > ElektroService.MaksBilder)
+        {
+            _feil = $"Et tilbud kan ha {ElektroService.MaksBilder} bilder.";
+        }
+        else
+        {
+            foreach (var f in e.GetMultipleFiles(ElektroService.MaksBilder))
+            {
+                var (fil, feil) = await ElektroFilLeser.LesAsync(f, true);
+                _feil = (fil is null ? feil : await Tjeneste.LeggTilBildeAsync(TilbudId, fil)) ?? _feil;
+            }
+        }
+        await Hent();
+        _leser = false;
+    }
+}

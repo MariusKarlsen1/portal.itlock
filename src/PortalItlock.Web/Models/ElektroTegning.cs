@@ -27,6 +27,8 @@ public class ElektroFil
     public ElektroTegning? Tegning { get; set; }
     /// Vedlegg i en e-post fra kunden.
     public int? MeldingId { get; set; }
+    /// Bilde på tilbudet, for eksempel fra befaringen.
+    public int? TilbudId { get; set; }
     public string Navn { get; set; } = "";
     public string ContentType { get; set; } = "";
     public byte[] Data { get; set; } = [];

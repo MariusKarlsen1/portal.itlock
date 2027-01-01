@@ -13,7 +13,7 @@ namespace PortalItlock.Web.Services;
 /// ikke kolliderer med det brukeren gjør. Tilbudet og svarene våre
 /// sendes til kunden på e-post når brukeren trykker send, og svar på e-posten havner i samtalen.
 /// </summary>
-public class ElektroService(ApplicationDbContext db, EmailService epost, ITenantContext tenantContext, ILogger<ElektroService> logger)
+public partial class ElektroService(ApplicationDbContext db, EmailService epost, ITenantContext tenantContext, ILogger<ElektroService> logger)
 {
     public const int MaksMelding = 2000;
     private const int MaksSignatur = 400_000;
@@ -44,7 +44,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         // Signaturen og innholdet er store og trengs ikke i listene.
         var liste = await d.ElektroTilbud.AsNoTracking().OrderByDescending(t => t.Nummer).Select(t => new ElektroTilbud
         {
-            Id = t.Id, Nummer = t.Nummer, Navn = t.Navn, KundeId = t.KundeId, KundeNavn = t.KundeNavn, ErPrivat = t.ErPrivat, KontaktId = t.KontaktId, KontaktNavn = t.KontaktNavn,
+            Id = t.Id, Nummer = t.Nummer, Navn = t.Navn, KundeId = t.KundeId, KundeNavn = t.KundeNavn, KundeAdresse = t.KundeAdresse, ErPrivat = t.ErPrivat, KontaktId = t.KontaktId, KontaktNavn = t.KontaktNavn,
             Status = t.Status, Sum = t.Sum, OpprettetDato = t.OpprettetDato, EndretDato = t.EndretDato, SendtDato = t.SendtDato, GyldigTil = t.GyldigTil,
             AntallApnet = t.AntallApnet, SistApnet = t.SistApnet, UsettApning = t.UsettApning, SignertDato = t.SignertDato, SignertAv = t.SignertAv, ProsjektId = t.ProsjektId
         }).ToListAsync();
@@ -60,12 +60,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
     {
         await using var d = Ny();
         var t = await d.ElektroTilbud.AsNoTracking().Include(t => t.Meldinger.OrderBy(m => m.Id)).FirstOrDefaultAsync(t => t.Id == id);
-        if (t?.Meldinger.Any(m => m.EpostId is not null) == true)
-        {
-            var filer = (await d.ElektroFiler.Where(f => f.MeldingId != null && d.ElektroMeldinger.Any(m => m.Id == f.MeldingId && m.TilbudId == id))
-                .Select(f => new { f.Id, f.Navn, f.MeldingId }).ToListAsync()).ToLookup(f => f.MeldingId);
-            t.Meldinger.ForEach(m => m.Filer = filer[m.Id].Select(f => (f.Id, f.Navn)).ToList());
-        }
+        await FyllFilerAsync(d, t);
         return t;
     }
 
@@ -105,7 +100,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         {
             KundeId = kunde.Id, KundeNavn = kunde.Navn, KundeEpost = kunde.Epost, KundeTelefon = kunde.Telefon,
             KundeAdresse = Adresse(kunde), ErPrivat = kunde.Type == KundeType.Privatperson,
-            Innhold = Skriv(new ElektroInnhold { Timepris = o.Timepris, Timekost = o.Timekost, Paslag = o.Paslag }),
+            Innhold = Skriv(new ElektroInnhold { Timepris = o.Timepris, Timekost = o.Timekost, Paslag = o.Paslag, Vis = o.Moderne ? new() { Enhetspris = true, Belop = true, Mva = true, Delsum = true, Moderne = true } : null }),
             Beskrivelse = o.Beskrivelse, Melding = o.Melding, Forbehold = o.Forbehold, GyldigDager = o.GyldigDager
         });
     }
@@ -210,7 +205,10 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         t.GyldigTil = na.Date.AddDays(Math.Clamp(t.GyldigDager, 1, 365));
         t.Token ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
         t.SendtInnhold = t.Innhold;
-        t.KundeVisning = Skriv(TilKunde(t, i));
+        t.KundeVisning = Skriv(TilKunde(t, i) with
+        {
+            Bilder = i.Vis?.Bilder == false ? [] : await d.ElektroFiler.Where(f => f.TilbudId == id).OrderBy(f => f.Id).Select(f => f.Id).ToListAsync()
+        });
         var hilsen = (await d.ElektroOppsett.AsNoTracking().FirstOrDefaultAsync() ?? new ElektroOppsett()).ForsteMelding;
         if (!utenHilsen && t.Meldinger.Count == 0 && !string.IsNullOrWhiteSpace(hilsen))
         {
@@ -234,7 +232,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
 
     /// E-posten slik kunden får den. Brukes også til forhåndsvisningen.
     public static string EpostHtml(Tenant org, ElektroTilbud t, string tekst, string url, bool svar) => TilbudSendService.EpostHtml(org, t.Nummer.ToString(), string.IsNullOrWhiteSpace(t.Navn) ? $"Tilbud {t.Nummer}" : t.Navn,
-        t.Status == ElektroStatus.Sendt ? t.GyldigTil : t.Status == ElektroStatus.Kladd ? NorskTid.Idag.AddDays(t.GyldigDager) : null, t.KontaktNavn, tekst, url, svar);
+        t.Status == ElektroStatus.Sendt ? t.GyldigTil : t.Status == ElektroStatus.Kladd ? NorskTid.Idag.AddDays(t.GyldigDager) : null, t.KontaktNavn, tekst, svar ? url + "&chat=1" : url, svar, svar ? "Se svaret" : null);
 
     private async Task<string?> EpostUtAsync(int id, string tekst, string baseUrl, byte[]? pdf, bool svar, string? avsender)
     {
@@ -285,13 +283,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         var avsender = string.Equals(fraEpost, t.KundeEpost?.Trim(), StringComparison.OrdinalIgnoreCase) ? t.KundeNavn : string.IsNullOrWhiteSpace(fraNavn) ? fraEpost : $"{fraNavn} ({fraEpost})";
         await using var d = Ny();
         var m = new ElektroMelding { TilbudId = t.Id, FraKunde = true, Tekst = tekst, Avsender = avsender, Tid = NorskTid.Na, PaEpost = true, EpostId = epostId };
-        d.ElektroMeldinger.Add(m);
-        await d.SaveChangesAsync();
-        if (filer.Count > 0)
-        {
-            d.ElektroFiler.AddRange(filer.Select(v => new ElektroFil { MeldingId = m.Id, Navn = v.Navn, ContentType = v.ContentType, Data = v.Data, Storrelse = v.Data.Length, Dato = m.Tid }));
-            await d.SaveChangesAsync();
-        }
+        await LagreMeldingAsync(d, m, filer);
         if (!t.Meldinger.Any(x => x.FraKunde && !x.Lest))
         {
             await VarsleAsync(t, "Ny melding", $"{t.KundeNavn} har svart på e-post", EpostMal.Bla, tekst, $"{baseUrl.TrimEnd('/')}/elektro/meldinger/{t.Id}", "Svar i portalen");
@@ -339,8 +331,10 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
     public async Task<ElektroTilbud?> FinnAsync(string token)
     {
         await using var d = Ny();
-        return await d.ElektroTilbud.AsNoTracking().Include(t => t.Meldinger.OrderBy(m => m.Id))
+        var t = await d.ElektroTilbud.AsNoTracking().Include(t => t.Meldinger.OrderBy(m => m.Id))
             .FirstOrDefaultAsync(t => t.Token == token && t.Status != ElektroStatus.Kladd);
+        await FyllFilerAsync(d, t);
+        return t;
     }
 
     public async Task ApnetAsync(string token)
@@ -351,9 +345,14 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
             .SetProperty(t => t.AntallApnet, t => t.AntallApnet + 1).SetProperty(t => t.SistApnet, NorskTid.Na));
     }
 
-    public async Task<string?> KundeMeldingAsync(string token, string? tekst, string baseUrl)
+    public async Task<string?> KundeMeldingAsync(string token, string? tekst, string baseUrl, IReadOnlyList<Vedlegg>? filer = null)
     {
         tekst = (tekst ?? "").Trim();
+        filer ??= [];
+        if (tekst.Length == 0 && filer.Count > 0)
+        {
+            tekst = filer.Count == 1 ? "Sendte en fil" : $"Sendte {filer.Count} filer";
+        }
         if (tekst.Length is 0 or > MaksMelding)
         {
             return tekst.Length == 0 ? "Skriv en melding først." : $"Meldingen er for lang. Den kan ha {MaksMelding} tegn.";
@@ -366,9 +365,12 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         {
             return "Det er sendt veldig mange meldinger her. Ta kontakt på telefon eller e-post.";
         }
+        if (t.Meldinger.Where(m => m.FraKunde).Sum(m => m.Filer.Count) + filer.Count > 60)
+        {
+            return "Det er sendt veldig mange filer her. Send resten på e-post.";
+        }
         await using var d = Ny();
-        d.ElektroMeldinger.Add(new ElektroMelding { TilbudId = t.Id, FraKunde = true, Tekst = tekst, Avsender = t.KundeNavn, Tid = NorskTid.Na });
-        await d.SaveChangesAsync();
+        await LagreMeldingAsync(d, new ElektroMelding { TilbudId = t.Id, FraKunde = true, Tekst = tekst, Avsender = t.KundeNavn, Tid = NorskTid.Na }, filer);
         // Bare én e-post til meldingene er lest.
         if (!t.Meldinger.Any(m => m.FraKunde && !m.Lest))
         {
@@ -481,24 +483,40 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
     // ---------- Meldinger hos oss ----------
 
     /// Lagrer svaret i samtalen og sender det til kunden på e-post. Svaret er en feilmelding når e-posten ikke ble sendt.
-    public async Task<string?> SvarAsync(int tilbudId, string tekst, string? avsender, string baseUrl)
+    public async Task<string?> SvarAsync(int tilbudId, string tekst, string? avsender, string baseUrl, IReadOnlyList<Vedlegg>? filer = null)
     {
-        tekst = tekst.Trim();
-        if (tekst.Length == 0)
+        (tekst, filer) = (tekst.Trim(), filer ?? []);
+        if (tekst.Length == 0 && filer.Count == 0)
         {
             return null;
         }
-        var feil = await EpostUtAsync(tilbudId, tekst, baseUrl, null, true, avsender);
-        await LeggTilSvarAsync(tilbudId, tekst, avsender, feil is null);
+        var epost = filer.Count == 0 ? tekst : $"{tekst}\n\n{(filer.Count == 1 ? "Vi har lagt ved en fil" : $"Vi har lagt ved {filer.Count} filer")}: {string.Join(", ", filer.Select(f => f.Navn))}".Trim();
+        var feil = await EpostUtAsync(tilbudId, epost, baseUrl, null, true, avsender);
+        await LeggTilSvarAsync(tilbudId, tekst.Length == 0 ? (filer.Count == 1 ? "Sendte en fil" : $"Sendte {filer.Count} filer") : tekst, avsender, feil is null, filer, false);
         return feil;
     }
 
-    private async Task LeggTilSvarAsync(int tilbudId, string tekst, string? avsender, bool paEpost)
+    // lest: false gir kunden et merke på samtalen til svaret er sett.
+    private async Task LeggTilSvarAsync(int tilbudId, string tekst, string? avsender, bool paEpost, IReadOnlyList<Vedlegg>? filer = null, bool lest = true)
     {
         tekst = tekst.Trim();
         await using var d = Ny();
-        d.ElektroMeldinger.Add(new ElektroMelding { TilbudId = tilbudId, Tekst = tekst[..Math.Min(tekst.Length, MaksMelding)], Avsender = avsender, Tid = NorskTid.Na, Lest = true, PaEpost = paEpost });
+        await LagreMeldingAsync(d, new ElektroMelding { TilbudId = tilbudId, Tekst = tekst[..Math.Min(tekst.Length, MaksMelding)], Avsender = avsender, Tid = NorskTid.Na, Lest = lest, PaEpost = paEpost }, filer ?? []);
+    }
+
+    private static async Task LagreMeldingAsync(ApplicationDbContext d, ElektroMelding m, IReadOnlyList<Vedlegg> filer)
+    {
+        await using var alt = await d.Database.BeginTransactionAsync();
+        d.ElektroMeldinger.Add(m);
         await d.SaveChangesAsync();
+        foreach (var v in filer)
+        {
+            var f = ElektroVedlegg.TilFil(v);
+            f.MeldingId = m.Id;
+            d.ElektroFiler.Add(f);
+        }
+        await d.SaveChangesAsync();
+        await alt.CommitAsync();
     }
 
     public async Task MarkerLestAsync(int tilbudId)

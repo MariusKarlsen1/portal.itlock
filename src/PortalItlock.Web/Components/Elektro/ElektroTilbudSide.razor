@@ -24,9 +24,9 @@ else
         <ElektroStatusPille Tilbud="_t" /><span class="el-mut">@_t.Nummer · @_t.KundeNavn@(_t.GyldigTil is { } g && _t.Status == ElektroStatus.Sendt ? $" · gyldig til {g:dd.MM.yyyy}" : "")</span><i class="luft"></i>
         <a class="el-kn" href="/elektro/tilbud/@_t.Id/forhandsvis" target="_blank"><Icon Name="eye" />Forhåndsvis</a>
         <a class="el-kn" href="/elektro/tilbud/@_t.Id/pdf" target="_blank"><Icon Name="download" />PDF</a>
-        @if (_t.Status != ElektroStatus.Kladd) { <a class="el-kn" href="/elektro/meldinger/@_t.Id"><Icon Name="melding" />Meldinger</a> }
+        @if (_t.Status != ElektroStatus.Kladd) { <button type="button" class="el-kn @(_chat ? "pa" : "")" aria-pressed="@(_chat ? "true" : "false")" @onclick="@(() => _chat = !_chat)"><Icon Name="melding" />Meldinger @if (_uleste > 0) { <em class="el-ny">@_uleste</em> }</button> }
         <details class="el-flere"><summary class="el-kn ik" aria-label="Flere valg"><Icon Name="more-horizontal" /></summary><div>
-            @if (_t.Status == ElektroStatus.Sendt) { <button type="button" @onclick="@(() => (_vindu, _feil) = ("lenke", null))">Vis lenken til kunden</button><button type="button" @onclick="@(() => _vindu = "trekk")">Trekk tilbake tilbudet</button> }
+            @if (_t.Status == ElektroStatus.Sendt) { <button type="button" @onclick="@(() => (_vindu, _feil) = ("lenke", null))">Vis lenken til kunden</button>@if (Tjeneste.Lenke(_t, Nav.BaseUri) is { } url) { <a href="@url.Replace(ElektroService.KundeMerke, "")" target="_blank" rel="noopener">La kunden signere her</a> }<button type="button" @onclick="@(() => _vindu = "trekk")">Trekk tilbake tilbudet</button> }
             <button type="button" @onclick="KopierTilbud">Lag kopi av tilbudet</button>
             @if (!tomt) { <button type="button" @onclick="@(() => (_vindu, _navn) = ("lagrepakke", _t.Navn))">Lagre som pakke</button> }
             @if (_t.Status == ElektroStatus.Kladd && _t.SendtDato is null) { <button type="button" class="rod" @onclick="@(() => _vindu = "slett")">Slett tilbudet</button> }
@@ -37,6 +37,7 @@ else
 
     @if (_ok is not null) { <p class="el-stripe ok" role="status">@_ok</p> }
     @if (Laast) { <p class="el-stripe ok">Signert av @_t.SignertAv @_t.SignertDato?.ToString("dd.MM.yyyy"). Ønsket oppstart: @_t.Oppstart. Tilbudet er låst.</p> }
+    else if (ErUtlopt(_t.Status, _t.GyldigTil, NorskTid.Idag)) { <p class="el-stripe gul">Tilbudet gikk ut @_t.GyldigTil?.ToString("dd.MM.yyyy"), og lenken er stengt for kunden. <button type="button" class="el-kn s" @onclick="@(async () => { await Tjeneste.ForlengAsync(Id); await Last(); _ok = "Lenken er åpen igjen i 30 dager."; })">Åpne igjen i 30 dager</button></p> }
     else if (_t.Status == ElektroStatus.Sendt && _t.Innhold != _t.SendtInnhold) { <p class="el-stripe gul">Du har endret tilbudet etter at det ble sendt. Kunden ser fortsatt det gamle til du sender på nytt.</p> }
 
     <div class="el-tre-ytre"><div class="el-tre @(Laast ? "laast" : "")">
@@ -97,6 +98,7 @@ else
                 }
                 @if (_i.Tillegg.Count > 0) { <p class="el-mut">Kunden velger selv om tilleggene skal være med. De er ikke med i summen før kunden har valgt dem.</p> }
             }
+            <ElektroBilder @key="_t.Id" TilbudId="_t.Id" Laast="Laast" Sendt="@(_t.Status != ElektroStatus.Kladd)" />
             @if (_tegninger.Count > 0)
             {
                 <section class="el-kort tg-deler"><div class="el-kh">Tegninger</div><div class="tg-kort">@foreach (var x in _tegninger) { <ElektroTegningKort @key="x.Id" Tegning="x" /> }</div></section>
@@ -112,12 +114,13 @@ else
         <p><span>Fortjeneste</span><b class="tall">@Kr(pris - kost)</b></p>
         <p><span>Dekningsgrad</span><b class="tall">@((pris > 0 ? (pris - kost) / pris * 100 : 0).ToString("0")) %</b></p>
         <i class="luft"></i>
-        @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(() => (_vindu, _feil) = ("send", KanIkkeSendes(_t, _i)))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send tilbud" : "Send på nytt")</button> }
+        @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(async () => (_vindu, _feil, _bilder) = ("send", KanIkkeSendes(_t, _i), (await Tjeneste.BilderAsync(Id)).Select(b => b.Id).ToList()))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send tilbud" : "Send på nytt")</button> }
         else if (_t.ProsjektId is { } p) { <a class="el-kn p" href="/modul/las?prosjekt=@p" data-enhance-nav="false"><Icon Name="folder" />Åpne prosjektet</a> }
         else { <button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Prosjekt"><Icon Name="folder" />Opprett prosjekt</button> }
     </div>
     </div>
 
+    @if (_chat && _t.Status != ElektroStatus.Kladd) { <aside class="el-chat" aria-label="Samtalen med kunden"><ElektroSamtale TilbudId="_t.Id" Avsender="@BrukerNavn" Lukk="@(() => _chat = false)" Oppdatert="@(() => _uleste = 0)" /></aside> }
     @if (_angre is not null) { <div class="el-angre" role="status">@_fjernet er fjernet <button type="button" @onclick="Angre">Angre</button><button type="button" aria-label="Lukk" @onclick="@(() => _angre = null)">×</button></div> }
 
     @switch (_vindu)
@@ -187,8 +190,11 @@ else
                     <details open><summary>Levering</summary><div>
                         <label class="el-felt">E-post<input class="el-inp" type="email" @bind="_t.KundeEpost" /></label>
                         <label class="el-felt">Telefon<input class="el-inp" type="tel" @bind="_t.KundeTelefon" /></label>
-                        <label class="el-felt">Gyldig i<select class="el-inp" @bind="_t.GyldigDager">@foreach (var d in new[] { 14, 30, 60, 90 }.Append(_t.GyldigDager).Distinct().Order()) { <option value="@d">@d dager</option> }</select></label>
+                        <div class="el-to"><label class="el-felt">Gyldig i<select class="el-inp" @bind="_t.GyldigDager">@foreach (var d in new[] { 14, 30, 60, 90 }.Append(_t.GyldigDager).Distinct().Order()) { <option value="@d">@d @(d == 1 ? "dag" : "dager")</option> }</select></label>
+                            <label class="el-felt">Siste dag<input class="el-inp" type="date" min="@NorskTid.Idag.AddDays(1).ToString("yyyy-MM-dd")" max="@NorskTid.Idag.AddDays(365).ToString("yyyy-MM-dd")" value="@NorskTid.Idag.AddDays(_t.GyldigDager).ToString("yyyy-MM-dd")" @onchange="@(e => { if (DateTime.TryParse(e.Value?.ToString(), out var dato)) _t.GyldigDager = Math.Clamp((dato.Date - NorskTid.Idag).Days, 1, 365); })" /></label></div>
+                        <p class="el-mut">Etter siste dag stenger lenken. Du kan åpne den igjen på tilbudet.</p>
                     </div></details>
+                    <details open><summary>Oppsett</summary><div><ElektroOppsettValg @bind-Moderne="Vis.Moderne" /></div></details>
                     <details open><summary>Innhold i tilbudet</summary><div>
                         <label class="el-valg"><input type="checkbox" @bind="Vis.Enhetspris" /><span>Vis enhetspris</span></label>
                         <label class="el-valg"><input type="checkbox" @bind="Vis.Belop" /><span>Vis beløp på linjene</span></label>
@@ -199,6 +205,7 @@ else
                         }
                         @if (_i.Rabatt > 0) { <label class="el-valg"><input type="checkbox" @bind="Vis.Rabatt" /><span>Vis rabatt<small>Kunden ser hvor mange prosent rabatt de får</small></span></label> }
                         <label class="el-valg"><input type="checkbox" @bind="Vis.Tekst" /><span>Vis tekst under produktene</span></label>
+                        <label class="el-valg"><input type="checkbox" @bind="Vis.Bilder" /><span>Ta med bildene</span></label>
                         <label class="el-valg"><input type="checkbox" @bind="_t.MedForbehold" /><span>Ta med forbehold</span></label>
                         <label class="el-valg"><input type="checkbox" @bind="_t.ErPrivat" /><span>Privatkunde</span></label>
                         @if (_t.ErPrivat) { <label class="el-valg"><input type="checkbox" @bind="_t.MedAngrerett" /><span>Ta med angrerett<small>Angreskjemaet legges bakerst i PDF-en</small></span></label> }
@@ -214,7 +221,7 @@ else
                         @if (Tenant.Current is { } org)
                         {
                             @if (_visEpost) { <EpostForhandsvisning @key="@("epost")" Html="@ElektroService.EpostHtml(org, _t, MeldingEllerStandard, Nav.BaseUri, false)" /> }
-                            else { <EpostForhandsvisning @key="@("tilbud")" Tittel="Slik ser kunden tilbudet" Skript="true" Html="@PortalItlock.Web.Services.ElektroKundeSide.Side(org, _t, TilKunde(_t, _i) with { GyldigTil = NorskTid.Idag.AddDays(_t.GyldigDager), Dato = NorskTid.Idag }, null, "", true, Logo).Replace("</head>", Minsket)" /> }
+                            else { <EpostForhandsvisning @key="@("tilbud")" Tittel="Slik ser kunden tilbudet" Skript="true" Html="@PortalItlock.Web.Services.ElektroKundeSide.Side(org, _t, TilKunde(_t, _i) with { GyldigTil = NorskTid.Idag.AddDays(_t.GyldigDager), Dato = NorskTid.Idag, Bilder = Vis.Bilder ? _bilder : [] }, null, "", true, Logo).Replace("</head>", Minsket)" /> }
                         }
                     </div></div>
                 </ChildContent>
@@ -337,7 +344,7 @@ else
         if (Klar && _t?.Id != Id)
         {
             _apne.Clear();
-            (_maalId, _visAlle, _ok, _angre, _lagtTil) = (null, false, null, null, null);
+            (_maalId, _visAlle, _ok, _angre, _lagtTil, _chat) = (null, false, null, null, null, false);
             await Last();
         }
     }
@@ -358,6 +365,7 @@ else
     {
         _t = await Tjeneste.HentAsync(Id);
         _i = Les<ElektroInnhold>(_t?.Innhold);
+        _uleste = _t?.Meldinger.Count(m => m.FraKunde && !m.Lest) ?? 0;
         _tegninger = _t is null ? [] : await Tegninger.AlleAsync(_t.Id);
         if (_apne.Count == 0)
         {
@@ -498,6 +506,9 @@ else
     private ElektroVis Vis => _i.Vis ??= ElektroVis.Standard(_t?.VisPriser ?? true);
     private string MeldingEllerStandard => string.IsNullOrWhiteSpace(_t?.Melding) ? "Her er tilbudet fra oss." : _t.Melding;
     private string? _ok;
+    private bool _chat;
+    private int _uleste;
+    private List<int> _bilder = [];
 
     private async Task Send(bool epost)
     {

@@ -369,7 +369,7 @@ public class ElektroTegningService(ApplicationDbContext db, ElektroService elekt
     public async Task<List<ElektroFil>> DokumenterAsync()
     {
         await using var d = Ny();
-        return await d.ElektroFiler.AsNoTracking().Where(f => f.TegningId == null && f.MeldingId == null).OrderBy(f => f.Navn)
+        return await d.ElektroFiler.AsNoTracking().Where(f => f.TegningId == null && f.MeldingId == null && f.TilbudId == null).OrderBy(f => f.Navn)
             .Select(f => new ElektroFil { Id = f.Id, Navn = f.Navn, ContentType = f.ContentType, Storrelse = f.Storrelse, Dato = f.Dato }).ToListAsync();
     }
 
@@ -383,6 +383,6 @@ public class ElektroTegningService(ApplicationDbContext db, ElektroService elekt
     public async Task SlettDokumentAsync(int id)
     {
         await using var d = Ny();
-        await d.ElektroFiler.Where(f => f.Id == id && f.TegningId == null && f.MeldingId == null).ExecuteDeleteAsync();
+        await d.ElektroFiler.Where(f => f.Id == id && f.TegningId == null && f.MeldingId == null && f.TilbudId == null).ExecuteDeleteAsync();
     }
 }

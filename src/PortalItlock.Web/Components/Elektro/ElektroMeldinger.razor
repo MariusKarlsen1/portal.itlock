@@ -5,7 +5,6 @@
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @inherits ElektroSide
 @implements IDisposable
-@inject AiTekstService Ai
 
 <PageTitle>Meldinger</PageTitle>
 
@@ -24,67 +23,19 @@ else
                 <a class="el-rad @(t.Id == Id ? "pa" : "")" href="/elektro/meldinger/@t.Id"><span class="el-av">@Initialer(t.KundeNavn)</span><span class="dekk"><b>@t.KundeNavn</b><small class="kutt">@t.Navn</small><small class="el-sett @(t.AntallApnet > 0 ? "ja" : "")"><Icon Name="@(t.AntallApnet > 0 ? "eye" : "mail")" />@(t.Status == ElektroStatus.Signert ? "Signert" : t.Status == ElektroStatus.Kladd ? "Trukket tilbake" : t.AntallApnet > 0 ? "Åpnet" : "Ikke åpnet ennå")</small></span>@if (t.Id != Id && ElektroOversikt.HarNytt(t)) { <span class="el-pille bla">Ny</span> }</a>
             }
         </div>
-        @if (_valgt is { } v)
-        {
-            <div class="samtale">
-                <div class="el-kh"><a class="el-kn ik bare-mobil" href="/elektro/meldinger" aria-label="Alle samtaler"><Icon Name="chevron-left" /></a><span class="dekk"><b>@v.KundeNavn</b> <small>@v.Navn</small></span><a class="el-kn s" href="/elektro/tilbud/@v.Id">Åpne tilbudet</a></div>
-                <ElektroApnet Tilbud="v" />
-                <div class="bobler">
-                    @{ var apnet = v.Status == ElektroStatus.Kladd ? null : v.SistApnet; }
-                    @if (apnet is { } a0 && (v.Meldinger.Count == 0 || a0 >= v.Meldinger[^1].Tid)) { @Apning(v, a0) }
-                    @for (var n = v.Meldinger.Count - 1; n >= 0; n--)
-                    {
-                        var m = v.Meldinger[n];
-                        <div @key="m.Id" class="@(m.FraKunde ? "" : "vi")">@m.Tekst@foreach (var f in m.Filer) { <a class="fil" href="/elektro/fil/@f.Id" target="_blank"><Icon Name="file-text" />@f.Navn</a> }<small>@if (m.PaEpost) { <Icon Name="mail" /> }@(m.FraKunde ? m.Avsender : m.Avsender ?? "Automatisk") · @m.Tid.ToString("dd.MM HH:mm")</small></div>
-                        @if (apnet is { } a && a < m.Tid && (n == 0 || a >= v.Meldinger[n - 1].Tid)) { @Apning(v, a) }
-                    }
-                </div>
-                @if (v.Status == ElektroStatus.Kladd) { <p class="el-tom">Tilbudet er trukket tilbake. Send det på nytt for å skrive til kunden.</p> }
-                else
-                {
-                    @if (_feil is not null)
-                    {
-                        <p class="tips feil" role="alert">@_feil Svaret ligger på tilbudssiden til kunden. <button type="button" class="el-kn s" @onclick="@(() => _lenke = true)">Gi beskjed selv</button></p>
-                    }
-                    <ElektroAiHjelp @key="v.Id" Knapp="@(v.Meldinger.LastOrDefault()?.FraKunde == true ? "Foreslå svar" : "Foreslå oppfølging")" Lag="@((onske, utkast) => Ai.SvarAsync(v, onske, utkast))" Hurtig="Hurtig" Bruk="@(x => _tekst = x)" />
-                    <form class="skriv" @onsubmit="Svar"><textarea class="el-inp" rows="2" maxlength="2000" placeholder="Skriv et svar" aria-label="Skriv et svar" @bind="_tekst" @bind:event="oninput"></textarea><button class="el-kn p" disabled="@(_tekst.Trim() == "")"><Icon Name="send" />Svar</button></form>
-                }
-            </div>
-        }
+        @if (Id is { } id) { <ElektroSamtale TilbudId="id" Avsender="@BrukerNavn" Tilbake="/elektro/meldinger" Oppdatert="Last" /> }
         else { <div class="samtale skjul"><p class="el-tom">Velg en samtale</p></div> }
     </div>
 }
 </div>
-@if (_lenke && _valgt is not null) { <ElektroLenke Tilbud="_valgt" Tittel="Gi beskjed til kunden" Tekst="Hei! Jeg har svart deg på tilbudet. Åpne lenken for å lese svaret." Lukk="@(() => _lenke = false)" /> }
 
 @code {
     [Parameter] public int? Id { get; set; }
 
     private List<ElektroTilbud> _alle = [];
-    private ElektroTilbud? _valgt;
-    private string _tekst = "";
-    private bool _lenke, _opptatt;
-    private string? _feil;
-    private int? _sist;
     private readonly CancellationTokenSource _stopp = new();
 
-    private static readonly (string, string)[] Hurtig =
-    [
-        ("Kortere", "Gjør teksten kortere."),
-        ("Spør om behovet", "Spør om løsningen dekker behovet, eller om noe skal endres."),
-        ("Spør om prisen", "Spør om prisen var som ventet, uten å love rabatt."),
-    ];
-
     protected override Task HentAsync() => Last();
-
-    protected override async Task OnParametersSetAsync()
-    {
-        if (Klar && _sist != Id)
-        {
-            (_tekst, _feil, _lenke) = ("", null, false);
-            await Last();
-        }
-    }
 
     protected override void OnAfterRender(bool forste)
     {
@@ -102,7 +53,8 @@ else
         {
             while (await klokke.WaitForNextTickAsync(_stopp.Token))
             {
-                if (Klar)
+                // Står en samtale åpen, sier den fra selv.
+                if (Klar && Id is null)
                 {
                     await InvokeAsync(async () => { await Last(); StateHasChanged(); });
                 }
@@ -113,41 +65,9 @@ else
         }
     }
 
-    // Står i samtalen på tidspunktet kunden sist åpnet tilbudet. Kunden ser den ikke.
-    private static RenderFragment Apning(ElektroTilbud t, DateTime tid) => @<p @key="@("apnet")" class="hendelse"><Icon Name="eye" />Kunden har åpnet tilbudet@(t.AntallApnet > 1 ? $" {t.AntallApnet} ganger, sist" : "") @tid.ToString("dd.MM") kl. @tid.ToString("HH:mm")</p>;
-
     private static DateTime? SistNytt(ElektroTilbud t) => new[] { t.Meldinger.Count > 0 ? t.Meldinger[^1].Tid : t.SendtDato, t.SistApnet }.Max();
 
-    // Alle sendte tilbud er med, også før noen har skrevet, så man ser om kunden har åpnet det.
-    private static bool ErSamtale(ElektroTilbud t) => t.Meldinger.Count > 0 || t.Status != ElektroStatus.Kladd;
-
-    private async Task Last()
-    {
-        var id = _sist = Id;
-        if (id is { } x)
-        {
-            await Tjeneste.MarkerLestAsync(x);
-        }
-        var alle = (await Tjeneste.AlleAsync()).Where(ErSamtale).OrderByDescending(SistNytt).ToList();
-        var valgt = id is { } y ? await Tjeneste.HentAsync(y) : null;
-        if (id == Id)
-        {
-            (_alle, _valgt) = (alle, valgt is not null && ErSamtale(valgt) ? valgt : null);
-        }
-    }
-
-    private async Task Svar()
-    {
-        if (_opptatt || _valgt is null || _tekst.Trim() == "")
-        {
-            return;
-        }
-        var tekst = _tekst;
-        (_tekst, _opptatt) = ("", true);
-        _feil = await Tjeneste.SvarAsync(_valgt.Id, tekst, BrukerNavn, Nav.BaseUri);
-        _opptatt = false;
-        await Last();
-    }
+    private async Task Last() => _alle = (await Tjeneste.AlleAsync()).Where(ElektroSamtale.ErSamtale).OrderByDescending(SistNytt).ToList();
 
     public void Dispose()
     {

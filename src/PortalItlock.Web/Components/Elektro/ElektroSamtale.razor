@@ -1,0 +1,183 @@
+@* Samtalen med kunden om ett tilbud. Brukes på Meldinger og ved siden av tilbudet. Nye meldinger kommer inn av seg selv. *@
+@implements IDisposable
+@inject ElektroService Tjeneste
+@inject NavigationManager Nav
+@inject AiTekstService Ai
+
+<div class="samtale">
+    @if (!_klar) { <p class="el-tom">Henter …</p> }
+    else if (_t is null) { <p class="el-tom">Fant ikke samtalen. Den kommer når tilbudet er sendt.</p> }
+    else
+    {
+        var v = _t;
+        <div class="el-kh">
+            @if (Tilbake is not null) { <a class="el-kn ik bare-mobil" href="@Tilbake" aria-label="Alle samtaler"><Icon Name="chevron-left" /></a> }
+            <span class="dekk"><b class="kutt">@v.KundeNavn</b><small class="kutt">@Kr(v.Sum) · @(string.IsNullOrWhiteSpace(v.Navn) ? $"Tilbud {v.Nummer}" : v.Navn)</small></span>
+            @if (Lukk.HasDelegate) { <button type="button" class="el-kn ik" aria-label="Lukk samtalen" @onclick="Lukk"><Icon Name="x" /></button> }
+            else { <a class="el-kn s" href="/elektro/tilbud/@v.Id"><Icon Name="receipt" />Se tilbudet</a> }
+        </div>
+        <ElektroApnet Tilbud="v" />
+        <div class="bobler">
+            @{ var apnet = v.Status == ElektroStatus.Kladd ? null : v.SistApnet; var sistSett = v.Meldinger.FindLastIndex(m => m.KundeLest is not null); }
+            @if (apnet is { } a0 && (v.Meldinger.Count == 0 || a0 >= v.Meldinger[^1].Tid)) { @Apning(v, a0) }
+            @for (var n = v.Meldinger.Count - 1; n >= 0; n--)
+            {
+                var m = v.Meldinger[n];
+                <div @key="m.Id" class="@(m.FraKunde ? "" : "vi")"><span class="hvem">@(m.FraKunde ? m.Avsender : m.Avsender ?? "Automatisk")</span>@m.Tekst@foreach (var f in m.Filer)
+                    {
+                        @if (ElektroVedlegg.ErBilde(f.Navn)) { <a class="bilde" href="/elektro/fil/@f.Id" target="_blank"><img loading="lazy" src="/elektro/fil/@f.Id" alt="@f.Navn" /></a> }
+                        else { <a class="fil" href="/elektro/fil/@f.Id" target="_blank"><Icon Name="file-text" />@f.Navn</a> }
+                    }<small>@if (m.PaEpost) { <Icon Name="mail" /> }@m.Tid.ToString("HH:mm")@(n == sistSett ? $" · Lest av kunden {m.KundeLest:dd.MM HH:mm}" : "")</small></div>
+                @if (apnet is { } a && a < m.Tid && (n == 0 || a >= v.Meldinger[n - 1].Tid)) { @Apning(v, a) }
+                @if (n == 0 || v.Meldinger[n - 1].Tid.Date != m.Tid.Date) { <p @key="@($"dag{m.Id}")" class="dag">@Dag(m.Tid)</p> }
+            }
+        </div>
+        @if (v.Status == ElektroStatus.Kladd) { <p class="el-tom">Tilbudet er trukket tilbake. Send det på nytt for å skrive til kunden.</p> }
+        else
+        {
+            @if (_feil is not null)
+            {
+                <p class="tips feil" role="alert">@_feil Svaret ligger på tilbudssiden til kunden. <button type="button" class="el-kn s" @onclick="@(() => _lenke = true)">Gi beskjed selv</button></p>
+            }
+            @if (_filfeil is not null) { <p class="tips feil" role="alert">@_filfeil</p> }
+            <ElektroAiHjelp @key="v.Id" Knapp="@(v.Meldinger.LastOrDefault()?.FraKunde == true ? "Foreslå svar" : "Foreslå oppfølging")" Lag="@((onske, utkast) => Ai.SvarAsync(v, onske, utkast))" Hurtig="Hurtig" Bruk="@(x => _tekst = x)" />
+            @if (_filer.Count > 0 || _leser)
+            {
+                <div class="valgte">@foreach (var f in _filer) { <button type="button" class="el-kn s" title="Fjern" aria-label="@($"Fjern {f.Navn}")" @onclick="@(() => _filer.Remove(f))"><span class="kutt">@f.Navn</span><Icon Name="x" /></button> }@if (_leser) { <small class="el-mut" role="status">Henter filen …</small> }</div>
+            }
+            <form class="skriv" @onsubmit="Svar">
+                <textarea class="el-inp" rows="2" maxlength="2000" placeholder="Skriv en melding" aria-label="Skriv en melding" @bind="_tekst" @bind:event="oninput"></textarea>
+                <label class="el-kn ik el-fil" title="Legg ved bilde eller PDF"><Icon Name="paperclip" /><InputFile multiple accept="@ElektroVedlegg.Godtar" aria-label="Legg ved bilde eller PDF" OnChange="Velg" /></label>
+                <label class="el-kn ik el-fil bare-mobil" title="Ta bilde"><Icon Name="camera" /><InputFile accept="image/jpeg,image/png" capture="environment" aria-label="Ta bilde" OnChange="Velg" /></label>
+                <button class="el-kn p send" aria-label="Send" disabled="@(_opptatt || _leser || (_tekst.Trim() == "" && _filer.Count == 0))"><Icon Name="send" /><span>Send</span></button>
+            </form>
+        }
+    }
+</div>
+@if (_lenke && _t is not null) { <ElektroLenke Tilbud="_t" Tittel="Gi beskjed til kunden" Tekst="Hei! Jeg har svart deg på tilbudet. Åpne lenken for å lese svaret." Lukk="@(() => _lenke = false)" /> }
+
+@code {
+    [Parameter, EditorRequired] public int TilbudId { get; set; }
+    [Parameter] public string Avsender { get; set; } = "";
+    /// Lenken tilbake til listen, bare på mobil.
+    [Parameter] public string? Tilbake { get; set; }
+    /// Satt når samtalen vises ved siden av tilbudet.
+    [Parameter] public EventCallback Lukk { get; set; }
+    /// Samtalen er lest eller har fått noe nytt.
+    [Parameter] public EventCallback Oppdatert { get; set; }
+
+    private ElektroTilbud? _t;
+    private int _sist;
+    private bool _klar, _lenke, _opptatt, _leser;
+    private string _tekst = "";
+    private string? _feil, _filfeil;
+    private List<ElektroService.Vedlegg> _filer = [];
+    private readonly CancellationTokenSource _stopp = new();
+
+    private static readonly (string, string)[] Hurtig =
+    [
+        ("Kortere", "Gjør teksten kortere."),
+        ("Spør om behovet", "Spør om løsningen dekker behovet, eller om noe skal endres."),
+        ("Spør om prisen", "Spør om prisen var som ventet, uten å love rabatt."),
+    ];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_sist != TilbudId)
+        {
+            (_sist, _klar, _tekst, _feil, _filfeil, _lenke, _filer) = (TilbudId, false, "", null, null, false, []);
+            await Last();
+        }
+    }
+
+    protected override void OnAfterRender(bool forste)
+    {
+        if (forste)
+        {
+            _ = Folg();
+        }
+    }
+
+    private async Task Folg()
+    {
+        using var klokke = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await klokke.WaitForNextTickAsync(_stopp.Token))
+            {
+                await InvokeAsync(async () => { await Last(); StateHasChanged(); });
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task Last()
+    {
+        var id = TilbudId;
+        await Tjeneste.MarkerLestAsync(id);
+        var t = await Tjeneste.HentAsync(id);
+        if (id == TilbudId)
+        {
+            (_t, _klar) = (t is not null && ErSamtale(t) ? t : null, true);
+            await Oppdatert.InvokeAsync();
+        }
+    }
+
+    // Alle sendte tilbud er med, også før noen har skrevet, så man ser om kunden har åpnet det.
+    public static bool ErSamtale(ElektroTilbud t) => t.Meldinger.Count > 0 || t.Status != ElektroStatus.Kladd;
+
+    // Står i samtalen på tidspunktet kunden sist åpnet tilbudet. Kunden ser den ikke.
+    private static RenderFragment Apning(ElektroTilbud t, DateTime tid) => @<p @key="@("apnet")" class="hendelse"><Icon Name="eye" /><span>Kunden har åpnet tilbudet@(t.AntallApnet > 1 ? $" {t.AntallApnet} ganger, sist" : "") @tid.ToString("dd.MM") kl. @tid.ToString("HH:mm")<small>Bare dere ser dette</small></span></p>;
+
+    private static string Dag(DateTime d) => (NorskTid.Idag - d.Date).Days switch { 0 => "I dag", 1 => "I går", _ => d.ToString("dd.MM.yyyy") };
+
+    private async Task Velg(InputFileChangeEventArgs e)
+    {
+        (_filfeil, _leser) = (null, true);
+        try
+        {
+            foreach (var f in e.GetMultipleFiles(20))
+            {
+                if (_filer.Count >= ElektroVedlegg.MaksFiler)
+                {
+                    _filfeil = $"Du kan sende {ElektroVedlegg.MaksFiler} filer om gangen.";
+                    break;
+                }
+                var (fil, feil) = await ElektroFilLeser.LesAsync(f, false);
+                if (fil is not null) { _filer.Add(fil); } else { _filfeil = feil; }
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            _filfeil = $"Du kan sende {ElektroVedlegg.MaksFiler} filer om gangen.";
+        }
+        _leser = false;
+    }
+
+    private async Task Svar()
+    {
+        if (_opptatt || _leser || _t is null || (_tekst.Trim() == "" && _filer.Count == 0))
+        {
+            return;
+        }
+        var (tekst, filer) = (_tekst, _filer);
+        (_tekst, _filer, _opptatt, _filfeil) = ("", [], true, null);
+        try
+        {
+            _feil = await Tjeneste.SvarAsync(_t.Id, tekst, Avsender, Nav.BaseUri, filer);
+        }
+        finally
+        {
+            _opptatt = false;
+        }
+        await Last();
+    }
+
+    public void Dispose()
+    {
+        _stopp.Cancel();
+        _stopp.Dispose();
+    }
+}

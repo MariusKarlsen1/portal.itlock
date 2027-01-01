@@ -71,6 +71,95 @@ public sealed class ElektroEpostTests : IDisposable
         Assert.Equal((false, true, "Ola"), (m.FraKunde, m.PaEpost, m.Avsender));
     }
 
+    private static byte[] Bilde(int b = 3000, int h = 1500)
+    {
+        using var bm = new SkiaSharp.SKBitmap(b, h);
+        bm.Erase(SkiaSharp.SKColors.Teal);
+        return bm.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90).ToArray();
+    }
+
+    [Fact]
+    public void Vedlegg_sjekkes_paa_innholdet_og_bilder_gjores_mindre()
+    {
+        var (fil, feil) = ElektroVedlegg.Klargjor("C:\\x\\skap.png", Bilde());
+        Assert.Null(feil);
+        Assert.Equal(("skap.jpg", "image/jpeg"), (fil!.Navn, fil.ContentType));
+        using var b = SkiaSharp.SKBitmap.Decode(fil.Data);
+        Assert.True(Math.Max(b.Width, b.Height) <= 2400);
+        Assert.Equal("application/pdf", ElektroVedlegg.Klargjor("ark.exe", "%PDF-1.7 x"u8.ToArray()).Fil!.ContentType);
+        Assert.Null(ElektroVedlegg.Klargjor("ark.pdf", "<script>"u8.ToArray()).Fil);
+        Assert.Null(ElektroVedlegg.Klargjor("ark.pdf", "%PDF-1.7 x"u8.ToArray(), true).Fil);
+        Assert.Null(ElektroVedlegg.Klargjor("tom.png", []).Fil);
+    }
+
+    [Fact]
+    public async Task Svar_med_fil_aapner_samtalen_og_er_nytt_til_kunden_har_sett_det()
+    {
+        var t = await Klart();
+        var fil = ElektroVedlegg.Klargjor("skap.png", Bilde(40, 30)).Fil!;
+        Assert.Null(await _s.SvarAsync(t.Id, "Se her", "Ola", Url, [fil]));
+        var html = _epost.Sendt[^1].Html;
+        Assert.Contains("Se svaret", html);
+        Assert.Contains("chat=1", html);
+        Assert.Contains("skap.jpg", html);
+        var m = (await _s.FinnAsync(t.Token!))!.Meldinger[^1];
+        Assert.False(m.Lest);
+        Assert.Null(m.KundeLest);
+        Assert.Equal("skap.jpg", Assert.Single(m.Filer).Navn);
+        await _s.KundeLestAsync(t.Token!);
+        m = (await _s.HentAsync(t.Id))!.Meldinger[^1];
+        Assert.True(m.Lest);
+        Assert.NotNull(m.KundeLest);
+    }
+
+    [Fact]
+    public async Task Kunden_ser_bare_filer_fra_sitt_eget_tilbud_og_bilder_som_er_sendt()
+    {
+        var (a, b) = (await Klart(), await Klart());
+        var fil = ElektroVedlegg.Klargjor("skap.png", Bilde(40, 30)).Fil!;
+        Assert.Null(await _s.KundeMeldingAsync(a.Token!, "", Url, [fil]));
+        var vedlegg = (await _s.HentAsync(a.Id))!.Meldinger[^1].Filer[0].Id;
+        ElektroKundeTilbud V(ElektroTilbud t) => ElektroBeregning.LesVisning(t.KundeVisning)!;
+        Assert.NotNull(await _s.KundeFilAsync(a, V(a), vedlegg));
+        Assert.Null(await _s.KundeFilAsync(b, V(b), vedlegg));
+
+        Assert.Null(await _s.LeggTilBildeAsync(a.Id, fil));
+        var bilde = Assert.Single(await _s.BilderAsync(a.Id)).Id;
+        Assert.Null(await _s.KundeFilAsync(a, V(a), bilde));
+        Assert.Null(await _s.SendAsync(a.Id, true));
+        a = (await _s.HentAsync(a.Id))!;
+        Assert.Equal([bilde], V(a).Bilder!);
+        Assert.NotNull(await _s.KundeFilAsync(a, V(a), bilde));
+        Assert.Null(await _s.KundeFilAsync(b, V(b) with { Bilder = [bilde] }, bilde));
+        await _s.ForlengAsync(a.Id, -1);
+        a = (await _s.HentAsync(a.Id))!;
+        Assert.Null(await _s.KundeFilAsync(a, V(a), bilde));
+        await _s.SlettBildeAsync(b.Id, bilde);
+        Assert.Single(await _s.BilderAsync(a.Id));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Utlopt_lenke_viser_ikke_innholdet_og_oppsettet_kan_velges(bool moderne)
+    {
+        var t = await Klart();
+        var i = ElektroBeregning.Les<ElektroInnhold>(t.Innhold)!;
+        i.Vis = new() { Moderne = moderne, Belop = true };
+        await _s.LagreAsync(t, i);
+        Assert.Null(await _s.SendAsync(t.Id, true));
+        string Side(ElektroTilbud x) => ElektroKundeSide.Side(null, x, ElektroBeregning.LesVisning(x.KundeVisning)!, null, "/e/x", false);
+        var html = Side((await _s.HentAsync(t.Id))!);
+        Assert.Contains("Vifte", html);
+        Assert.Equal(moderne, html.Contains("papir mod"));
+        await _s.ForlengAsync(t.Id, -1);
+        html = Side((await _s.HentAsync(t.Id))!);
+        Assert.DoesNotContain("Vifte", html);
+        Assert.Contains("Still spørsmål", html);
+        await _s.ForlengAsync(t.Id);
+        Assert.Contains("Vifte", Side((await _s.HentAsync(t.Id))!));
+    }
+
     [Fact]
     public async Task Feil_ved_sending_sies_fra_om_og_noteres_ikke_som_sendt()
     {

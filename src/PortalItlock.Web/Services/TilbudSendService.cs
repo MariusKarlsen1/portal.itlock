@@ -85,7 +85,7 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
     public static string KundeUrl(string baseUrl, int tenantId, string token) => baseUrl.TrimEnd('/') + Sti(tenantId, token) + ElektroService.KundeMerke;
 
     /// E-posten slik kunden får den. Brukes også til forhåndsvisningen.
-    public static string EpostHtml(Tenant org, string nr, string tittel, DateTime? gyldigTil, string? kontakt, string tekst, string url, bool svar)
+    public static string EpostHtml(Tenant org, string nr, string tittel, DateTime? gyldigTil, string? kontakt, string tekst, string url, bool svar, string? knapp = null)
     {
         var firma = org.PortalVisningsnavn ?? org.Navn;
         List<(string, string)> fakta = [("Tilbud", EpostMal.E($"{nr} · {tittel}"))];
@@ -100,7 +100,7 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         return EpostMal.Lag(org, new EpostMal.Innhold
         {
             Farge = EpostMal.Bla, Merke = svar ? "Svar" : "Tilbud", Tittel = svar ? $"Svar fra {firma}" : tittel, IntroHtml = EpostMal.E(tekst.Trim()).Replace("\n", "<br>"), Fakta = fakta,
-            KnappTekst = "Åpne tilbudet", KnappUrl = url, Tips = "Lurer du på noe? Svar på denne e-posten, så får vi svaret ditt.",
+            KnappTekst = knapp ?? "Åpne tilbudet", KnappUrl = url, Tips = "Lurer du på noe? Svar på denne e-posten, så får vi svaret ditt.",
             Grunn = $"Du får denne e-posten fordi {firma} har laget et tilbud til deg."
         });
     }

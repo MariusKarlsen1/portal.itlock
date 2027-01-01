@@ -3033,11 +3033,16 @@ namespace PortalItlock.Web.Migrations
                     b.Property<int?>("TegningId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("TilbudId")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MeldingId");
 
                     b.HasIndex("TegningId");
+
+                    b.HasIndex("TilbudId");
 
                     b.ToTable("ElektroFiler");
                 });
@@ -3056,6 +3061,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<bool>("FraKunde")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("KundeLest")
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("Lest")
                         .HasColumnType("INTEGER");
@@ -3100,6 +3108,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<string>("Melding")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("Moderne")
+                        .HasColumnType("INTEGER");
 
                     b.Property<decimal>("Paslag")
                         .HasColumnType("TEXT");
@@ -10749,6 +10760,11 @@ namespace PortalItlock.Web.Migrations
                     b.HasOne("PortalItlock.Web.Models.ElektroTegning", "Tegning")
                         .WithMany()
                         .HasForeignKey("TegningId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("PortalItlock.Web.Models.ElektroTilbud", null)
+                        .WithMany()
+                        .HasForeignKey("TilbudId")
                         .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("Tegning");

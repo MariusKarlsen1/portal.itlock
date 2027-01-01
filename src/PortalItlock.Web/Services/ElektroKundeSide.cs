@@ -37,34 +37,56 @@ public static class ElektroKundeSide
 """;
     }
 
+    /// Toppen i det moderne oppsettet: farget felt med logo og navn, gjerne over det første bildet, og det viktigste i ruter under.
+    private static string Helt(RapportProfil org, PdfLogo? logo, ElektroKundeTilbud v, int? bilde, string sti)
+    {
+        var l = logo is null ? null : org.LogoTilSkjerm(logo);
+        var tlf = string.IsNullOrWhiteSpace(org.Telefon) ? "" : $"<a href=\"tel:{E(org.Telefon.Replace(" ", ""))}\">{E(org.Telefon)}</a>";
+        var epost = (v.KontaktEpost ?? org.Epost)?.Trim();
+        return $"""
+<style>:root{"{"}--pri:{org.TemaHex};--navy:{org.TemaHex}{"}"}</style>
+<header class="helt{(bilde is null ? "" : " foto")}">{(bilde is { } b ? $"<img class=\"bak\" alt=\"\" src=\"{E(sti)}/fil/{b}\" onerror=\"this.remove()\">" : "")}
+<div class="firma">{(l is null ? $"<b>{E(org.Navn)}</b>" : $"<img alt=\"{E(org.Navn)}\" src=\"{E(l)}\">")}</div>
+<p>Tilbud {v.Nummer} til {E(v.KundeNavn)}</p><h1>{E(v.Navn)}</h1></header>
+<div class="ruter"><div id="mtot"></div>{(v.GyldigTil is { } g ? $"<div><small>Gyldig til</small><b>{g:dd.MM.yyyy}</b></div>" : "")}<div><small>Kontakt</small><b>{E(string.IsNullOrWhiteSpace(v.Kontakt) ? org.Navn : v.Kontakt)}</b>{tlf}{(string.IsNullOrWhiteSpace(epost) ? "" : $"<a href=\"mailto:{E(epost)}\">{E(epost)}</a>")}</div></div>
+""";
+    }
+
     internal static IEnumerable<string?> KundeLinjer(string? navn, string? adresse) => new[] { navn }.Concat((adresse ?? "").Split([',', '\n']));
 
-    public static object Meldinger(ElektroTilbud t) => t.Meldinger.Select(m => new { kunde = m.FraKunde, tekst = m.Tekst, tid = m.Tid.ToString("dd.MM.yyyy HH:mm") });
+    public static object Meldinger(ElektroTilbud t) => t.Meldinger.Select(m => new { kunde = m.FraKunde, tekst = m.Tekst, tid = m.Tid.ToString("dd.MM.yyyy HH:mm"), ny = !m.FraKunde && !m.Lest,
+        filer = m.Filer.Select(f => new { id = f.Id, navn = f.Navn, bilde = ElektroVedlegg.ErBilde(f.Navn) }) });
 
     public static string Side(Tenant? tenant, ElektroTilbud t, ElektroKundeTilbud v, string? svartid, string sti, bool forhandsvis, PdfLogo? pdfLogo = null)
     {
         var org = RapportProfil.Fra(tenant);
         var utlopt = ElektroBeregning.ErUtlopt(t.Status, v.GyldigTil, NorskTid.Idag);
+        // Når fristen er ute, er tilbudet stengt. Kunden kan fortsatt skrive, og fristen kan forlenges.
+        var stengt = utlopt && !forhandsvis;
+        if (stengt)
+        {
+            v = v with { Deler = [], Tillegg = [], Forbehold = [], Bilder = null, Beskrivelse = null };
+        }
+        var moderne = v.Valg.Moderne;
         var valgte = ElektroBeregning.Les<ElektroInnhold>(t.Innhold).Tillegg.SelectMany(ElektroBeregning.AlleLinjer).Where(l => l.Valgt).Select(l => l.Id);
         var data = JsonSerializer.Serialize(new
         {
-            v, vis = v.Valg, sti, forhandsvis, utlopt, versjon = ElektroService.Versjon(t),
+            v, vis = v.Valg, sti, forhandsvis, utlopt, stengt, versjon = ElektroService.Versjon(t),
             signert = t.Status == ElektroStatus.Signert ? new { av = t.SignertAv, dato = t.SignertDato?.ToString("dd.MM.yyyy"), oppstart = t.Oppstart, valgte } : null,
             meldinger = Meldinger(t), svartid
         }, Json);
         var signert = t.Status == ElektroStatus.Signert;
+        var topp = moderne ? Helt(org, pdfLogo, v, stengt ? null : forhandsvis ? null : v.Bilder?.FirstOrDefault(), sti) : Topp(org, pdfLogo, signert ? "Tilbud · signert" : "Tilbud", KundeLinjer(v.KundeNavn, v.KundeAdresse), [("Tilbudsnummer", v.Nummer.ToString()), ("Gjelder", v.Navn), ("Vår kontakt", string.IsNullOrWhiteSpace(v.Kontakt) ? null : v.Kontakt), ("E-post", v.KontaktEpost)], [("Dato", (v.Dato ?? NorskTid.Idag).ToString("dd.MM.yyyy")), ("Gyldig til", v.GyldigTil?.ToString("dd.MM.yyyy"))]);
         var html = $"""
 <div id="status"></div>
-<main class="papir">
-{Topp(org, pdfLogo, signert ? "Tilbud · signert" : "Tilbud", KundeLinjer(v.KundeNavn, v.KundeAdresse),
-    [("Tilbudsnummer", v.Nummer.ToString()), ("Gjelder", v.Navn), ("Vår kontakt", string.IsNullOrWhiteSpace(v.Kontakt) ? null : v.Kontakt), ("E-post", v.KontaktEpost)],
-    [("Dato", (v.Dato ?? NorskTid.Idag).ToString("dd.MM.yyyy")), ("Gyldig til", v.GyldigTil?.ToString("dd.MM.yyyy"))])}
+<main class="papir{(moderne ? " mod" : "")}">
+{topp}
   {(string.IsNullOrWhiteSpace(v.Beskrivelse) ? "" : $"<p class=\"tekst\">{E(v.Beskrivelse.Trim())}</p>")}
-  <div id="deler"></div><div class="sum" id="sum"></div><div id="tillegg"></div><div id="forbehold"></div>
+  <div id="deler"></div><div class="sum" id="sum"></div><div id="tillegg"></div><div id="bilder"></div><div id="forbehold"></div>
   {(signert && !string.IsNullOrWhiteSpace(t.Signatur) ? $"<h3>Godtatt av kunden</h3><img class=\"signatur\" alt=\"Underskriften til {E(t.SignertAv)}\" src=\"{E(t.Signatur)}\"><p><b>{E(t.SignertAv)}, {t.SignertDato:dd.MM.yyyy}</b></p><p class=\"mut\">Ønsket oppstart: {E(t.Oppstart)}</p>" : "")}
   <footer>{E(org.Bunntekst)}</footer>
 </main>
-<div class="bunn"><b id="total"></b><a class="kn ned" {(forhandsvis ? "" : $"href=\"{E(sti)}/pdf\"")} aria-label="Last ned PDF"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></svg><span>Last ned PDF</span></a><button type="button" class="kn ik" id="aapneChat" aria-label="Meldinger"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button><button type="button" class="kn p" id="godta">Godta</button></div>
+<div class="bunn"><b id="total"></b><a class="kn ned" {(forhandsvis ? "" : $"href=\"{E(sti)}/pdf\"")} aria-label="Last ned PDF"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></svg><span>Last ned PDF</span></a><button type="button" class="kn" id="aapneChat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span id="chatTekst">Still spørsmål</span><i class="nytt" id="nytt" hidden></i></button><button type="button" class="kn p" id="godta">Godta</button></div>
 <div id="lag"></div>
 <script type="application/json" id="data">{data}</script>
 """;
@@ -87,7 +109,7 @@ h1,h2,h3,p{margin:0}button,input,textarea{font:inherit;color:inherit}button{curs
 .tab{width:100%;border-collapse:collapse;margin-top:30px}.tab th,.tab td{text-align:right;padding:5px 0 5px 12px;vertical-align:top;white-space:nowrap}.tab th:first-child,.tab td:first-child{text-align:left;padding-left:0;white-space:normal}.tab th{font-size:14px;border-bottom:1.5px solid var(--ink);padding-bottom:6px}.tab th small,.tab td small{display:block;font-weight:400;font-size:12px}.tab .gr td{font-weight:700;font-size:16px;padding-top:16px}.tab .ds td{border-top:1px solid var(--kant);font-weight:600}.tab .tot td{border-top:1.5px solid var(--ink);font-weight:700;padding-top:9px}.tab .luft td{padding:7px}
 h3{font-size:16px;margin:28px 0 8px}.sum{margin-top:16px;border-top:1.5px solid var(--ink)}.sum p{display:flex;justify-content:space-between;gap:10px;padding:6px 0}.sum p:last-child{border-top:1.5px solid var(--ink);font-size:17px;font-weight:700}.medtab{display:none}
 .papir ul{margin:4px 0 0;padding-left:20px}.signatur{display:block;max-width:280px;width:100%;margin:8px 0;border-bottom:1px solid var(--ink)}.lastned{margin-top:26px}footer{border-top:1px solid var(--kant);padding-top:12px;margin-top:30px;font-size:12px;color:var(--mut)}.boks{border:1px solid var(--kant);border-radius:12px;padding:14px;margin-bottom:16px}
-@media(max-width:640px){.papir{margin:0 0 84px;padding:22px 18px 28px;box-shadow:none}.hode{flex-direction:column-reverse;gap:22px}.til{padding-top:0}.fra{text-align:left;max-width:none}.logo{margin-left:0}.papir h1{font-size:28px;margin-top:24px}.fakta{flex-direction:column}.fakta dl{grid-template-columns:108px 1fr}.pc{display:none!important}.ned{width:44px;padding:0!important}.ned span{display:none}.medtab{display:block} }
+@media(max-width:640px){.papir{margin:0 0 84px;padding:22px 18px 28px;box-shadow:none}.hode{flex-direction:column-reverse;gap:22px}.til{padding-top:0}.fra{text-align:left;max-width:none}.logo{margin-left:0}.papir h1{font-size:28px;margin-top:24px}.fakta{flex-direction:column}.fakta dl{grid-template-columns:108px 1fr}.pc{display:none!important}.bunn{flex-wrap:wrap}#total{flex:1 1 calc(100% - 60px)!important}#aapneChat,#godta{flex:1 1 40%!important;white-space:nowrap}.ned{width:46px;padding:0!important}.ned span{display:none}.bunn button{flex:1}.papir{margin-bottom:136px!important}.medtab{display:block} }
 .valg{display:flex;gap:12px;align-items:center;border:1px solid var(--kant);border-radius:12px;padding:13px;margin-bottom:8px;cursor:pointer}.valg.pa{border-color:var(--pri);box-shadow:0 0 0 1px var(--pri);background:#f5f8fd}.valg input{width:20px;height:20px;accent-color:var(--pri);flex:none;margin:0}.valg div{flex:1;min-width:0}.valg small{display:block}.valg b:last-child{white-space:nowrap}
 .boks ul{margin:8px 0 0;padding-left:20px}
 .bunn{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--kant);padding:11px max(16px,calc(50vw - 410px)) calc(11px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center}.bunn b{flex:1;line-height:1.25}.bunn b small{font-weight:500;display:block}
@@ -97,7 +119,14 @@ h3{font-size:16px;margin:28px 0 8px}.sum{margin-top:16px;border-top:1.5px solid 
 .ark header{background:var(--navy);color:#fff;padding:13px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px}.ark header b{display:block}.ark header small{color:#c5cee0}.ark header button{border:0;background:none;color:#fff;font-size:28px;line-height:1;width:40px;height:40px}
 .rull{flex:1;overflow:auto;padding:16px}.steg{display:flex;justify-content:center;gap:26px;margin-bottom:16px;font-size:14px;color:var(--mut);text-align:center}.steg i{display:grid;place-items:center;font-style:normal;width:29px;height:29px;border-radius:50%;border:1px solid var(--kant);margin:0 auto 3px;font-weight:700}.steg .na{color:var(--ink);font-weight:700}.steg .na i{background:var(--navy);color:#fff}
 .rull .sum{margin:0 0 14px}.ark .knapper{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--kant);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}.bo{max-width:82%;width:fit-content;padding:10px 14px;border-radius:14px;background:#eceff4;margin-bottom:10px;white-space:pre-line;overflow-wrap:anywhere}.bo.meg{background:var(--navy);color:#fff;margin-left:auto}.bo small{display:block;font-size:12px;margin-top:3px}.bo.meg small{color:#c5cee0}
-.skriv{display:flex;gap:9px;padding:12px;border-top:1px solid var(--kant)}.skriv input,.felt input{flex:1;width:100%;height:46px;border:1px solid #bfc5cf;border-radius:11px;padding:0 12px;min-width:0}.felt{display:block;font-weight:600;font-size:14.5px;margin-bottom:12px}.felt input{display:block;margin-top:5px;font-weight:400;font-size:16px}
+.mod{background:none;box-shadow:none;padding:0 16px}.helt{position:relative;overflow:hidden;background:var(--navy);color:#fff;border-radius:20px;padding:30px 30px 28px;min-height:210px;display:flex;flex-direction:column;justify-content:flex-end}.helt.foto{min-height:300px}.helt .bak{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.helt .bak+.firma:before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(10,16,30,.25),rgba(10,16,30,.82))}.helt>p,.helt>h1,.firma>*{position:relative}.firma{margin-bottom:auto;padding-bottom:26px;font-size:18px}.firma img{display:inline-block;background:#fff;border-radius:11px;padding:9px 13px;max-width:210px;max-height:62px}.papir .helt h1{margin:3px 0 0;font-size:34px}
+.ruter{display:flex;gap:10px;margin:12px 0 20px}.ruter>div{flex:1;min-width:0;background:#fff;border-radius:15px;padding:13px 16px;box-shadow:0 1px 3px rgba(30,36,48,.08)}.ruter>div:empty{display:none}.ruter small,.ruter b,.ruter a{display:block}.ruter b{font-size:18px}.ruter a{font-size:14px;text-decoration:none}
+.mod .tekst{margin:0 0 20px;font-size:16px}.del{background:#fff;border-radius:15px;margin-bottom:10px;box-shadow:0 1px 3px rgba(30,36,48,.08)}.del summary{display:flex;gap:12px;align-items:center;padding:15px 17px;cursor:pointer;font-weight:700;font-size:17px;list-style:none}.del summary::-webkit-details-marker{display:none}.del summary:before{content:"";width:8px;height:8px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;flex:none}.del[open] summary:before{transform:rotate(45deg)}.del summary span{flex:1;min-width:0}.del .rom{padding:10px 17px 0;color:var(--mut);font-weight:700;font-size:14px}.del .li{display:flex;gap:12px;padding:10px 17px;border-top:1px solid #eef0f3}.del .li div{flex:1;min-width:0}.del .li small{display:block}.del .li b{white-space:nowrap}.mod .sum,.mod #forbehold:not(:empty),.mod #bilder:not(:empty){background:#fff;border:0;border-radius:15px;padding:12px 17px;margin:10px 0;box-shadow:0 1px 3px rgba(30,36,48,.08)}.mod .medtab{display:block}.mod h3{margin:6px 0 8px}
+@media(max-width:640px){.papir.mod{padding:10px 12px 0;background:none}.helt{padding:20px;border-radius:17px;min-height:190px}.helt.foto{min-height:260px}.papir .helt h1{font-size:27px;margin-top:2px}.ruter{flex-wrap:wrap}.ruter>div{flex:1 1 40%}.ruter>div:last-child{flex-basis:100%} }
+.nytt{font-style:normal;font-size:12.5px;min-width:21px;height:21px;border-radius:11px;background:#C0392B;color:#fff;display:grid;place-items:center;padding:0 6px}.nytt[hidden]{display:none}#aapneChat.ny{border-color:#C0392B}
+.bo .fil{display:flex;gap:7px;align-items:center;margin-top:7px;color:inherit;font-weight:600;font-size:14.5px}.bo .fil svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8}.bo .fil img{max-width:100%;max-height:220px;border-radius:9px;display:block;background:#dfe3ea}.valgte{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px}.valgte button{border:1px solid var(--kant);background:var(--lys);border-radius:9px;padding:5px 10px;font-size:14px;max-width:100%;overflow-wrap:anywhere}.vedlegg{position:relative;flex:none;overflow:hidden}.vedlegg input{position:absolute;inset:0;opacity:0;width:100%!important;height:100%!important;cursor:pointer}.vedlegg:focus-within{outline:2px solid #5B8DEF}
+.bilder{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:9px}.bilder a,.bilder span{display:grid;place-items:center;border-radius:10px;overflow:hidden;background:var(--lys);border:1px solid var(--kant);aspect-ratio:4/3;color:var(--mut);font-size:14px}.bilder img{width:100%;height:100%;object-fit:cover}
+.skriv{display:flex;gap:9px;padding:12px;border-top:1px solid var(--kant)}.skriv #ny,.felt input{flex:1;width:100%;height:46px;border:1px solid #bfc5cf;border-radius:11px;padding:0 12px;min-width:0}.felt{display:block;font-weight:600;font-size:14.5px;margin-bottom:12px}.felt input{display:block;margin-top:5px;font-weight:400;font-size:16px}
 canvas{width:100%;height:150px;border:1px dashed #9aa4b5;border-radius:12px;touch-action:none;display:block;margin:6px 0 4px}.lenk{border:0;background:none;color:var(--pri);padding:4px 0 12px;text-decoration:underline;font-size:14px}.feil{color:#A33A1E;font-weight:600}.kryss{display:flex;gap:10px;margin-top:10px;font-size:14.5px}.kryss input{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:var(--pri)}
 </style></head><body>{{innhold}}{{skript}}</body></html>
 """;
@@ -129,13 +158,20 @@ function tabell(t){var bl=belop(t),k=function(a,b,c){return '<th class="'+(c||''
  return '<table class="tab"><thead><tr><th>Beskrivelse</th>'+k('Antall')+(vis.enhetspris?k('Enh.pris','eks. mva',kol?'pc':''):'')+(vis.rabatt?k('Rabatt','',kol?'pc':''):'')+(kol?k('Beløp','eks. mva',EKS):'')+(vis.mva?k('Mva','25 %','pc')+k('Beløp','inkl. mva',INK):'')+'</tr></thead><tbody>'
  +v.deler.map(function(x){return gruppe(x,'',function(){return 1},bl)}).join('')+v.tillegg.map(function(x){return gruppe(x,'Tillegg',function(l){return valgt[l.id]},bl)}).join('')
  +(vis.mva?'<tr class="luft pc"><td></td></tr>'+rad('tot pc','Sum','','','',t):'')+'</tbody></table>'}
+// Moderne oppsett: ett kort per del. Privatkunder ser pris inkl. mva.
+function kort(t){var bl=belop(t),p=function(b){return kr2(v.erPrivat?b+r2(b*.25):b)+' kr'};
+ function li(x,med){return x.linjer.filter(med).map(function(y){var b=bl[y.id];return '<div class="li"><div>'+e(y.navn)+'<small>'+ant(y.antall)+' stk'+(vis.enhetspris&&y.antall?' à '+p(r2((vis.rabatt?y.pris:b)/y.antall)):'')+(y.beskrivelse&&vis.tekst?' · '+e(y.beskrivelse):'')+'</small></div>'+(vis.belop?'<b>'+p(b)+'</b>':'')+'</div>'}).join('')+x.rom.map(function(r){var h=li(r,med);return h?'<div class="rom">'+e(r.navn)+'</div>'+h:''}).join('')}
+ function del(x,med,navn){var h=li(x,med),s=0;if(!h)return '';linjer(x).filter(med).forEach(function(y){s+=bl[y.id]});return '<details class="del" open><summary><span>'+e(navn)+'</span>'+(vis.belop||vis.delsum?p(s):'')+'</summary>'+h+'</details>'}
+ return v.deler.map(function(x){return del(x,function(){return 1},x.navn)}).join('')+(d.signert?v.tillegg.map(function(x){return del(x,function(l){return valgt[l.id]},'Tillegg: '+x.navn)}).join(''):'')+(vis.belop||vis.delsum||vis.enhetspris?'<p class="mut">Prisene er '+(v.erPrivat?'inkl.':'eks.')+' mva.</p>':'')}
 function tillegg(){return v.tillegg.map(function(x){return '<p class="tgr"><b>'+e(x.navn)+'</b></p>'+linjer(x).map(function(l){return '<label class="valg '+(valgt[l.id]?'pa':'')+'"><input type="checkbox" data-valg="'+e(l.id)+'" '+(valgt[l.id]?'checked ':'')+(laast?'disabled':'')+'><div>'+e(l.navn)+'<small>'+ant(l.antall)+' stk'+(l.beskrivelse&&vis.tekst?' · '+e(l.beskrivelse):'')+'</small></div><b>'+kr(l.pris*mf*(1-v.rabatt/100))+'</b></label>'}).join('')}).join('')}
 function tegn(){
+ if(d.stengt){$('status').innerHTML='<p class="stripe ut">Tilbudet gikk ut '+new Date(v.gyldigTil).toLocaleDateString('nb-NO')+'</p>';$('deler').innerHTML='<div class="boks" style="margin-top:22px"><h3 style="margin-top:0">Tilbudet er ikke lenger gyldig</h3><p>Er du fortsatt interessert? Skriv til oss, så kan vi åpne det igjen eller lage et nytt.</p></div>';$('sum').style.display='none';$('godta').style.display='none';document.querySelector('.ned').style.display='none';return}
  var t=total();
- $('deler').innerHTML=tabell(t);
+ $('deler').innerHTML=vis.moderne?kort(t):tabell(t);if($('mtot'))$('mtot').innerHTML='<small>Totalt inkl. mva</small><b>'+kr(t*1.25)+'</b>';
  $('sum').className='sum'+(vis.mva?' medtab':'');
  $('sum').innerHTML='<p><span>Sum eks. mva</span><span>'+kr2(t)+'</span></p><p><span>Mva 25 %</span><span>'+kr2(r2(t*.25))+'</span></p><p><span>Sum inkl. mva</span><span>'+kr2(t+r2(t*.25))+'</span></p>';
  $('tillegg').innerHTML=v.tillegg.length&&!d.signert?'<h3>Tillegg du kan velge</h3><p class="mut">Kryss av det du vil ha med, så endres summen. Prisene er '+(v.erPrivat?'inkl.':'eks.')+' mva.</p>'+tillegg():'';
+ var bi=vis.bilder===false?[]:(v.bilder||[]);$('bilder').innerHTML=bi.length?'<h3>Bilder</h3><div class="bilder">'+bi.map(function(x,n){return d.forhandsvis?'<span>Bilde '+(n+1)+'</span>':'<a href="'+d.sti+'/fil/'+x+'" target="_blank" rel="noopener"><img loading="lazy" alt="Bilde '+(n+1)+'" src="'+d.sti+'/fil/'+x+'" onerror="this.parentNode.remove()"></a>'}).join('')+'</div>':'';
  $('forbehold').innerHTML=v.forbehold.length?'<h3>Tilbudet forutsetter</h3><ul>'+v.forbehold.map(function(f){return '<li>'+e(f)+'</li>'}).join('')+'</ul>':'';
  $('total').innerHTML=kr(t*1.25)+'<small>inkl. mva</small>';
  $('status').innerHTML=d.forhandsvis?'<p class="stripe fv">Forhåndsvisning. Slik ser kunden tilbudet.</p>':d.signert?'<p class="stripe ok">Signert av '+e(d.signert.av)+' '+e(d.signert.dato)+'</p>':d.utlopt?'<p class="stripe ut">Tilbudet har gått ut. Skriv til oss hvis du vil ha det likevel.</p>':'';
@@ -145,14 +181,22 @@ document.addEventListener('change',function(ev){var i=ev.target.dataset;if(i&&i.
 function lukk(){steg=0;chat=false;$('lag').innerHTML='';document.body.style.overflow=''}
 function ark(h,u,inn){document.body.style.overflow='hidden';$('lag').innerHTML='<div class="lag"><div class="ark" role="dialog" aria-modal="true" aria-label="'+e(h)+'"><header><div><b>'+e(h)+'</b>'+(u?'<small>'+e(u)+'</small>':'')+'</div><button type="button" id="lukk" aria-label="Lukk">×</button></header>'+inn+'</div></div>';$('lukk').onclick=lukk}
 document.addEventListener('keydown',function(ev){if(ev.key==='Escape')lukk()});
-function post(hva,data){return fetch(d.sti+'/'+hva+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(r.status===429)return{ok:false,melding:'Litt for mange forsøk. Vent et minutt og prøv igjen.'};if(!r.ok)throw 0;return r.json()}).catch(function(){return{ok:false,melding:'Fikk ikke kontakt. Sjekk nettet og prøv igjen.'}})}
-var chat=false;
+function post(hva,data){return fetch(d.sti+'/'+hva+location.search,data instanceof FormData?{method:'POST',body:data}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(r.status===429)return{ok:false,melding:'Litt for mange forsøk. Vent et minutt og prøv igjen.'};if(!r.ok)throw 0;return r.json()}).catch(function(){return{ok:false,melding:'Fikk ikke kontakt. Sjekk nettet og prøv igjen.'}})}
+var chat=false,filer=[],runde30=0;
 function visChat(){chat=true;
- ark('Meldinger',d.svartid,'<div class="rull" id="bobler"></div><form class="skriv"><input id="ny" maxlength="2000" autocomplete="off" placeholder="Skriv en melding" aria-label="Skriv en melding"><button class="kn p">Send</button></form><p class="feil" id="cf" role="alert" style="padding:0 14px 8px"></p>');bobler();
- document.querySelector('.skriv').onsubmit=function(ev){ev.preventDefault();var t=$('ny').value.trim();if(!t)return;if(d.forhandsvis){$('cf').textContent='Kan ikke sende fra forhåndsvisningen.';return}var k=ev.target.querySelector('button');k.disabled=true;post('melding',{tekst:t}).then(function(r){k.disabled=false;if(!r.ok){$('cf').textContent=r.melding;return}$('cf').textContent='';$('ny').value='';hent()})}}
-function bobler(){var b=$('bobler');if(!b)return;b.innerHTML=d.meldinger.map(function(m){return '<div class="bo '+(m.kunde?'meg':'')+'">'+e(m.tekst)+'<small>'+e(m.tid)+'</small></div>'}).join('')||'<p class="mut">Har du et spørsmål til tilbudet? Skriv det her.</p>';b.scrollTop=1e6}
-function hent(){if(d.forhandsvis)return;fetch(d.sti+'/meldinger').then(function(r){return r.ok?r.json():null}).then(function(m){if(m&&m.length!==d.meldinger.length){d.meldinger=m;bobler()}}).catch(function(){})}
-setInterval(function(){if(chat&&!document.hidden)hent()},10000);
+ ark('Meldinger',d.svartid,'<div class="rull" id="bobler"></div><div class="valgte" id="valgte"></div><form class="skriv"><label class="kn ik vedlegg"><svg viewBox="0 0 24 24"><path d="m20.5 11.5-8.4 8.4a5.5 5.5 0 0 1-7.8-7.8l8.4-8.4a3.7 3.7 0 0 1 5.2 5.2l-8.4 8.4a1.8 1.8 0 0 1-2.6-2.6l7.7-7.7"/></svg><input type="file" id="fl" multiple accept="image/jpeg,image/png,image/webp,application/pdf" aria-label="Legg ved bilde eller PDF"></label><input id="ny" maxlength="2000" autocomplete="off" placeholder="Skriv en melding" aria-label="Skriv en melding"><button class="kn p">Send</button></form><p class="feil" id="cf" role="alert" style="padding:0 14px 8px"></p>');bobler();valgte();sett();
+ $('fl').onchange=function(){var f=[].slice.call(this.files);this.value='';$('cf').textContent='';f.forEach(function(x){if(x.size>2e7)$('cf').textContent=x.name+' er for stor. Filen kan være på 20 MB.';else if(filer.length>=5)$('cf').textContent='Du kan sende 5 filer om gangen.';else filer.push(x)});valgte()};
+ document.querySelector('.skriv').onsubmit=function(ev){ev.preventDefault();var t=$('ny').value.trim();if(!t&&!filer.length)return;if(d.forhandsvis){$('cf').textContent='Kan ikke sende fra forhåndsvisningen.';return}var k=ev.target.querySelector('button');k.disabled=true;k.textContent='Sender';
+  var s;if(filer.length){s=new FormData;s.append('tekst',t);filer.forEach(function(x){s.append('filer',x,x.name)})}
+  post(s?'vedlegg':'melding',s||{tekst:t}).then(function(r){k.disabled=false;k.textContent='Send';if(!r.ok){if($('cf'))$('cf').textContent=r.melding;return}filer=[];if(chat){$('cf').textContent='';$('ny').value='';valgte()}hent()})}}
+function valgte(){var b=$('valgte');if(!b)return;b.innerHTML=filer.map(function(x,n){return '<button type="button" data-n="'+n+'" aria-label="Fjern '+e(x.name)+'">'+e(x.name)+' ×</button>'}).join('');b.querySelectorAll('button').forEach(function(k){k.onclick=function(){filer.splice(+k.dataset.n,1);valgte()}})}
+function fil(f){var u=d.sti+'/fil/'+f.id;return '<a class="fil" target="_blank" rel="noopener" href="'+u+'">'+(f.bilde?'<img alt="'+e(f.navn)+'" src="'+u+'">':'<svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg>'+e(f.navn))+'</a>'}
+function bobler(){var b=$('bobler');if(!b)return;b.innerHTML=d.meldinger.map(function(m){return '<div class="bo '+(m.kunde?'meg':'')+'">'+e(m.tekst)+m.filer.map(fil).join('')+'<small>'+e(m.tid)+'</small></div>'}).join('')||'<p class="mut">Har du et spørsmål til tilbudet? Skriv det her. Du kan også sende bilder.</p>';b.scrollTop=1e6}
+function merke(){var n=d.forhandsvis?0:d.meldinger.filter(function(m){return m.ny}).length;$('nytt').hidden=!n;$('nytt').textContent=n;$('aapneChat').className='kn'+(n?' ny':'');$('chatTekst').textContent=n?'Nytt svar':d.meldinger.some(function(m){return m.kunde})?'Meldinger':'Still spørsmål'}
+// Kunden har sett svarene når samtalen står åpen.
+function sett(){if(!d.forhandsvis&&d.meldinger.some(function(m){return m.ny})){d.meldinger.forEach(function(m){m.ny=false});post('lest',{})}merke()}
+function hent(){if(d.forhandsvis)return;fetch(d.sti+'/meldinger').then(function(r){return r.ok?r.json():null}).then(function(m){if(m&&m.length!==d.meldinger.length){d.meldinger=m;bobler();chat?sett():merke()}}).catch(function(){})}
+setInterval(function(){if(!document.hidden&&(chat||++runde30%3===0))hent()},10000);
 var valg=['Så snart som mulig','Kontakt meg for å avtale','Jeg vil foreslå tre datoer'];
 function trinn(){return v.tillegg.length?['Tidspunkt','Tillegg','Signer']:['Tidspunkt','Signer']}
 function naar(){if(oppstart!==valg[2])return oppstart;var x=datoer.filter(Boolean).map(function(s){return s.split('-').reverse().join('.')});return x.length?'Forslag: '+x.join(', '):''}
@@ -177,7 +221,7 @@ function sign(){var c=$('sig'),x=c.getContext('2d'),p=false;x.lineWidth=5;x.line
   var k=this;k.disabled=true;f.textContent='';post('signer',{navn:navn,oppstart:naar(),signatur:tegnet,startForFrist:frist,tillegg:Object.keys(valgt),versjon:d.versjon}).then(function(r){if(r.ok)location.reload();else{k.disabled=false;f.textContent=r.melding}})}
 }
 $('aapneChat').onclick=visChat;$('godta').onclick=function(){steg=1;godta()};
-tegn();if(!d.forhandsvis)post('apnet',{});else{scrollTo(0,+window.name||0);addEventListener('scroll',function(){window.name=String(scrollY)})}
+tegn();merke();if(!d.forhandsvis&&/[?&]chat=1/.test(location.search))visChat();if(!d.forhandsvis)post('apnet',{});else{scrollTo(0,+window.name||0);addEventListener('scroll',function(){window.name=String(scrollY)})}
 })();
 </script>
 """;

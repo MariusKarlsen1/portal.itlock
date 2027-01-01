@@ -388,6 +388,13 @@ builder.Services.AddRateLimiter(options =>
         Window = TimeSpan.FromMinutes(1),
         QueueLimit = 0
     }));
+    // Bildene på tilbudet og i samtalen hentes mange om gangen.
+    options.AddPolicy("kundefil", http => RateLimitPartition.GetFixedWindowLimiter(KlientIp(http), _ => new FixedWindowRateLimiterOptions
+    {
+        PermitLimit = 300,
+        Window = TimeSpan.FromMinutes(1),
+        QueueLimit = 0
+    }));
     options.AddPolicy("passord-reset", http => RateLimitPartition.GetFixedWindowLimiter(KlientIp(http), _ => new FixedWindowRateLimiterOptions
     {
         PermitLimit = 3,
@@ -695,7 +702,10 @@ app.UseAuthorization();
 // Gjelder bare brukere med tilgang til Elektro. Sist valgte modul styrer forsiden etterpå.
 app.Use(async (context, next) =>
 {
-    if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path == "/" && ModulValg.Les(context) != ModulValg.Las
+    if (HttpMethods.IsGet(context.Request.Method) 
+        // Appen på mobilen starter på /app. Der skal valget også komme først.
+        && (context.Request.Path == "/" || (context.Request.Path == "/app" && MobilDeteksjon.GjettFraUserAgent(context.Request.Headers.UserAgent.ToString())))
+        && ModulValg.Les(context) != ModulValg.Las
         && !context.Request.Query.ContainsKey("fullversjon")
         && context.User.Identity?.IsAuthenticated == true && context.User.FindFirst(TofaktorInnlogging.KravClaim) is null
         && await context.RequestServices.GetRequiredService<ModulValg>().HarElektroAsync(context.User))
@@ -2045,11 +2055,16 @@ app.MapGet("/elektro/fil/{id:int}", async (int id, HttpContext http, ModulValg v
         return Results.NotFound();
     }
     http.Response.Headers.CacheControl = "private, max-age=86400";
+    return ElektroFilSvar(http, f);
+}).RequireAuthorization();
+
+static IResult ElektroFilSvar(HttpContext http, ElektroFil f)
+{
     http.Response.Headers["X-Content-Type-Options"] = "nosniff";
     // Bare bilder og PDF vises i nettleseren. Alt annet lastes ned.
     var vises = f.ContentType is "application/pdf" or "image/png" or "image/jpeg" or "image/webp";
     return vises ? Results.File(f.Data, f.ContentType) : Results.File(f.Data, "application/octet-stream", f.Navn);
-}).RequireAuthorization();
+}
 
 // Bildet til tegningskortene: lite, så listen er rask selv med store tegninger.
 app.MapGet("/elektro/tegninger/{id:int}/bilde", async (int id, HttpContext http, ModulValg valg, ElektroTegningService tegninger) =>
@@ -2098,7 +2113,7 @@ app.MapGet("/e/{nokkel}", async (string nokkel, HttpContext http) =>
     .AllowAnonymous().RequireRateLimiting("kundelenke");
 
 app.MapGet("/e/{nokkel}/pdf", async (string nokkel, HttpContext http, PdfLogo logo) =>
-    await ElektroLenkeAsync(http, nokkel) is { } x ? Results.File(ElektroPdf.Lag(x.Tilbud, x.Visning, x.Org, logo), "application/pdf", $"Tilbud {x.Tilbud.Nummer}.pdf") : Results.NotFound())
+    await ElektroLenkeAsync(http, nokkel) is { } x && !ElektroBeregning.ErUtlopt(x.Tilbud.Status, x.Visning.GyldigTil, NorskTid.Idag) ? Results.File(ElektroPdf.Lag(x.Tilbud, x.Visning, x.Org, logo), "application/pdf", $"Tilbud {x.Tilbud.Nummer}.pdf") : Results.NotFound())
     .AllowAnonymous().RequireRateLimiting("kundelenke");
 
 app.MapGet("/e/{nokkel}/meldinger", async (string nokkel, HttpContext http) =>
@@ -2118,6 +2133,56 @@ app.MapPost("/e/{nokkel}/apnet", async (string nokkel, HttpContext http) =>
 app.MapPost("/e/{nokkel}/melding", async (string nokkel, ElektroMeldingBody body, HttpContext http) =>
     ElektroSvar(await ElektroLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.KundeMeldingAsync(x.Token, body.Tekst, $"{http.Request.Scheme}://{http.Request.Host}") : ElektroBorte))
     .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapPost("/e/{nokkel}/lest", async (string nokkel, HttpContext http) =>
+{
+    if ((http.User.Identity?.IsAuthenticated != true || http.Request.Query.ContainsKey("k")) && await ElektroLenkeAsync(http, nokkel) is { } x)
+    {
+        await x.Tjeneste.KundeLestAsync(x.Token);
+    }
+    return ElektroSvar(null);
+}).AllowAnonymous().RequireRateLimiting("kundelenke");
+
+// Melding med bilder eller PDF. Lenken sjekkes før filene leses.
+app.MapPost("/e/{nokkel}/vedlegg", async (string nokkel, HttpContext http) =>
+{
+    if (await ElektroLenkeAsync(http, nokkel) is not { } x)
+    {
+        return ElektroSvar(ElektroBorte);
+    }
+    if (!http.Request.HasFormContentType || http.Request.ContentLength is null or > ElektroVedlegg.MaksFiler * ElektroVedlegg.MaksStorrelse + 100_000)
+    {
+        return ElektroSvar("Filene er for store.");
+    }
+    var skjema = await http.Request.ReadFormAsync();
+    if (skjema.Files.Count > ElektroVedlegg.MaksFiler)
+    {
+        return ElektroSvar($"Du kan sende {ElektroVedlegg.MaksFiler} filer om gangen.");
+    }
+    var filer = new List<ElektroService.Vedlegg>();
+    foreach (var f in skjema.Files)
+    {
+        using var minne = new MemoryStream();
+        await f.CopyToAsync(minne);
+        var (fil, feil) = ElektroVedlegg.Klargjor(f.FileName, minne.ToArray());
+        if (fil is null)
+        {
+            return ElektroSvar(feil);
+        }
+        filer.Add(fil);
+    }
+    return ElektroSvar(await x.Tjeneste.KundeMeldingAsync(x.Token, skjema["tekst"], $"{http.Request.Scheme}://{http.Request.Host}", filer));
+}).AllowAnonymous().DisableAntiforgery().RequireRateLimiting("login");
+
+app.MapGet("/e/{nokkel}/fil/{id:int}", async (string nokkel, int id, HttpContext http) =>
+{
+    if (await ElektroLenkeAsync(http, nokkel) is not { } x || await x.Tjeneste.KundeFilAsync(x.Tilbud, x.Visning, id) is not { } f)
+    {
+        return Results.NotFound();
+    }
+    http.Response.Headers.CacheControl = "private, max-age=86400";
+    return ElektroFilSvar(http, f);
+}).AllowAnonymous().RequireRateLimiting("kundefil");
 
 app.MapPost("/e/{nokkel}/signer", async (string nokkel, ElektroService.Signering body, HttpContext http) =>
     ElektroSvar(await ElektroLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.SignerAsync(x.Token, body, $"{http.Request.Scheme}://{http.Request.Host}") : ElektroBorte))

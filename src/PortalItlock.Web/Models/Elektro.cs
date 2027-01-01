@@ -77,8 +77,10 @@ public class ElektroMelding
     public string Tekst { get; set; } = "";
     public string? Avsender { get; set; }
     public DateTime Tid { get; set; }
-    /// Meldinger fra kunden: om noen hos oss har åpnet samtalen.
+    /// Fra kunden: om noen hos oss har åpnet samtalen. Fra oss: om kunden har sett svaret.
     public bool Lest { get; set; }
+    /// Når kunden så meldingen på siden sin. Bare meldinger fra oss.
+    public DateTime? KundeLest { get; set; }
     /// Sendt til kunden på e-post, eller kommet inn som svar på e-post.
     public bool PaEpost { get; set; }
     /// Id-en til e-posten som kom inn, så samme e-post ikke lagres to ganger.
@@ -118,6 +120,8 @@ public class ElektroOppsett
     public string? Melding { get; set; } = "Hei! Her er tilbudet vi snakket om. Åpne lenken for å se innholdet, stille spørsmål eller godta.";
     public string? ForsteMelding { get; set; } = "Hei, skriv gjerne til meg her hvis du har spørsmål til tilbudet.";
     public string? Svartid { get; set; }
+    /// Nye tilbud får moderne oppsett på kundens side.
+    public bool Moderne { get; set; }
 }
 
 // ---- Innholdet i et tilbud (JSON) ----
@@ -147,6 +151,10 @@ public class ElektroVis
     public bool Delsum { get; set; }
     public bool Rabatt { get; set; } = true;
     public bool Tekst { get; set; } = true;
+    /// Bildene på tilbudet.
+    public bool Bilder { get; set; } = true;
+    /// Nettside med kort og bilder. Ellers vises tilbudet som på PDF-en.
+    public bool Moderne { get; set; }
 
     public static ElektroVis Standard(bool priser) => new() { Enhetspris = priser, Belop = priser, Mva = priser, Delsum = priser };
 }
@@ -192,7 +200,7 @@ public sealed record ElektroKundeDel(string Id, string Navn, decimal Sum, List<E
 public sealed record ElektroKundeTilbud(
     int Nummer, string Navn, string? Beskrivelse, string KundeNavn, string? KundeAdresse, bool ErPrivat,
     string? Kontakt, string? KontaktEpost, DateTime? Dato, DateTime? GyldigTil, bool VisPriser, bool Angrerett, decimal Rabatt,
-    List<string> Forbehold, List<ElektroKundeDel> Deler, List<ElektroKundeDel> Tillegg, ElektroVis? Vis = null)
+    List<string> Forbehold, List<ElektroKundeDel> Deler, List<ElektroKundeDel> Tillegg, ElektroVis? Vis = null, List<int>? Bilder = null)
 {
     // Tilbud sendt før valgene kom, vises som de ble sendt. Privatkunder får alltid se beløp med mva.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -201,7 +209,7 @@ public sealed record ElektroKundeTilbud(
         get
         {
             var x = Vis ?? ElektroVis.Standard(VisPriser);
-            return new() { Enhetspris = x.Enhetspris, Belop = x.Belop, Mva = (x.Mva || ErPrivat) && (x.Belop || x.Delsum), Delsum = x.Delsum, Rabatt = x.Rabatt && Rabatt > 0, Tekst = x.Tekst };
+            return new() { Enhetspris = x.Enhetspris, Belop = x.Belop, Mva = (x.Mva || ErPrivat) && (x.Belop || x.Delsum), Delsum = x.Delsum, Rabatt = x.Rabatt && Rabatt > 0, Tekst = x.Tekst, Bilder = x.Bilder, Moderne = x.Moderne };
         }
     }
 }
