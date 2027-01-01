@@ -10179,6 +10179,21 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("VaretellingLinjer");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.VedleggOppsett", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Mapper")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("VedleggOppsett");
+                });
+
             modelBuilder.Entity("BrukerProsjekt", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.Bruker", null)
