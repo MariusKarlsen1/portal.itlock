@@ -19,7 +19,7 @@ public static class EpostVarsler
         new(OrdreTildelt, "Ny arbeidsordre tildelt meg", "Når en arbeidsordre settes på brukeren",
             [BrukerRolle.Admin, BrukerRolle.Prosjektleder, BrukerRolle.Montor],
             [BrukerRolle.Prosjektleder, BrukerRolle.Montor]),
-        new(ForesporselNy, "Ny forespørsel", "Når det kommer en forespørsel på e-post, fra kundeportalen eller driftsportalen",
+        new(ForesporselNy, "Ny melding", "Når det kommer en melding på e-post, fra kundeportalen eller driftsportalen",
             [BrukerRolle.Admin, BrukerRolle.Prosjektleder],
             [BrukerRolle.Admin, BrukerRolle.Prosjektleder]),
         new(AvvikNytt, "Nytt avvik på mitt prosjekt", "Når noen melder avvik på en dør i et prosjekt der brukeren er prosjektleder",

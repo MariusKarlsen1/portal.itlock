@@ -100,7 +100,7 @@ public static class PortalModulRegister
     [
         new Lenke("Kalender", "Se planlagte arbeidsordre for alle montører.", "kalender", "calendar", KreverModul: TilleggsModuler.Timer),
         new Lenke("Fravær", "Søknader, godkjenning og fraværskalender per person.", "fravar", "sun", KreverModul: TilleggsModuler.Timer),
-        new Lenke("Forespørsler", "E-poster sendt til post@itlock.no.", "foresporsler", "mail"),
+        new Lenke("Meldinger", "E-post, driftsmeldinger og svar fra kunder.", "foresporsler", "mail"),
     ];
 
     private static readonly List<Lenke> ServiceUndermoduler =
@@ -193,7 +193,7 @@ public static class PortalModulRegister
                     new Lenke("Prosjekt modul", "Prosjekter, arbeidsordre og systemregister samlet på ett sted", "prosjekteringmodul", "folder", ProsjekteringUndermoduler),
                     new Lenke("Kunder", "Kunderegister, oppfølging, portaltilgang og tilvalg samlet på ett sted", "kundemodul", "users", KunderUndermoduler),
                     new Lenke("Drift", "Kart, kalender og fravær samlet på ett sted", "driftmodul", "map", DriftUndermoduler),
-                    new Lenke("Forespørsler", "E-poster sendt til post@itlock.no", "foresporsler", "mail"),
+                    new Lenke("Meldinger", "E-post, driftsmeldinger og svar fra kunder", "foresporsler", "mail"),
                     new Lenke("Tickets", "Samlet oversikt over alle henvendelser og saker", "tickets", "tag"),
                     new Lenke("Service modul", "Serviceavtaler, serviceoppdrag og tilbud service samlet på ett sted", "servicemodul", "clock", ServiceUndermoduler),
                     // Prosjektlederne godkjenner timene og fraværssøknadene til
@@ -287,12 +287,12 @@ public static class PortalModulRegister
         new Rolle(
             "driftkunde",
             "Kunder og drift",
-            "Kunderegister, tickets og forespørsler",
+            "Kunderegister, tickets og meldinger",
             [
                 new LenkeGruppe("Moduler", [
                     new Lenke("Kunderegister", "Opprett og vedlikehold kunder", "kunder", "users", null, ModulTilgang.FraProsjektleder),
                     new Lenke("Tickets", "Samlet kontroll og oversikt over henvendelser", "tickets", "tag", null, ModulTilgang.FraProsjektleder),
-                    new Lenke("Forespørsler", "Mottatte forespørsler", "foresporsler", "mail", null, ModulTilgang.FraProsjektleder),
+                    new Lenke("Meldinger", "Mottatte meldinger", "foresporsler", "mail", null, ModulTilgang.FraProsjektleder),
                 ]),
             ]),
 

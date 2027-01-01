@@ -6,7 +6,7 @@ using static PortalItlock.Web.Services.EpostMal;
 namespace PortalItlock.Web.Services;
 
 // Sender e-postvarsler til brukerne: ny arbeidsordre tildelt (til montøren),
-// ny forespørsel (til admin og prosjektledere), og påminnelse om å følge opp
+// ny melding (til admin og prosjektledere), og påminnelse om å følge opp
 // tilbud. Hvem som får hva, styres per rolle og per bruker i adminportalen
 // (se EpostVarsler). E-posten kommer fra organisasjonens egen adresse og har
 // felles utseende (EpostMal).
@@ -142,21 +142,21 @@ public class EpostVarselTjeneste(
         var html = Lag(tenant, new Innhold
         {
             Farge = Bla,
-            Merke = "Ny forespørsel",
+            Merke = "Ny melding",
             Tittel = emne,
-            IntroHtml = "Det har kommet en ny forespørsel som venter på svar.",
+            IntroHtml = "Det har kommet en ny melding som venter på svar.",
             Fakta = fakta,
             Sitat = string.IsNullOrWhiteSpace(utdrag) ? null : utdrag,
-            KnappTekst = "Svar på forespørselen",
+            KnappTekst = "Svar på meldingen",
             KnappUrl = $"{portal}/foresporsler?id={f.Id}&svar=true",
-            Lenke2Tekst = "Gå til forespørselen",
+            Lenke2Tekst = "Gå til meldingen",
             Lenke2Url = $"{portal}/foresporsler?id={f.Id}",
-            Tips = "Svarer du fra portalen, kommer svaret fra organisasjonens adresse, og hele samtalen lagres på forespørselen.",
+            Tips = "Svarer du fra portalen, kommer svaret fra organisasjonens adresse, og hele samtalen lagres på meldingen.",
             Grunn = Grunn(tenant)
         });
         foreach (var b in mottakere)
         {
-            await epost.SendAsync(b.Epost, $"Ny forespørsel fra {avsender}: {emne}", html, fraOrganisasjonId: tenant.Id);
+            await epost.SendAsync(b.Epost, $"Ny melding fra {avsender}: {emne}", html, fraOrganisasjonId: tenant.Id);
         }
     }
 

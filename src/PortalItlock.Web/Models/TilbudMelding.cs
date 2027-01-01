@@ -21,3 +21,14 @@ public class TilbudMelding
     /// Når kunden leste svaret på tilbudssiden.
     public DateTime? KundeLest { get; set; }
 }
+
+/// Bilde eller PDF vi har lagt ved en melding. Det kunden legger ved i en e-post, ligger på forespørselen.
+public class TilbudMeldingFil
+{
+    public int Id { get; set; }
+    public int TilbudMeldingId { get; set; }
+    public TilbudMelding? TilbudMelding { get; set; }
+    public string Navn { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public byte[] Data { get; set; } = [];
+}

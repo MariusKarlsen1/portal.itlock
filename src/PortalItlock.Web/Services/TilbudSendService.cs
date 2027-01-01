@@ -324,9 +324,10 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
 
     // ---------- Meldinger på tilbudet ----------
 
-    public sealed record Fil(int Id, string Navn);
+    public sealed record Fil(string Url, string Navn, bool Bilde);
     /// Mottaker er adressen svaret går til. Null når kunden ikke har noen e-postadresse her.
-    public sealed record Samtale(List<TilbudMelding> Meldinger, Dictionary<int, List<Fil>> Filer, string? Mottaker, bool Sendt, int Ulest);
+    /// Filer er vedleggene per melding.
+    public sealed record Samtale(List<TilbudMelding> Meldinger, ILookup<int, Fil> Filer, string? Mottaker, bool Sendt, int Ulest, string Kunde, string? Telefon, int AntallApnet);
 
     /// Alt som er skrevet om tilbudet, eldste først. Har egen kobling, så den kan hentes mens siden er i bruk.
     public async Task<Samtale> SamtaleAsync(int tilbudId, bool merkLest = false)
@@ -339,10 +340,14 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
             await d.Foresporsler.Where(f => ider.Contains(f.Id) && !f.Lest).ExecuteUpdateAsync(s => s.SetProperty(f => f.Lest, true));
         }
         var ulest = merkLest ? 0 : await d.Foresporsler.CountAsync(f => ider.Contains(f.Id) && !f.Lest);
-        var filer = (await d.ForesporselMedia.AsNoTracking().Where(x => ider.Contains(x.ForesporselId) && !x.ErInline).Select(x => new { x.ForesporselId, x.Id, x.Filnavn }).ToListAsync())
-            .GroupBy(x => x.ForesporselId).ToDictionary(g => g.Key, g => g.Select(x => new Fil(x.Id, x.Filnavn)).ToList());
+        var fraKunden = (await d.ForesporselMedia.AsNoTracking().Where(x => ider.Contains(x.ForesporselId) && !x.ErInline).Select(x => new { x.ForesporselId, x.Id, x.Filnavn }).ToListAsync()).ToLookup(x => x.ForesporselId);
+        var vare = await d.TilbudMeldingFiler.AsNoTracking().Where(x => x.TilbudMelding!.TilbudId == tilbudId).OrderBy(x => x.Id).Select(x => new { x.TilbudMeldingId, x.Id, x.Navn }).ToListAsync();
+        var filer = vare.Select(x => (x.TilbudMeldingId, Fil: new Fil($"/tilbud/meldingfil/{x.Id}", x.Navn, ElektroVedlegg.ErBilde(x.Navn))))
+            .Concat(meldinger.Where(m => m is { FraKunde: true, ForesporselId: not null }).SelectMany(m => fraKunden[m.ForesporselId!.Value].Select(x => (TilbudMeldingId: m.Id, Fil: new Fil($"/foresporselmedia/{x.Id}/fil", x.Filnavn, ElektroVedlegg.ErBilde(x.Filnavn))))))
+            .ToLookup(x => x.TilbudMeldingId, x => x.Fil);
+        var kunde = (await d.Tilbud.AsNoTracking().Include(t => t.Kunde).Include(t => t.Prosjekt!.Kunde).FirstOrDefaultAsync(t => t.Id == tilbudId))?.ForKunde;
         var u = await d.TilbudUtsendinger.AsNoTracking().Where(x => x.TilbudId == tilbudId && x.Aktiv).OrderByDescending(x => x.Id).FirstOrDefaultAsync();
-        return new(meldinger, filer, u is null ? null : await MottakerAsync(d, u), u is not null, ulest);
+        return new(meldinger, filer, u is null ? null : await MottakerAsync(d, u), u is not null, ulest, kunde?.Navn ?? u?.KundeNavn ?? "", kunde?.Telefon, u?.AntallApnet ?? 0);
     }
 
     // Den som sist skrev på det tilbudet som gjelder nå, ellers den tilbudet ble sendt til.
@@ -353,10 +358,10 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
     }
 
     /// Vi skriver til kunden fra tilbudet. Med Feil er ingenting sendt eller lagret.
-    public async Task<(string? Feil, string? Info)> SkrivAsync(int tilbudId, string tekst, string baseUrl, int? brukerId, string? avsender)
+    public async Task<(string? Feil, string? Info)> SkrivAsync(int tilbudId, string tekst, string baseUrl, int? brukerId, string? avsender, IReadOnlyList<ElektroService.Vedlegg>? filer = null)
     {
-        tekst = tekst.Trim();
-        if (tekst.Length is 0 or > MaksTekst)
+        (tekst, filer) = (tekst.Trim(), filer ?? []);
+        if (tekst.Length > MaksTekst || (tekst.Length == 0 && filer.Count == 0))
         {
             return (tekst.Length == 0 ? "Skriv en melding først." : $"Meldingen er for lang. Den kan ha {MaksTekst} tegn.", null);
         }
@@ -367,10 +372,13 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
             return ("Send tilbudet til kunden først.", null);
         }
         var til = await MottakerAsync(d, u);
-        if (til is not null && !await EpostAsync(org, u, u.Tilbud.Nr, tekst, true, KundeUrl(baseUrl, org.Id, u.Token), null, til, avsender))
+        // Filene ligger på tilbudssiden. E-posten sier at de er der.
+        var epostTekst = filer.Count == 0 ? tekst : $"{tekst}\n\n{(filer.Count == 1 ? "Vi har lagt ved en fil" : $"Vi har lagt ved {filer.Count} filer")}: {string.Join(", ", filer.Select(x => x.Navn))}".Trim();
+        if (til is not null && !await EpostAsync(org, u, u.Tilbud.Nr, epostTekst, true, KundeUrl(baseUrl, org.Id, u.Token), null, til, avsender))
         {
             return ("E-posten ble ikke sendt. Prøv igjen.", null);
         }
+        tekst = tekst.Length > 0 ? tekst : filer.Count == 1 ? "Sendte en fil" : $"Sendte {filer.Count} filer";
         // Svaret står også på den siste forespørselen fra kunden, så den ikke ser ubesvart ut.
         var f = await d.Foresporsler.Where(x => x.TilbudUtsendingId == u.Id).OrderByDescending(x => x.Id).FirstOrDefaultAsync();
         if (f is not null)
@@ -383,7 +391,12 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
                 d.ForesporselNotater.Add(new ForesporselNotat { ForesporselId = f.Id, Tekst = "Status endret fra Ny til Under behandling.", ErSystem = true, OpprettetAvBrukerId = brukerId });
             }
         }
-        d.TilbudMeldinger.Add(new TilbudMelding { TilbudId = tilbudId, TilbudUtsendingId = u.Id, ForesporselId = f?.Id, Avsender = avsender, Tekst = tekst, Tid = NorskTid.Na, PaEpost = til is not null });
+        var melding = new TilbudMelding { TilbudId = tilbudId, TilbudUtsendingId = u.Id, ForesporselId = f?.Id, Avsender = avsender, Tekst = tekst, Tid = NorskTid.Na, PaEpost = til is not null };
+        d.TilbudMeldinger.Add(melding);
+        foreach (var v in filer)
+        {
+            d.TilbudMeldingFiler.Add(new TilbudMeldingFil { TilbudMelding = melding, Navn = v.Navn, ContentType = v.ContentType, Data = v.Data });
+        }
         await d.SaveChangesAsync();
         return (null, til is null ? "Kunden har ingen e-postadresse her. Meldingen ligger på tilbudssiden, så gi beskjed til kunden selv." : null);
     }
@@ -393,9 +406,24 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         && (m.TilbudUtsendingId == u.Id || (u.Aktiv && d.TilbudUtsendinger.Any(x => x.Id == m.TilbudUtsendingId && x.KundeNavn == u.KundeNavn))));
 
     /// Samtalen slik kunden ser den.
-    public async Task<object> KundeMeldingerAsync(TilbudUtsending u) =>
-        (await ForKunden(db, u).AsNoTracking().OrderBy(m => m.Tid).ThenBy(m => m.Id).ToListAsync())
-            .Select(m => new { kunde = m.FraKunde, tekst = m.Tekst.Length > 0 ? m.Tekst : "(vedlegg)", tid = m.Tid.ToString("dd.MM.yyyy HH:mm"), fra = m.FraKunde ? null : m.Avsender, ny = !m.FraKunde && m.KundeLest == null }).ToList();
+    public async Task<object> KundeMeldingerAsync(TilbudUtsending u)
+    {
+        var meldinger = await ForKunden(db, u).AsNoTracking().OrderBy(m => m.Tid).ThenBy(m => m.Id).ToListAsync();
+        var ider = meldinger.Select(m => m.Id).ToList();
+        var filer = (await db.TilbudMeldingFiler.AsNoTracking().Where(f => ider.Contains(f.TilbudMeldingId)).OrderBy(f => f.Id).Select(f => new { f.TilbudMeldingId, f.Id, f.Navn }).ToListAsync()).ToLookup(f => f.TilbudMeldingId);
+        return meldinger.Select(m => new { kunde = m.FraKunde, tekst = m.Tekst.Length > 0 ? m.Tekst : "(vedlegg)", tid = m.Tid.ToString("dd.MM.yyyy HH:mm"), fra = m.FraKunde ? null : m.Avsender, ny = !m.FraKunde && m.KundeLest == null,
+            filer = filer[m.Id].Select(f => new { id = f.Id, navn = f.Navn, bilde = ElektroVedlegg.ErBilde(f.Navn) }) }).ToList();
+    }
+
+    /// En fil kunden har lov til å se: bare vedlegg i den samtalen kunden selv ser.
+    public async Task<TilbudMeldingFil?> KundeFilAsync(TilbudUtsending u, int id) =>
+        await db.TilbudMeldingFiler.AsNoTracking().FirstOrDefaultAsync(f => f.Id == id && ForKunden(db, u).Any(m => m.Id == f.TilbudMeldingId));
+
+    public async Task<TilbudMeldingFil?> FilAsync(int id)
+    {
+        await using var d = db.UtenVersjon();
+        return await d.TilbudMeldingFiler.AsNoTracking().FirstOrDefaultAsync(f => f.Id == id);
+    }
 
     public async Task KundeLestAsync(TilbudUtsending u) =>
         await ForKunden(db, u).Where(m => !m.FraKunde && m.KundeLest == null).ExecuteUpdateAsync(s => s.SetProperty(m => m.KundeLest, NorskTid.Na));

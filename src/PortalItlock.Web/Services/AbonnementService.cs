@@ -150,7 +150,7 @@ public class AbonnementService(PlatformDbContext db, PlattformOppsettService opp
         var pakker = new (string Nokkel, string Navn, string Beskrivelse, string Innhold, (string Produkt, decimal Kr)[] Priser)[]
         {
             ("basis", "Basis", "For små firma som vil ha orden på jobbene.",
-                "Kunder, prosjekter og tilbud\nArbeidsordre og montørapp\nLåsplan, nøkler og dører\nForespørsler og dokumenter",
+                "Kunder, prosjekter og tilbud\nArbeidsordre og montørapp\nLåsplan, nøkler og dører\nMeldinger og dokumenter",
                 [(admin, 890), (pl, 690), (montor, 390), (kunde, 190)]),
             ("pro", "Pro", "For firma med montører, timer og prosjektøkonomi.",
                 "Alt i Basis\nTimer og fravær\nProsjektøkonomi",

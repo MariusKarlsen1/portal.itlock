@@ -73,7 +73,7 @@ public class SletteService(ApplicationDbContext db)
         ["ArbeidsordreVare"] = ("varelinje", "varelinjer"),
         ["TilbudLinje"] = ("tilbudslinje", "tilbudslinjer"),
         ["TicketMedia"] = ("vedlegg", "vedlegg"),
-        ["Foresporsel"] = ("forespørsel", "forespørsler"),
+        ["Foresporsel"] = ("melding", "meldinger"),
         ["KundeKontaktperson"] = ("kontaktperson", "kontaktpersoner"),
         ["KundeDokument"] = ("dokument", "dokumenter"),
         ["CeGodkjenning"] = ("CE-godkjenning", "CE-godkjenninger"),

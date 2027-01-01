@@ -9569,6 +9569,34 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("TilbudMeldinger");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.TilbudMeldingFil", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<string>("Navn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TilbudMeldingId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TilbudMeldingId");
+
+                    b.ToTable("TilbudMeldingFiler");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.TilbudUtsending", b =>
                 {
                     b.Property<int>("Id")
@@ -12479,6 +12507,17 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Foresporsel");
 
                     b.Navigation("Tilbud");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.TilbudMeldingFil", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.TilbudMelding", "TilbudMelding")
+                        .WithMany()
+                        .HasForeignKey("TilbudMeldingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TilbudMelding");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.TilbudUtsending", b =>

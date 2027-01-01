@@ -66,7 +66,8 @@ function godta(){
 }
 var chat=false,ms=[],runde=0;
 function e(t){var x=document.createElement('i');x.textContent=t==null?'':t;return x.innerHTML.replace(/"/g,'&quot;')}
-function bobler(){var b=$('bobler');if(!b)return;b.innerHTML=ms.map(function(m){return '<div class="bo '+(m.kunde?'meg':'')+'">'+(m.fra?'<b>'+e(m.fra)+'</b>':'')+e(m.tekst)+'<small>'+e(m.tid)+'</small></div>'}).join('')||'<p class="mut">Har du et spørsmål til tilbudet? Skriv det her. Du får også svaret på e-post.</p>';b.scrollTop=1e6}
+function fil(f){var u=STI+'/fil/'+f.id;return '<a class="fil" target="_blank" rel="noopener" href="'+u+'">'+(f.bilde?'<img alt="'+e(f.navn)+'" src="'+u+'">':'<svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg>'+e(f.navn))+'</a>'}
+function bobler(){var b=$('bobler');if(!b)return;b.innerHTML=ms.map(function(m){return '<div class="bo '+(m.kunde?'meg':'')+'">'+(m.fra?'<b>'+e(m.fra)+'</b>':'')+e(m.tekst)+(m.filer||[]).map(fil).join('')+'<small>'+e(m.tid)+'</small></div>'}).join('')||'<p class="mut">Har du et spørsmål til tilbudet? Skriv det her. Du får også svaret på e-post.</p>';b.scrollTop=1e6}
 function merke(){var n=ms.filter(function(m){return m.ny}).length;$('nytt').hidden=!n;$('nytt').textContent=n;$('aapneChat').className='kn'+(n?' ny':'')}
 function sett(){if(ms.some(function(m){return m.ny})){ms.forEach(function(m){m.ny=false});post('lest',{})}merke()}
 function hent(){if(FV)return;fetch(STI+'/meldinger').then(function(r){return r.ok?r.json():null}).then(function(m){if(m&&m.length!==ms.length){ms=m;bobler();chat?sett():merke()}}).catch(function(){})}

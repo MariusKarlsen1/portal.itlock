@@ -2058,6 +2058,9 @@ app.MapGet("/elektro/fil/{id:int}", async (int id, HttpContext http, ModulValg v
     return ElektroFilSvar(http, f);
 }).RequireAuthorization();
 
+app.MapGet("/tilbud/meldingfil/{id:int}", async (int id, HttpContext http, TilbudSendService tjeneste) =>
+    await tjeneste.FilAsync(id) is { } f ? ElektroFilSvar(http, new ElektroFil { Navn = f.Navn, ContentType = f.ContentType, Data = f.Data }) : Results.NotFound()).RequireAuthorization();
+
 static IResult ElektroFilSvar(HttpContext http, ElektroFil f)
 {
     http.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -2226,6 +2229,11 @@ app.MapPost("/t/{nokkel}/apnet", async (string nokkel, HttpContext http) =>
 app.MapGet("/t/{nokkel}/meldinger", async (string nokkel, HttpContext http) =>
     await TilbudLenkeAsync(http, nokkel) is { } x ? Results.Json(await x.Tjeneste.KundeMeldingerAsync(x.Side.Utsending)) : Results.NotFound())
     .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapGet("/t/{nokkel}/fil/{id:int}", async (string nokkel, int id, HttpContext http) =>
+    await TilbudLenkeAsync(http, nokkel) is { } x && await x.Tjeneste.KundeFilAsync(x.Side.Utsending, id) is { } f
+        ? ElektroFilSvar(http, new ElektroFil { Navn = f.Navn, ContentType = f.ContentType, Data = f.Data }) : Results.NotFound())
+    .AllowAnonymous().RequireRateLimiting("kundefil");
 
 app.MapPost("/t/{nokkel}/lest", async (string nokkel, HttpContext http) =>
 {

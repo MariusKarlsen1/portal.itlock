@@ -1,3 +1,4 @@
+@using PortalItlock.Web.Components.Elektro
 @using PortalItlock.Web.Data
 @using PortalItlock.Web.Models
 @using PortalItlock.Web.Services
@@ -7,41 +8,58 @@
 @inject ApplicationDbContext Db
 @inject NavigationManager Nav
 
-@* Samtalen med kunden om tilbudet. Det kunden skriver, ligger også i Forespørsler. Nye meldinger kommer inn av seg selv. *@
+@* Samtalen med kunden om tilbudet (forslag 1 i tilbud-meldinger-forslag.html). Det kunden skriver, ligger også i Meldinger. Nye meldinger kommer inn av seg selv. *@
 <div class="tm">
     @if (_s is null) { <p class="tm-tom">Henter …</p> }
     else
     {
+        var sist = _s.Meldinger.LastOrDefault();
+        <div class="tm-hode">
+            <span class="tm-av">@Initialer(KundeNavn)</span>
+            <div class="tm-hvem"><b>@KundeNavn</b>@if (_s.Mottaker is not null && _s.Mottaker != KundeNavn) { <small>@_s.Mottaker</small> }</div>
+            <span class="tm-pille @(sist is null ? "" : sist.FraKunde ? "rod" : "gronn")">@(sist is null ? "Ingen meldinger" : sist.FraKunde ? "Venter på svar fra dere" : "Besvart")</span>
+            @if (!string.IsNullOrWhiteSpace(_s.Telefon)) { <a class="tm-ikon" href="@($"tel:{new string(_s.Telefon.Where(c => char.IsDigit(c) || c == '+').ToArray())}")" title="@($"Ring {_s.Telefon}")" aria-label="@($"Ring {_s.Telefon}")"><Icon Name="phone" /></a> }
+            @if (_s.Meldinger.LastOrDefault(m => m.ForesporselId is not null)?.ForesporselId is { } fid) { <a class="tm-ikon" href="@($"/foresporsler?id={fid}")" title="Åpne i Meldinger" aria-label="Åpne i Meldinger"><Icon Name="mail" /></a> }
+        </div>
         <div class="tm-bobler">
             @for (var n = _s.Meldinger.Count - 1; n >= 0; n--)
             {
                 var m = _s.Meldinger[n];
-                <div @key="m.Id" class="tm-bo @(m.FraKunde ? "" : "vi")">
-                    <b>@(string.IsNullOrWhiteSpace(m.Avsender) ? (m.FraKunde ? "Kunden" : "Oss") : m.Avsender)</b>
-                    @if (m.Tekst.Length > 0) { <span>@m.Tekst</span> }
-                    @if (m is { FraKunde: true, ForesporselId: { } fid })
-                    {
-                        @foreach (var f in _s.Filer.GetValueOrDefault(fid) ?? [])
+                var navn = string.IsNullOrWhiteSpace(m.Avsender) ? (m.FraKunde ? KundeNavn : "Oss") : m.Avsender;
+                <div @key="m.Id" class="tm-rad @(m.FraKunde ? "" : "vi")">
+                    <span class="tm-av liten" title="@navn">@Initialer(navn)</span>
+                    <div class="tm-bo">
+                        @if (m.Tekst.Length > 0) { <span>@m.Tekst</span> }
+                        @foreach (var f in _s.Filer[m.Id])
                         {
-                            <a href="@($"/foresporselmedia/{f.Id}/fil")" target="_blank"><Icon Name="paperclip" />@f.Navn</a>
+                            <a href="@f.Url" target="_blank" class="@(f.Bilde ? "bilde" : "")">@if (f.Bilde) { <img loading="lazy" src="@f.Url" alt="@f.Navn" /> } else { <Icon Name="paperclip" />@f.Navn }</a>
                         }
-                    }
-                    <small>@m.Tid.ToString("dd.MM.yyyy HH:mm")@(m.PaEpost ? " · e-post" : "")@(m.KundeLest is { } l ? $" · lest av kunden {l:dd.MM HH:mm}" : "")@if (m is { FraKunde: true, ForesporselId: { } id }) { <text> · </text><a href="@($"/foresporsler?id={id}")">Åpne i Forespørsler</a> }</small>
+                        <small>@(m.FraKunde ? "" : $"{navn} · ")@m.Tid.ToString("HH:mm")@(m.KundeLest is not null ? " · Lest" : "")</small>
+                    </div>
                 </div>
+                @if (n == 0 || _s.Meldinger[n - 1].Tid.Date != m.Tid.Date) { <p @key="@($"dag{m.Id}")" class="tm-dag">@Dag(m.Tid)</p> }
             }
-            @if (_s.Meldinger.Count == 0) { <p class="tm-tom">@(_s.Sendt ? "Ingen meldinger ennå. Skriv til kunden under." : "Når tilbudet er sendt, kan du og kunden skrive til hverandre her.")</p> }
+            @if (_s.Meldinger.Count == 0)
+            {
+                <div class="tm-ingen"><b>Ingen meldinger ennå</b><p>@(!_s.Sendt ? "Når tilbudet er sendt, kan du og kunden skrive til hverandre her." : _s.AntallApnet == 0 ? "Kunden har ikke åpnet tilbudet ennå. Du kan skrive først." : $"Kunden har åpnet tilbudet {(_s.AntallApnet == 1 ? "én gang" : $"{_s.AntallApnet} ganger")}. Du kan skrive først.")</p></div>
+            }
         </div>
         @if (_s.Sendt)
         {
-            <form class="tm-skriv" @onsubmit="Send">
-                <textarea rows="3" maxlength="@TilbudSendService.MaksTekst" placeholder="Skriv en melding til kunden" aria-label="Skriv en melding til kunden" @bind="_tekst" @bind:event="oninput"></textarea>
-                <div>
-                    <small>@(_s.Mottaker is null ? "Kunden har ingen e-postadresse her. Meldingen legges på tilbudssiden." : $"Sendes på e-post til {_s.Mottaker} og legges på tilbudssiden.")</small>
-                    <button class="tm-send" disabled="@(_opptatt || string.IsNullOrWhiteSpace(_tekst))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send")</button>
-                </div>
-            </form>
             @if (_feil is not null) { <p class="tm-feil" role="alert">@_feil</p> }
             @if (_info is not null) { <p class="tm-info" role="status">@_info</p> }
+            <form class="tm-skriv" @onsubmit="Send">
+                @if (_filer.Count > 0 || _leser)
+                {
+                    <div class="tm-valgte">@foreach (var f in _filer) { <button type="button" title="Fjern" aria-label="@($"Fjern {f.Navn}")" @onclick="@(() => _filer.Remove(f))">@f.Navn<Icon Name="x" /></button> }@if (_leser) { <small role="status">Henter filen …</small> }</div>
+                }
+                <textarea maxlength="@TilbudSendService.MaksTekst" placeholder="Skriv en melding til kunden" aria-label="Skriv en melding til kunden" @bind="_tekst" @bind:event="oninput"></textarea>
+                <div class="tm-bunn">
+                    <label class="tm-ikon tm-fil" title="Legg ved bilde eller PDF"><Icon Name="paperclip" /><InputFile multiple accept="@ElektroVedlegg.Godtar" aria-label="Legg ved bilde eller PDF" OnChange="Velg" /></label>
+                    <small>@(_s.Mottaker is null ? "Kunden har ingen e-postadresse her. Meldingen legges på tilbudssiden." : $"Sendes på e-post til {_s.Mottaker}")</small>
+                    <button class="tm-send" disabled="@(_opptatt || _leser || (string.IsNullOrWhiteSpace(_tekst) && _filer.Count == 0))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send")</button>
+                </div>
+            </form>
         }
     }
 </div>
@@ -53,16 +71,27 @@
 
     private TilbudSendService.Samtale? _s;
     private int _sist;
-    private bool _opptatt;
+    private bool _opptatt, _leser;
     private string _tekst = "";
     private string? _feil, _info;
+    private List<ElektroService.Vedlegg> _filer = [];
     private readonly CancellationTokenSource _stopp = new();
+
+    private string KundeNavn => !string.IsNullOrWhiteSpace(_s?.Kunde) ? _s.Kunde : _s?.Mottaker ?? "Kunden";
+
+    private static string Initialer(string navn)
+    {
+        var d = navn.Split([' ', '.', '@', '-'], StringSplitOptions.RemoveEmptyEntries).Where(x => char.IsLetterOrDigit(x[0])).ToList();
+        return d.Count == 0 ? "?" : (d.Count == 1 || navn.Contains('@') ? d[0][..1] : $"{d[0][0]}{d[1][0]}").ToUpperInvariant();
+    }
+
+    private static string Dag(DateTime d) => (NorskTid.Idag - d.Date).Days switch { 0 => "I dag", 1 => "I går", _ => d.ToString("dd.MM.yyyy") };
 
     protected override async Task OnParametersSetAsync()
     {
         if (_sist != TilbudId)
         {
-            (_sist, _s, _tekst, _feil, _info) = (TilbudId, null, "", null, null);
+            (_sist, _s, _tekst, _feil, _info, _filer) = (TilbudId, null, "", null, null, []);
             await Last();
         }
     }
@@ -105,9 +134,32 @@
         }
     }
 
+    private async Task Velg(InputFileChangeEventArgs e)
+    {
+        (_feil, _leser) = (null, true);
+        try
+        {
+            foreach (var f in e.GetMultipleFiles(20))
+            {
+                if (_filer.Count >= ElektroVedlegg.MaksFiler)
+                {
+                    _feil = $"Du kan sende {ElektroVedlegg.MaksFiler} filer om gangen.";
+                    break;
+                }
+                var (fil, feil) = await ElektroFilLeser.LesAsync(f, false);
+                if (fil is not null) { _filer.Add(fil); } else { _feil = feil; }
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            _feil = $"Du kan sende {ElektroVedlegg.MaksFiler} filer om gangen.";
+        }
+        _leser = false;
+    }
+
     private async Task Send()
     {
-        if (_opptatt || string.IsNullOrWhiteSpace(_tekst))
+        if (_opptatt || _leser || (string.IsNullOrWhiteSpace(_tekst) && _filer.Count == 0))
         {
             return;
         }
@@ -116,10 +168,10 @@
         {
             await using var d = Db.UtenVersjon();
             var navn = await d.Brukere.AsNoTracking().Where(b => b.Id == BrukerId).Select(b => b.Navn).FirstOrDefaultAsync();
-            (_feil, _info) = await Tjeneste.SkrivAsync(TilbudId, _tekst, Nav.BaseUri, BrukerId, navn);
+            (_feil, _info) = await Tjeneste.SkrivAsync(TilbudId, _tekst, Nav.BaseUri, BrukerId, navn, _filer);
             if (_feil is null)
             {
-                _tekst = "";
+                (_tekst, _filer) = ("", []);
             }
         }
         finally

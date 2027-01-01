@@ -224,6 +224,25 @@ public sealed class LasTilbudSendTests : IDisposable
     }
 
     [Fact]
+    public async Task Filer_i_meldingen_kan_bare_aapnes_av_kunden_i_samtalen()
+    {
+        var t = await Nytt();
+        var u = await Sendt(t);
+        var pdf = ElektroVedlegg.Klargjor("tegning.pdf", "%PDF-1.4 test"u8.ToArray()).Fil!;
+        Assert.Equal((null, null), await _s.SkrivAsync(t.Id, "", Url, null, "Ola Nes", [pdf]));
+        Assert.Contains("tegning.pdf", _epost.Sendt[^1].Html);
+        var s = await _s.SamtaleAsync(t.Id);
+        var m = Assert.Single(s.Meldinger);
+        Assert.Equal("Sendte en fil", m.Tekst);
+        Assert.Equal("tegning.pdf", Assert.Single(s.Filer[m.Id]).Navn);
+        var id = (await _db.TilbudMeldingFiler.SingleAsync()).Id;
+        Assert.NotNull(await _s.KundeFilAsync(u, id));
+        Assert.NotNull(await _s.FilAsync(id));
+        var annet = await Sendt(await Nytt());
+        Assert.Null(await _s.KundeFilAsync(annet, id));
+    }
+
+    [Fact]
     public async Task Svar_paa_epost_legges_i_samtalen_uten_sitatet()
     {
         var t = await Nytt();
