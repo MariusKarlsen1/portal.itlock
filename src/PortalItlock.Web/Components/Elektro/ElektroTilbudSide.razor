@@ -35,9 +35,9 @@ else
     </div>
     <ElektroApnet Tilbud="_t" />
 
-    @if (_ok is not null) { <p class="el-stripe ok" role="status">@_ok</p> }
+    @if (_ok is not null) { <p class="el-stripe ok" role="status">@_ok @if (_lagret) { <a class="el-kn s" href="/elektro/tilbud/@Id/pdf" target="_blank" rel="noopener"><Icon Name="file-text" />Åpne PDF</a> }</p> }
     @if (Laast) { <p class="el-stripe ok">Signert av @_t.SignertAv @_t.SignertDato?.ToString("dd.MM.yyyy"). Ønsket oppstart: @_t.Oppstart. Tilbudet er låst.</p> }
-    else if (ErUtlopt(_t.Status, _t.GyldigTil, NorskTid.Idag)) { <p class="el-stripe gul">Tilbudet gikk ut @_t.GyldigTil?.ToString("dd.MM.yyyy"), og lenken er stengt for kunden. <button type="button" class="el-kn s" @onclick="@(async () => { await Tjeneste.ForlengAsync(Id); await Last(); _ok = "Lenken er åpen igjen i 30 dager."; })">Åpne igjen i 30 dager</button></p> }
+    else if (ErUtlopt(_t.Status, _t.GyldigTil, NorskTid.Idag)) { <p class="el-stripe gul">Tilbudet gikk ut @_t.GyldigTil?.ToString("dd.MM.yyyy"), og lenken er stengt for kunden. <button type="button" class="el-kn s" @onclick="@(async () => { await Tjeneste.ForlengAsync(Id); await Last(); (_ok, _lagret) = ("Lenken er åpen igjen i 30 dager.", false); })">Åpne igjen i 30 dager</button></p> }
     else if (_t.Status == ElektroStatus.Sendt && _t.Innhold != _t.SendtInnhold) { <p class="el-stripe gul">Du har endret tilbudet etter at det ble sendt. Kunden ser fortsatt det gamle til du sender på nytt.</p> }
 
     <div class="el-tre-ytre"><div class="el-tre @(Laast ? "laast" : "")">
@@ -188,6 +188,7 @@ else
             <ElektroVindu Tittel="@($"Send til {_t.KundeNavn}")" Bred="true" Feil="@_feil" Lukk="LukkSend">
                 <ChildContent><div class="el-sendto"><div class="el-sendv">
                     <details open><summary>Levering</summary><div>
+                        <label class="el-felt">Navn på tilbudet<input class="el-inp" maxlength="150" placeholder="F.eks. Elbillader i garasjen" value="@_t.Navn" @oninput="@(e => { _t.Navn = e.Value?.ToString() ?? ""; _feil = KanIkkeSendes(_t, _i); })" /></label>
                         <label class="el-felt">E-post<input class="el-inp" type="email" @bind="_t.KundeEpost" /></label>
                         <label class="el-felt">Telefon<input class="el-inp" type="tel" @bind="_t.KundeTelefon" /></label>
                         <div class="el-to"><label class="el-felt">Gyldig i<select class="el-inp" @bind="_t.GyldigDager">@foreach (var d in new[] { 14, 30, 60, 90 }.Append(_t.GyldigDager).Distinct().Order()) { <option value="@d">@d @(d == 1 ? "dag" : "dager")</option> }</select></label>
@@ -225,7 +226,7 @@ else
                         }
                     </div></div>
                 </ChildContent>
-                <Knapper><b class="luft">@Kr(pris) <span class="el-mut">eks. mva</span></b><button type="button" class="el-kn" @onclick="Forhandsvis">Åpne i egen fane</button><button type="button" class="el-kn" disabled="@_opptatt" @onclick="@(() => Send(false))">Bare lag lenke</button><button type="button" class="el-kn p" disabled="@(_opptatt || string.IsNullOrWhiteSpace(_t.KundeEpost))" title="@(string.IsNullOrWhiteSpace(_t.KundeEpost) ? "Fyll ut e-post under Levering" : null)" @onclick="@(() => Send(true))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send tilbud")</button></Knapper>
+                <Knapper><b class="luft">@Kr(pris) <span class="el-mut">eks. mva</span></b><button type="button" class="el-kn" @onclick="Forhandsvis">Åpne i egen fane</button><button type="button" class="el-kn" disabled="@_opptatt" @onclick="@(() => Send(false))">Bare lag lenke</button><button type="button" class="el-kn" disabled="@_opptatt" @onclick="BareLagre">Bare lagre</button><button type="button" class="el-kn p" disabled="@(_opptatt || string.IsNullOrWhiteSpace(_t.KundeEpost))" title="@(string.IsNullOrWhiteSpace(_t.KundeEpost) ? "Fyll ut e-post under Levering" : null)" @onclick="@(() => Send(true))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send tilbud")</button></Knapper>
             </ElektroVindu>
             break;
         case "lenke":
@@ -488,6 +489,13 @@ else
         await Lagre();
     }
 
+    // Uten å sende: kunden får ingenting, og PDF-en kan sendes på egen hånd.
+    private async Task BareLagre()
+    {
+        await LukkSend();
+        (_ok, _lagret) = ("Tilbudet er lagret, men ikke sendt.", true);
+    }
+
     private async Task Forhandsvis()
     {
         await Lagre();
@@ -506,6 +514,7 @@ else
     private ElektroVis Vis => _i.Vis ??= ElektroVis.Standard(_t?.VisPriser ?? true);
     private string MeldingEllerStandard => string.IsNullOrWhiteSpace(_t?.Melding) ? "Her er tilbudet fra oss." : _t.Melding;
     private string? _ok;
+    private bool _lagret;
     private bool _chat;
     private int _uleste;
     private List<int> _bilder = [];
@@ -539,7 +548,7 @@ else
             }
             // Gikk ikke e-posten, er tilbudet likevel klart: vis lenken, så den kan sendes på en annen måte.
             var sendt = epost && _feil is null;
-            (_nettopp, _vindu, _ok) = (!sendt, sendt ? null : "lenke", sendt ? $"Tilbudet er sendt til {_t.KundeEpost}." : null);
+            (_lagret, _nettopp, _vindu, _ok) = (false, !sendt, sendt ? null : "lenke", sendt ? $"Tilbudet er sendt til {_t.KundeEpost}." : null);
         }
         finally
         {

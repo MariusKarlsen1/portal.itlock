@@ -10,10 +10,10 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
-@* «Send tilbud» i Lås og beslag: skriv teksten til venstre, se e-posten slik kunden får den til høyre. *@
-<div class="stv-bak" @onclick="Lukk"></div>
-<div class="stv" role="dialog" aria-modal="true" aria-label="Send tilbud" @onkeydown="@(e => e.Key == "Escape" ? Lukk.InvokeAsync() : Task.CompletedTask)">
-    <header><div><b>@(_lenke is null ? "Send tilbud" : "Lenken er klar")</b><small>@Tilbud.Nr · @Tilbud.Tittel · @ElektroService.Kr(Sum) eks. mva</small></div><button type="button" class="stv-x" aria-label="Lukk" @onclick="Lukk"><Icon Name="x" /></button></header>
+@* «Lag ny PDF» og «Send tilbud» i Lås og beslag, likt vinduet i Elektro: valgene til venstre, og det kunden får til høyre. *@
+<div class="stv-bak" @onclick="Avbryt"></div>
+<div class="stv @(_lenke is null ? "stor" : "")" role="dialog" aria-modal="true" aria-label="@(KanSendes ? "Send tilbud" : "Lag PDF")" @onkeydown="@(e => e.Key == "Escape" ? Avbryt() : Task.CompletedTask)">
+    <header><div><b>@(_lenke is not null ? "Lenken er klar" : !KanSendes ? "Lag PDF" : string.IsNullOrWhiteSpace(Tilbud.ForKunde?.Navn) ? "Send tilbud" : $"Send til {Tilbud.ForKunde.Navn}")</b><small>@Tilbud.Nr · @Tilbud.Tittel</small></div><button type="button" class="stv-x" aria-label="Lukk" @onclick="Avbryt"><Icon Name="x" /></button></header>
     @if (_lenke is not null)
     {
         <div class="stv-lenke">
@@ -27,21 +27,53 @@
     {
         <div class="stv-to">
             <div class="stv-v">
-                @if (_fra is not null) { <p class="stv-fra">Fra <b>@_fra</b></p> }
-                <label>Til<input type="email" @bind="_til" @bind:event="oninput" placeholder="kunde@firma.no" autocomplete="off" /></label>
-                <label>Tekst til kunden<textarea rows="10" maxlength="@TilbudSendService.MaksTekst" @bind="_tekst" @bind:event="oninput"></textarea></label>
-                <label>Gyldig til<input type="date" @bind="_gyldig" /></label>
-                <label class="stv-valg"><input type="checkbox" @bind="_medPdf" /><span>Legg ved tilbudet som PDF<small>Leser kunden bare PDF-en, vises tilbudet som ikke åpnet</small></span></label>
-                @if (Sum <= 0) { <p class="stv-tips gul"><Icon Name="alert-triangle" />Summen på tilbudet er 0 kr. Sjekk prisene før du sender.</p> }
-                <p class="stv-tips"><Icon Name="mail" />Svarer kunden på e-posten, kommer svaret i Forespørsler. Signerer kunden, blir tilbudet godkjent av seg selv.</p>
+                @if (KanSendes)
+                {
+                    <details open><summary>Levering</summary><div>
+                        @if (_fra is not null) { <p class="stv-fra">Fra <b>@_fra</b></p> }
+                        <label>E-post<input type="email" @bind="_til" @bind:event="oninput" placeholder="kunde@firma.no" autocomplete="off" /></label>
+                        <label>Gyldig til<input type="date" value="@_gyldig?.ToString("yyyy-MM-dd")" @onchange="DatoEndret" /></label>
+                        @if (Sum <= 0) { <p class="stv-tips gul"><Icon Name="alert-triangle" />Summen på tilbudet er 0 kr. Sjekk prisene før du sender.</p> }
+                    </div></details>
+                }
+                <details open><summary>Innhold i PDF</summary><div>@ChildContent</div></details>
+                @if (KanSendes)
+                {
+                    <details open><summary>Melding til kunden</summary><div>
+                        <textarea rows="9" aria-label="Melding til kunden" maxlength="@TilbudSendService.MaksTekst" @bind="_tekst" @bind:event="oninput" @onfocus="@(() => _visEpost = true)"></textarea>
+                        <p class="stv-fra">Kunden får en e-post med teksten og en knapp som åpner tilbudet. Svarer kunden, kommer svaret i Forespørsler. Signerer kunden, blir tilbudet godkjent av seg selv.</p>
+                        <label class="stv-valg"><input type="checkbox" @bind="_medPdf" /><span>Legg ved tilbudet som PDF<small>Leser kunden bare PDF-en, vises tilbudet som ikke åpnet</small></span></label>
+                    </div></details>
+                }
             </div>
-            <div class="stv-h"><span class="stv-t">Slik ser e-posten ut</span><EpostForhandsvisning Html="@Html" /></div>
+            <div class="stv-h">
+                <div class="stv-rad">
+                    @if (KanSendes)
+                    {
+                        <div class="stv-fvalg" role="group" aria-label="Forhåndsvisning"><button type="button" class="@(_visEpost ? "" : "pa")" aria-pressed="@(_visEpost ? "false" : "true")" @onclick="@(() => _visEpost = false)">Tilbudet</button><button type="button" class="@(_visEpost ? "pa" : "")" aria-pressed="@(_visEpost ? "true" : "false")" @onclick="@(() => _visEpost = true)">E-posten</button></div>
+                    }
+                    @if (!_visEpost && _pdf is not null) { <a class="stv-kn" href="@_pdf" target="_blank" rel="noopener"><Icon Name="file-text" />Åpne PDF i egen fane</a> }
+                </div>
+                @if (_visEpost) { <EpostForhandsvisning Html="@Html" /> }
+                else
+                {
+                    <div class="stv-pdf">
+                        @if (_pdf is not null) { <iframe @key="_pdf" title="Slik blir PDF-en" src="@($"{_pdf}#toolbar=0&navpanes=0&view=FitH")" @onload="@(() => _laster = false)"></iframe> }
+                        @if (_laster) { <p role="status">Lager PDF-en …</p> }
+                    </div>
+                }
+            </div>
         </div>
         @if (_feil is not null) { <p class="stv-feil" role="alert">@_feil</p> }
         <footer>
-            <a class="stv-kn" href="@($"/tilbud/{Tilbud.Id}/kundeside")" target="_blank" rel="noopener"><Icon Name="eye" />Se kundens side</a>
-            <button type="button" class="stv-kn" disabled="@_opptatt" @onclick="@(() => Send(false))"><Icon Name="link" />Bare lag lenke</button>
-            <button type="button" class="stv-kn p" disabled="@_opptatt" @onclick="@(() => Send(true))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send tilbud")</button>
+            <b class="stv-sum">@ElektroService.Kr(Sum) <small>eks. mva</small></b>
+            @if (KanSendes)
+            {
+                <a class="stv-kn" href="@($"/tilbud/{Tilbud.Id}/kundeside")" target="_blank" rel="noopener"><Icon Name="eye" />Se kundens side</a>
+                <button type="button" class="stv-kn" disabled="@_opptatt" @onclick="@(() => Send(false))"><Icon Name="link" />Bare lag lenke</button>
+            }
+            <button type="button" class="stv-kn @(KanSendes ? "" : "p")" disabled="@_opptatt" @onclick="Lagre">Bare lagre</button>
+            @if (KanSendes) { <button type="button" class="stv-kn p" disabled="@_opptatt" @onclick="@(() => Send(true))"><Icon Name="send" />@(_opptatt ? "Vent litt …" : "Send til kunde")</button> }
         </footer>
     }
 </div>
@@ -55,11 +87,25 @@
     /// Tilbudet er sendt. Verdien er beskjeden som vises, null når bare lenken er laget.
     [Parameter] public EventCallback<string?> Sendt { get; set; }
     [Parameter] public EventCallback Lukk { get; set; }
+    /// Valgene for PDF-en.
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// Endres når PDF-en må lages på nytt.
+    [Parameter] public string PdfValg { get; set; } = "";
+    /// Lagrer valgene og gir adressen til PDF-en.
+    [Parameter, EditorRequired] public Func<Task<string>> PdfUrl { get; set; } = null!;
+    /// Lagrer PDF-en uten å sende. Svaret er en beskjed når den ikke ble lagret.
+    [Parameter, EditorRequired] public Func<Task<string?>> BareLagre { get; set; } = null!;
+
+    // Et godkjent tilbud, eller en låst versjon, kan ikke sendes. PDF kan fortsatt lages.
+    private bool KanSendes => Tilbud.Status != EndringsmeldingStatus.Godkjent && Db.LaastVersjon is null;
 
     private string? _til, _feil, _lenke, _navn, _fra;
     private string _tekst = "";
     private DateTime? _gyldig;
-    private bool _medPdf, _opptatt, _kopiert;
+    private bool _medPdf, _opptatt, _kopiert, _visEpost, _datoSatt, _laster = true;
+    private string? _pdf, _sistValg;
+    private int _nr;
+    private Task _lager = Task.CompletedTask;
 
     private string Html => TenantCtx.Current is { } org
         ? TilbudSendService.EpostHtml(org, Tilbud.Nr, Tilbud.Tittel, _gyldig, _navn, _tekst, Nav.BaseUri, false) : "";
@@ -70,8 +116,80 @@
         _fra = (await Epost.AvsenderAsync(person: _navn)).Fra.Replace("\"", "");
         _til = string.IsNullOrWhiteSpace(Tilbud.KontaktpersonEpost) ? Tilbud.ForKunde?.Epost : Tilbud.KontaktpersonEpost;
         _gyldig = Tilbud.GyldigTil ?? NorskTid.Idag.AddDays(30);
+        if (KanSendes && Tilbud.GyldigTil is null)
+        {
+            (Tilbud.GyldigTil, _datoSatt) = (_gyldig, true);
+        }
         var fornavn = Tilbud.KontaktpersonNavn?.Trim().Split(' ')[0];
         _tekst = $"Hei{(string.IsNullOrEmpty(fornavn) ? "" : " " + fornavn)},\n\nHer er tilbudet fra oss. Trykk på knappen for å lese det, og godta det der hvis alt ser bra ut.\n\nTa kontakt hvis du lurer på noe.\n\nMed vennlig hilsen\n{_navn ?? TenantCtx.Current?.Navn}";
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_sistValg != PdfValg && !_opptatt && _lenke is null)
+        {
+            var forste = _sistValg is null;
+            _sistValg = PdfValg;
+            await LagPdf(forste ? 0 : 600);
+        }
+    }
+
+    // Venter litt, så PDF-en ikke lages på nytt for hvert kryss når flere endres etter hverandre.
+    private async Task LagPdf(int vent)
+    {
+        var nr = ++_nr;
+        await Task.Delay(vent);
+        await _lager;
+        if (nr == _nr && !_opptatt)
+        {
+            _laster = true;
+            var jobb = PdfUrl();
+            _lager = jobb;
+            _pdf = await jobb;
+        }
+    }
+
+    private Task DatoEndret(ChangeEventArgs e)
+    {
+        _gyldig = DateTime.TryParse(e.Value?.ToString(), out var d) ? d.Date : null;
+        (Tilbud.GyldigTil, _datoSatt) = (_gyldig, false);
+        return LagPdf(300);
+    }
+
+    // Datoen som ble foreslått, skal ikke bli stående når vinduet bare lukkes.
+    private async Task Avbryt()
+    {
+        if (_opptatt)
+        {
+            return;
+        }
+        _nr++;
+        if (_datoSatt && _lenke is null)
+        {
+            await _lager;
+            Tilbud.GyldigTil = null;
+            await PdfUrl();
+        }
+        await Lukk.InvokeAsync();
+    }
+
+    private async Task Lagre()
+    {
+        if (_opptatt)
+        {
+            return;
+        }
+        (_opptatt, _feil) = (true, null);
+        try
+        {
+            await _lager;
+            await LagreForst.InvokeAsync();
+            _feil = await BareLagre();
+        }
+        finally
+        {
+            _opptatt = false;
+        }
     }
 
     private async Task Send(bool epost)
@@ -88,6 +206,7 @@
                 _feil = string.IsNullOrWhiteSpace(_til) ? "Fyll inn e-postadressen til kunden." : $"«{_til}» er ikke en gyldig e-postadresse.";
                 return;
             }
+            await _lager;
             Tilbud.GyldigTil = _gyldig;
             if (string.IsNullOrWhiteSpace(Tilbud.KontaktpersonEpost) && epost)
             {
