@@ -2797,6 +2797,26 @@ app.MapGet("/lagretpdf/{id:int}", async (int id, HttpContext context, Applicatio
         : Results.File(pdf.Data, "application/pdf", pdf.Navn);
 }).RequireAuthorization();
 
+// Førstesiden av en lagret PDF som et lite bilde. En lagret PDF endres aldri, så bildet kan ligge i nettleseren.
+app.MapGet("/lagretpdf/{id:int}/forside", async (int id, HttpContext context, ApplicationDbContext db) =>
+{
+    if (await db.LagredePdfer.AsNoTracking().Where(p => p.Id == id).Select(p => p.Data).FirstOrDefaultAsync() is not { Length: > 0 } pdf)
+    {
+        return Results.NotFound();
+    }
+    try
+    {
+        using var bilde = PDFtoImage.Conversion.ToImage(pdf, page: 0, options: new PDFtoImage.RenderOptions(Dpi: 55));
+        using var data = bilde.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 82);
+        context.Response.Headers.CacheControl = "private, max-age=86400";
+        return Results.File(data.ToArray(), "image/jpeg");
+    }
+    catch (Exception ex) when (ex is not OutOfMemoryException)
+    {
+        return Results.NotFound();
+    }
+}).RequireAuthorization();
+
 app.MapGet("/servicerunde/{id:int}/pdf", async (int id, HttpContext context, ServicerapportPdfService service) =>
 {
     var pdf = await service.GenerateAsync(id);

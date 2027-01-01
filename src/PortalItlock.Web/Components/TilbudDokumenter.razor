@@ -1,0 +1,208 @@
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@using System.Globalization
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+@* PDF-fanen på tilbudet (forslag 2 i tilbud-pdf-fane-forslag.html): det som gjelder nå stort øverst, resten i en liste under. *@
+<div class="td">
+    @if (_hoved is not { } h)
+    {
+        <div class="td-tom">
+            <b>Ingen PDF-er ennå</b>
+            <p>Lag den første PDF-en. Du velger om den skal sendes til kunden eller bare lagres.</p>
+            <button type="button" class="td-kn p" @onclick="LagNy"><Icon Name="plus" />Lag ny PDF</button>
+        </div>
+    }
+    else
+    {
+        <section class="td-helt">
+            <button type="button" class="td-ark" title="Åpne PDF" @onclick="@(() => Vis(h))"><img src="@($"/lagretpdf/{h.Pdf.Id}/forside")" alt="Førstesiden av PDF-en" /></button>
+            <div class="td-om">
+                <div class="td-piller">@Pille(h)@if (h.Pdf.RevisjonNr is int r) { <span class="td-pille">@ProsjektRevisjon.NavnFor(r)</span> }</div>
+                <h3>@h.Navn</h3>
+                <p>@(h.Type == Type.Sendt ? "Dette er tilbudet kunden ser." : "Siste versjon. Den er lagret, men ikke sendt til kunden herfra.")</p>
+                <dl>
+                    @if (h.Type == Type.Sendt && Utsending is { } u)
+                    {
+                        @Felt("Sendt til", u.PaEpost ? u.TilEpost : "Lenke laget")
+                        @Felt("Sendt", Tid(u.SendtDato))
+                        @Felt("Åpnet", u.AntallApnet switch { 0 => "Ikke ennå", 1 => "Én gang", var n => $"{n} ganger" })
+                        @if (u.SignertDato is { } sd) { @Felt("Signert av", $"{u.SignertAv}, {sd:dd.MM.yyyy}") }
+                        else { @Felt("Gyldig til", u.GyldigTil?.ToString("dd.MM.yyyy")) }
+                    }
+                    else
+                    {
+                        @Felt("Laget", Tid(h.Pdf.OpprettetDato))
+                        @Felt("Til", h.Pdf.Mottaker)
+                    }
+                    @Felt("Sum eks. mva", h.Sum)
+                </dl>
+                <div class="td-knapper">
+                    <button type="button" class="td-kn p" @onclick="@(() => Vis(h))"><Icon Name="eye" />Åpne PDF</button>
+                    <a class="td-kn" href="@($"/lagretpdf/{h.Pdf.Id}")" download="@h.Pdf.Navn"><Icon Name="download" />Last ned</a>
+                    @if (KanSendes) { <button type="button" class="td-kn" @onclick="LagNy"><Icon Name="send" />@(Utsending is null ? "Send til kunden" : "Send på nytt")</button> }
+                    <button type="button" class="td-kn" @onclick="@(() => Kopier(h))"><Icon Name="link-ikon" />@(_kopiert == h.Pdf.Id ? "Lenke kopiert" : "Kopier lenke")</button>
+                    @if (h.Type == Type.Lagret) { @SlettKnapp(h, true) }
+                </div>
+                @if (h.Type == Type.Lagret && Lagrede.Count > 1) { <label class="td-velg"><input type="checkbox" checked="@_valgte.Contains(h.Pdf.Id)" @onchange="@(e => Velg(h.Pdf.Id, (bool)e.Value!))" />Ta med i sammenligning</label> }
+            </div>
+        </section>
+
+        @if (_andre.Count > 0)
+        {
+            <h4>Andre dokumenter</h4>
+            <ul>
+                @foreach (var d in _andre)
+                {
+                    <li @key="d.Pdf.Id">
+                        @if (Lagrede.Count > 1)
+                        {
+                            @if (d.Type == Type.Lagret) { <input type="checkbox" checked="@_valgte.Contains(d.Pdf.Id)" @onchange="@(e => Velg(d.Pdf.Id, (bool)e.Value!))" aria-label="@($"Sammenlign {d.Navn}")" /> }
+                            else { <span class="td-luft"></span> }
+                        }
+                        <span class="td-ik @(d.Type == Type.Ordre ? "g" : "")">PDF</span>
+                        <button type="button" class="td-navn" title="@d.Pdf.Navn" @onclick="@(() => Vis(d))"><b>@d.Navn</b><small>@string.Join(" · ", new[] { Tid(d.Pdf.OpprettetDato), d.Sum is null ? null : $"{d.Sum} eks. mva", d.Pdf.Mottaker, d.Pdf.RevisjonNr is int rn ? ProsjektRevisjon.NavnFor(rn) : null }.Where(x => !string.IsNullOrWhiteSpace(x)))</small></button>
+                        @Pille(d)
+                        <span class="td-handling">
+                            <button type="button" class="td-kn ik" title="Åpne" aria-label="@($"Åpne {d.Navn}")" @onclick="@(() => Vis(d))"><Icon Name="eye" /></button>
+                            <a class="td-kn ik" title="Last ned" aria-label="@($"Last ned {d.Navn}")" href="@($"/lagretpdf/{d.Pdf.Id}")" download="@d.Pdf.Navn"><Icon Name="download" /></a>
+                            @if (d.Type == Type.Lagret) { @SlettKnapp(d, false) }
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+        @if (Lagrede.Count > 1)
+        {
+            <div class="td-fot"><span>Huk av to lagrede versjoner for å se hva som er endret.</span><button type="button" class="td-kn" disabled="@(_valgte.Count != 2)" @onclick="Sammenlign">Sammenlign (@_valgte.Count/2)</button></div>
+        }
+        @if (_par is { } par) { <LagredePdfListe Pdfer="Lagrede" Par="par" LukkPar="@(() => _par = null)" /> }
+    }
+</div>
+<PdfPreviewModal Url="@_visUrl" Tittel="@_visTittel" OnClose="@(() => _visUrl = null)" />
+
+@code {
+    private enum Type { Lagret, Sendt, Ordre }
+    private sealed record Dok(LagretPdf Pdf, Type Type, string Navn, string? Sum, bool Nyeste);
+
+    [Parameter, EditorRequired] public string Nr { get; set; } = "";
+    [Parameter, EditorRequired] public EndringsmeldingStatus Status { get; set; }
+    [Parameter] public List<LagretPdf> Lagrede { get; set; } = [];
+    [Parameter] public List<LagretPdf> Sendte { get; set; } = [];
+    [Parameter] public List<LagretPdf> Ordrebekreftelser { get; set; } = [];
+    [Parameter] public TilbudUtsending? Utsending { get; set; }
+    [Parameter] public EventCallback LagNy { get; set; }
+    [Parameter] public EventCallback<LagretPdf> OnSlett { get; set; }
+
+    private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
+    private Dok? _hoved;
+    private List<Dok> _andre = [];
+    private readonly List<int> _valgte = [];
+    private (LagretPdf Gammel, LagretPdf Ny)? _par;
+    private int? _slett, _kopiert;
+    private string? _visUrl;
+    private string _visTittel = "";
+
+    private bool KanSendes => Status is EndringsmeldingStatus.Utkast or EndringsmeldingStatus.SendtTilKunde;
+
+    protected override void OnParametersSet()
+    {
+        var eldste = Lagrede.OrderBy(p => p.OpprettetDato).ToList();
+        var alle = Sendte.Select(p => new Dok(p, Type.Sendt, $"Tilbud {Nr}", Utsending is { Sum: > 0 } u ? Kr(u.Sum) : null, true))
+            .Concat(eldste.Select((p, n) => new Dok(p, Type.Lagret, $"Tilbud {Nr}, versjon {n + 1}", SumFor(p), n == eldste.Count - 1)))
+            .Concat(Ordrebekreftelser.Select((p, n) => new Dok(p, Type.Ordre, p.Navn.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? p.Navn[..^4] : p.Navn, null, n == 0)))
+            .OrderByDescending(d => d.Pdf.OpprettetDato).ToList();
+        // Det kunden har fått går foran det som bare er lagret.
+        _hoved = alle.FirstOrDefault(d => d.Type == Type.Sendt) ?? alle.FirstOrDefault(d => d.Type == Type.Lagret) ?? alle.FirstOrDefault();
+        _andre = alle.Where(d => d != _hoved).ToList();
+        _valgte.RemoveAll(id => Lagrede.All(p => p.Id != id));
+        if (_par is { } par && (!_valgte.Contains(par.Gammel.Id) || !_valgte.Contains(par.Ny.Id)))
+        {
+            _par = null;
+        }
+    }
+
+    private static string Kr(decimal v) => $"{v.ToString("N0", Kultur)} kr";
+    private static string Tid(DateTime d) => d.ToString("dd.MM.yyyy HH:mm");
+
+    private static string? SumFor(LagretPdf p)
+    {
+        if (string.IsNullOrEmpty(p.NokkeltallJson))
+        {
+            return null;
+        }
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<LagretPdfNokkeltall>>(p.NokkeltallJson)?.FirstOrDefault(n => n.Navn == "Totalt uten mva") is { } n ? Kr(n.Tall) : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private RenderFragment Felt(string navn, string? verdi) => @<text>@if (!string.IsNullOrWhiteSpace(verdi)) { <div><dt>@navn</dt><dd>@verdi</dd></div> }</text>;
+
+    private RenderFragment Pille(Dok d)
+    {
+        var (klasse, tekst) = d.Type switch
+        {
+            Type.Ordre => ("gronn", d.Nyeste ? "Ordrebekreftelse" : "Tidligere"),
+            Type.Lagret => ("", "Bare lagret"),
+            _ when Utsending?.SignertDato is not null => ("gronn", "Signert av kunden"),
+            _ when Status == EndringsmeldingStatus.Godkjent => ("gronn", "Godkjent"),
+            _ when Status == EndringsmeldingStatus.Avslatt => ("", "Avslått"),
+            _ when Utsending?.GyldigTil is { } g && g.Date < NorskTid.Idag => ("gul", "Utløpt"),
+            _ => ("bla", "Sendt til kunden")
+        };
+        return @<span class="td-pille @klasse">@tekst</span>;
+    }
+
+    private RenderFragment SlettKnapp(Dok d, bool stor) => @<text>@if (_slett == d.Pdf.Id)
+        {
+            <button type="button" class="td-kn rod" @onclick="@(() => Slett(d.Pdf))">Ja, slett</button>
+            <button type="button" class="td-kn" @onclick="@(() => _slett = null)">Avbryt</button>
+        }
+        else
+        {
+            <button type="button" class="td-kn @(stor ? "" : "ik")" title="Slett" aria-label="@($"Slett {d.Navn}")" @onclick="@(() => _slett = d.Pdf.Id)"><Icon Name="trash" />@(stor ? "Slett" : "")</button>
+        }</text>;
+
+    private void Vis(Dok d) => (_visUrl, _visTittel) = ($"/lagretpdf/{d.Pdf.Id}?vis=1", d.Navn);
+
+    private async Task Slett(LagretPdf p)
+    {
+        _slett = null;
+        await OnSlett.InvokeAsync(p);
+    }
+
+    private async Task Kopier(Dok d)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", Nav.ToAbsoluteUri($"/lagretpdf/{d.Pdf.Id}").ToString());
+            _kopiert = d.Pdf.Id;
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private void Velg(int id, bool pa)
+    {
+        _par = null;
+        _valgte.Remove(id);
+        if (pa)
+        {
+            if (_valgte.Count >= 2) { _valgte.RemoveAt(0); }
+            _valgte.Add(id);
+        }
+    }
+
+    private void Sammenlign()
+    {
+        var to = Lagrede.Where(p => _valgte.Contains(p.Id)).OrderBy(p => p.OpprettetDato).ToList();
+        _par = to.Count == 2 ? (to[0], to[1]) : null;
+    }
+}
