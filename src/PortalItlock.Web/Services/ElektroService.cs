@@ -46,7 +46,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         {
             Id = t.Id, Nummer = t.Nummer, Navn = t.Navn, KundeId = t.KundeId, KundeNavn = t.KundeNavn, ErPrivat = t.ErPrivat, KontaktId = t.KontaktId, KontaktNavn = t.KontaktNavn,
             Status = t.Status, Sum = t.Sum, OpprettetDato = t.OpprettetDato, EndretDato = t.EndretDato, SendtDato = t.SendtDato, GyldigTil = t.GyldigTil,
-            AntallApnet = t.AntallApnet, SistApnet = t.SistApnet, SignertDato = t.SignertDato, SignertAv = t.SignertAv, ProsjektId = t.ProsjektId
+            AntallApnet = t.AntallApnet, SistApnet = t.SistApnet, UsettApning = t.UsettApning, SignertDato = t.SignertDato, SignertAv = t.SignertAv, ProsjektId = t.ProsjektId
         }).ToListAsync();
         var meldinger = (await d.ElektroMeldinger.AsNoTracking().OrderBy(m => m.Id).ToListAsync()).ToLookup(m => m.TilbudId);
         foreach (var t in liste)
@@ -347,6 +347,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
     {
         await using var d = Ny();
         await d.ElektroTilbud.Where(t => t.Token == token && t.Status == ElektroStatus.Sendt).ExecuteUpdateAsync(s => s
+            .SetProperty(t => t.UsettApning, t => t.UsettApning || t.SistApnet == null || t.SistApnet < t.SendtDato)
             .SetProperty(t => t.AntallApnet, t => t.AntallApnet + 1).SetProperty(t => t.SistApnet, NorskTid.Na));
     }
 
@@ -504,12 +505,13 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
     {
         await using var d = Ny();
         await d.ElektroMeldinger.Where(m => m.TilbudId == tilbudId && m.FraKunde && !m.Lest).ExecuteUpdateAsync(s => s.SetProperty(m => m.Lest, true));
+        await d.ElektroTilbud.Where(t => t.Id == tilbudId && t.UsettApning).ExecuteUpdateAsync(s => s.SetProperty(t => t.UsettApning, false));
     }
 
     public async Task<int> AntallUlesteAsync()
     {
         await using var d = Ny();
-        return await d.ElektroMeldinger.Where(m => m.FraKunde && !m.Lest).Select(m => m.TilbudId).Distinct().CountAsync();
+        return await d.ElektroTilbud.CountAsync(t => (t.UsettApning && t.Status != ElektroStatus.Kladd) || t.Meldinger.Any(m => m.FraKunde && !m.Lest));
     }
 
     // ---------- Prosjekt ----------

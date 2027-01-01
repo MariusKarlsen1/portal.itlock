@@ -105,6 +105,22 @@ public sealed class ElektroTests : IDisposable
     }
 
     [Fact]
+    public async Task Forste_apning_gir_nytt_under_meldinger_til_den_er_sett()
+    {
+        var t = await Sendt();
+        Assert.Equal(0, await _s.AntallUlesteAsync());
+        await _s.ApnetAsync(t.Token!);
+        Assert.Equal(1, await _s.AntallUlesteAsync());
+        Assert.True(ElektroOversikt.HarNytt((await _s.AlleAsync()).Single(x => x.Id == t.Id)));
+        await _s.MarkerLestAsync(t.Id);
+        await _s.ApnetAsync(t.Token!);
+        Assert.Equal(0, await _s.AntallUlesteAsync());
+        Assert.Null(await _s.SendAsync(t.Id));
+        await _s.ApnetAsync(t.Token!);
+        Assert.Equal(1, await _s.AntallUlesteAsync());
+    }
+
+    [Fact]
     public async Task Valgene_i_send_tilbud_styrer_det_kunden_ser()
     {
         var t = await Sendt();

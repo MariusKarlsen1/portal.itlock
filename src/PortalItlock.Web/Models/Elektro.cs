@@ -52,6 +52,8 @@ public class ElektroTilbud
 
     public int AntallApnet { get; set; }
     public DateTime? SistApnet { get; set; }
+    /// Kunden har åpnet tilbudet, og ingen hos oss har sett det under Meldinger ennå.
+    public bool UsettApning { get; set; }
 
     public DateTime? SignertDato { get; set; }
     public string? SignertAv { get; set; }

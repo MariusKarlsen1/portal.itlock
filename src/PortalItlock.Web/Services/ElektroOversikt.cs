@@ -12,6 +12,9 @@ public static class ElektroOversikt
 
     public static bool HarUlest(ElektroTilbud t) => t.Meldinger.Any(m => m.FraKunde && !m.Lest);
 
+    /// Noe nytt under Meldinger: kunden har skrevet, eller åpnet tilbudet for første gang siden det ble sendt.
+    public static bool HarNytt(ElektroTilbud t) => HarUlest(t) || (t.UsettApning && t.Status != ElektroStatus.Kladd);
+
     public static bool Utlopt(ElektroTilbud t, DateTime idag) => ElektroBeregning.ErUtlopt(t.Status, t.GyldigTil, idag);
 
     public static (string Tekst, string Klasse) Status(ElektroTilbud t, DateTime idag) => t.Status switch

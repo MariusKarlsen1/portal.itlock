@@ -20,7 +20,7 @@ else
         <div class="liste">
             @foreach (var t in _alle)
             {
-                <a class="el-rad @(t.Id == Id ? "pa" : "")" href="/elektro/meldinger/@t.Id"><span class="el-av">@Initialer(t.KundeNavn)</span><span class="dekk"><b>@t.KundeNavn</b><small class="kutt">@t.Navn</small><small class="el-sett @(t.AntallApnet > 0 ? "ja" : "")"><Icon Name="@(t.AntallApnet > 0 ? "eye" : "mail")" />@(t.Status == ElektroStatus.Signert ? "Signert" : t.Status == ElektroStatus.Kladd ? "Trukket tilbake" : t.AntallApnet > 0 ? "Åpnet" : "Ikke åpnet ennå")</small></span>@if (t.Id != Id && ElektroOversikt.HarUlest(t)) { <span class="el-pille bla">Ny</span> }</a>
+                <a class="el-rad @(t.Id == Id ? "pa" : "")" href="/elektro/meldinger/@t.Id"><span class="el-av">@Initialer(t.KundeNavn)</span><span class="dekk"><b>@t.KundeNavn</b><small class="kutt">@t.Navn</small><small class="el-sett @(t.AntallApnet > 0 ? "ja" : "")"><Icon Name="@(t.AntallApnet > 0 ? "eye" : "mail")" />@(t.Status == ElektroStatus.Signert ? "Signert" : t.Status == ElektroStatus.Kladd ? "Trukket tilbake" : t.AntallApnet > 0 ? "Åpnet" : "Ikke åpnet ennå")</small></span>@if (t.Id != Id && ElektroOversikt.HarNytt(t)) { <span class="el-pille bla">Ny</span> }</a>
             }
         </div>
         @if (_valgt is { } v)
@@ -29,9 +29,13 @@ else
                 <div class="el-kh"><a class="el-kn ik bare-mobil" href="/elektro/meldinger" aria-label="Alle samtaler"><Icon Name="chevron-left" /></a><span class="dekk"><b>@v.KundeNavn</b> <small>@v.Navn</small></span><a class="el-kn s" href="/elektro/tilbud/@v.Id">Åpne tilbudet</a></div>
                 <ElektroApnet Tilbud="v" />
                 <div class="bobler">
-                    @foreach (var m in Enumerable.Reverse(v.Meldinger))
+                    @{ var apnet = v.Status == ElektroStatus.Kladd ? null : v.SistApnet; }
+                    @if (apnet is { } a0 && (v.Meldinger.Count == 0 || a0 >= v.Meldinger[^1].Tid)) { @Apning(v, a0) }
+                    @for (var n = v.Meldinger.Count - 1; n >= 0; n--)
                     {
+                        var m = v.Meldinger[n];
                         <div @key="m.Id" class="@(m.FraKunde ? "" : "vi")">@m.Tekst@foreach (var f in m.Filer) { <a class="fil" href="/elektro/fil/@f.Id" target="_blank"><Icon Name="file-text" />@f.Navn</a> }<small>@if (m.PaEpost) { <Icon Name="mail" /> }@(m.FraKunde ? m.Avsender : m.Avsender ?? "Automatisk") · @m.Tid.ToString("dd.MM HH:mm")</small></div>
+                        @if (apnet is { } a && a < m.Tid && (n == 0 || a >= v.Meldinger[n - 1].Tid)) { @Apning(v, a) }
                     }
                 </div>
                 @if (v.Status == ElektroStatus.Kladd) { <p class="el-tom">Tilbudet er trukket tilbake. Send det på nytt for å skrive til kunden.</p> }
@@ -100,6 +104,11 @@ else
         }
     }
 
+    // Står i samtalen på tidspunktet kunden sist åpnet tilbudet. Kunden ser den ikke.
+    private static RenderFragment Apning(ElektroTilbud t, DateTime tid) => @<p @key="@("apnet")" class="hendelse"><Icon Name="eye" />Kunden har åpnet tilbudet@(t.AntallApnet > 1 ? $" {t.AntallApnet} ganger, sist" : "") @tid.ToString("dd.MM") kl. @tid.ToString("HH:mm")</p>;
+
+    private static DateTime? SistNytt(ElektroTilbud t) => new[] { t.Meldinger.Count > 0 ? t.Meldinger[^1].Tid : t.SendtDato, t.SistApnet }.Max();
+
     // Alle sendte tilbud er med, også før noen har skrevet, så man ser om kunden har åpnet det.
     private static bool ErSamtale(ElektroTilbud t) => t.Meldinger.Count > 0 || t.Status != ElektroStatus.Kladd;
 
@@ -110,7 +119,7 @@ else
         {
             await Tjeneste.MarkerLestAsync(x);
         }
-        var alle = (await Tjeneste.AlleAsync()).Where(ErSamtale).OrderByDescending(t => t.Meldinger.Count > 0 ? t.Meldinger[^1].Tid : t.SendtDato).ToList();
+        var alle = (await Tjeneste.AlleAsync()).Where(ErSamtale).OrderByDescending(SistNytt).ToList();
         var valgt = id is { } y ? await Tjeneste.HentAsync(y) : null;
         if (id == Id)
         {

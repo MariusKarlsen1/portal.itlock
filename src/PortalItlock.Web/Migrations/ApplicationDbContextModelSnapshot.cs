@@ -3330,6 +3330,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Token")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("UsettApning")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("VisPriser")
                         .HasColumnType("INTEGER");
 
