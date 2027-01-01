@@ -55,15 +55,16 @@ public sealed record OrganisasjonTema(
         Kant: "#E0E3E8",
         Omfarging: 214);
 
-    // Som Marineblå, men med hvit bakgrunn og svart strek rundt de store boksene.
+    // Som Marineblå, men med hvit bakgrunn og samme lyse grå strek
+    // rundt alle bokser.
     public static readonly OrganisasjonTema MarinblaHvit = Marinbla with
     {
         Id = "MarinblaHvit",
         Navn = "Marineblå hvit",
-        Beskrivelse = "Som Marineblå, men med hvit bakgrunn og svart strek rundt de store boksene.",
+        Beskrivelse = "Som Marineblå, men med hvit bakgrunn og lys grå strek rundt boksene.",
         Bakgrunn = "#FFFFFF",
         Kant = "#CDD2DA",
-        Ramme = "#1B1E24"
+        Ramme = "#CDD2DA"
     };
 
     public static readonly IReadOnlyList<OrganisasjonTema> Alle = [Standard, Marinbla, MarinblaHvit];
