@@ -768,6 +768,7 @@ app.Use(async (context, next) =>
     var erUnntatt = path.StartsWith("/plattform", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/account", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/e/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/t/", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/login", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/glemt-passord", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/sett-passord", StringComparison.OrdinalIgnoreCase)
