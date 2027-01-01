@@ -11,16 +11,24 @@ public static partial class ElektroEpost
 {
     public const int MaksInnkommende = 8000;
     private const string Prefiks = "tilbud-";
+    // Lås og beslag: svaret havner i Forespørsler.
+    private const string LasPrefiks = "svar-";
 
     /// «tilbud-7-ab12…@full-kontroll.no»
     public static string SvarAdresse(int tenantId, string token) => $"{Prefiks}{tenantId}-{token}@{OrganisasjonOppsett.EpostDomene}";
 
+    public static string LasSvarAdresse(int tenantId, string token) => $"{LasPrefiks}{tenantId}-{token}@{OrganisasjonOppsett.EpostDomene}";
+
     /// Nøkkelen til tilbudet (samme som i lenken) når e-posten er sendt til en svaradresse.
-    public static string? FinnNokkel(IEnumerable<string> mottakere)
+    public static string? FinnNokkel(IEnumerable<string> mottakere) => Finn(mottakere, Prefiks);
+
+    public static string? FinnLasNokkel(IEnumerable<string> mottakere) => Finn(mottakere, LasPrefiks);
+
+    private static string? Finn(IEnumerable<string> mottakere, string prefiks)
     {
         var slutt = "@" + OrganisasjonOppsett.EpostDomene;
-        return mottakere.Where(m => m.StartsWith(Prefiks, StringComparison.OrdinalIgnoreCase) && m.EndsWith(slutt, StringComparison.OrdinalIgnoreCase))
-            .Select(m => m[Prefiks.Length..^slutt.Length].ToLowerInvariant()).FirstOrDefault(n => ElektroService.LesNokkel(n) is not null);
+        return mottakere.Where(m => m.StartsWith(prefiks, StringComparison.OrdinalIgnoreCase) && m.EndsWith(slutt, StringComparison.OrdinalIgnoreCase))
+            .Select(m => m[prefiks.Length..^slutt.Length].ToLowerInvariant()).FirstOrDefault(n => ElektroService.LesNokkel(n) is not null);
     }
 
     public static bool Gyldig(string? epost) => !string.IsNullOrWhiteSpace(epost) && Adresse().IsMatch(epost.Trim());

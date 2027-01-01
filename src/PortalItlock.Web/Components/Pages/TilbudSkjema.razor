@@ -17,6 +17,7 @@
 @inject TilbudPdfService TilbudPdfService
 @inject OrdrebekreftelsePdfService OrdrebekreftelsePdf
 @inject LagretPdfService LagretPdfService
+@inject TilbudSendService TilbudSender
 @inject IJSRuntime JS
 @inject VisningPreferanseService VisningPref
 @inject PrisKodeService PrisKodeSvc
@@ -127,12 +128,16 @@ else if (_tilbud is not null)
                         }
                     </div>
                 }
+                @if (_tilbud.Status == EndringsmeldingStatus.SendtTilKunde)
+                {
+                    <button type="button" class="tk-kn" @onclick="ApneSend"><Icon Name="send" />@(_utsending is null ? "Send tilbud" : "Send på nytt")</button>
+                }
                 @* Neste steg for tilbudet, med alle statusene bak pilen. *@
                 <span class="tk-st">
                     @switch (_tilbud.Status)
                     {
                         case EndringsmeldingStatus.Utkast:
-                            <button type="button" class="tk-kn tk-kn-p tk-st-neste" @onclick="@(() => VelgStatus(EndringsmeldingStatus.SendtTilKunde))"><Icon Name="mail" />Merk som sendt</button>
+                            <button type="button" class="tk-kn tk-kn-p tk-st-neste" @onclick="ApneSend"><Icon Name="send" />Send tilbud</button>
                             break;
                         case EndringsmeldingStatus.SendtTilKunde:
                             <button type="button" class="tk-kn tk-kn-p tk-st-neste gronn" @onclick="@(() => VelgStatus(EndringsmeldingStatus.Godkjent))"><Icon Name="check" />Godkjent av kunden</button>
@@ -182,6 +187,37 @@ else if (_tilbud is not null)
                 <button type="button" class="tk-kn" @onclick="@(() => _stBekreft = null)">Avbryt</button>
                 <button type="button" class="tk-kn tk-kn-p @(godkj ? "gronn" : "rod")" disabled="@_stLagrer" @onclick="BekreftStatus"><Icon Name="@(godkj ? "check" : "x")" />@(godkj ? "Ja, godkjent" : "Ja, avslått")</button>
             </div>
+        }
+
+        @if (_utsending is { } uts && _tilbud.Status != EndringsmeldingStatus.Utkast)
+        {
+            <div class="tk-uts @(uts.SignertDato is not null ? "ok" : "")">
+                <Icon Name="@(uts.SignertDato is not null ? "check" : uts.AntallApnet > 0 ? "eye" : "mail")" />
+                <div>
+                    @if (uts.SignertDato is { } sig)
+                    {
+                        <b>Signert av @uts.SignertAv @sig.ToString("dd.MM.yyyy")</b>
+                    }
+                    else
+                    {
+                        <b>@(uts.AntallApnet == 0 ? "Kunden har ikke åpnet tilbudet ennå" : $"Kunden har åpnet tilbudet {(uts.AntallApnet == 1 ? "én gang" : $"{uts.AntallApnet} ganger")}")</b>
+                    }
+                    <small>@(uts.PaEpost ? $"Sendt til {uts.TilEpost}" : "Lenke laget") @uts.SendtDato.ToString("dd.MM.yyyy") kl. @uts.SendtDato.ToString("HH:mm")@(uts.SistApnet is { } sist && uts.SignertDato is null ? $" · sist åpnet {sist:dd.MM.yyyy} kl. {sist:HH:mm}" : "")</small>
+                    @if (_utsEndret && uts.SignertDato is null)
+                    {
+                        <small class="gul">Tilbudet er endret etter at det ble sendt. Kunden ser fortsatt det gamle. Trykk «Send på nytt».</small>
+                    }
+                </div>
+                @if (TenantCtx.Current is { } utsOrg)
+                {
+                    <a class="tk-kn" href="@TilbudSendService.Sti(utsOrg.Id, uts.Token)" target="_blank" rel="noopener"><Icon Name="eye" />Se det kunden ser</a>
+                }
+            </div>
+        }
+
+        @if (_visSend)
+        {
+            <SendTilbudVindu Tilbud="_tilbud" Sum="TotaltUtenMva" BrukerId="_naverendeBrukerId" LagreForst="Lagre" Sendt="TilbudSendt" Lukk="@(() => _visSend = false)" />
         }
 
         @if (_kalkApen is not null)
@@ -1982,6 +2018,7 @@ else if (_tilbud is not null)
         _lagredePdfer = await LagretPdfService.HentAsync("Tilbud", Id);
         _ordrebekreftelser = await LagretPdfService.HentAsync(OrdrebekreftelsePdfService.EntityType, Id);
         _revisjonNr = _tilbud is null ? null : await ProsjektRevisjonService.ForTilbudAsync(Db, _tilbud);
+        await LastUtsending();
     }
 
     private async Task StatusEndret()
@@ -2023,10 +2060,7 @@ else if (_tilbud is not null)
         // en eventuell ny avslåing senere starter vinduet på nytt.
         // Sendt-datoen blir stående når tilbudet godkjennes; godkjent-datoen
         // settes når status endres til Godkjent.
-        if (_tilbud.Status == EndringsmeldingStatus.Godkjent)
-        {
-            _tilbud.GodkjentDato = DateTime.Today;
-        }
+        _tilbud.GodkjentDato = _tilbud.Status == EndringsmeldingStatus.Godkjent ? DateTime.Today : null;
 
         // Godkjent eller avslått uten å ha vært «Sendt til kunde» i portalen
         // (f.eks. sendt på e-post): frys dato og sum nå, så tilbudet kommer med
@@ -2035,10 +2069,6 @@ else if (_tilbud is not null)
         {
             _tilbud.SendtDato = DateTime.Today;
             _tilbud.SendtSum ??= TotaltUtenMva;
-        }
-        else
-        {
-            _tilbud.GodkjentDato = null;
         }
 
         if (_tilbud.Status == EndringsmeldingStatus.Avslatt)
@@ -5342,10 +5372,42 @@ else if (_tilbud is not null)
         EndringsmeldingStatus.Utkast => "Ikke sendt til kunden ennå",
         EndringsmeldingStatus.SendtTilKunde when _tilbud is { Status: EndringsmeldingStatus.SendtTilKunde, SendtDato: { } d } =>
             $"Sendt {d.ToString("d. MMMM", Kultur)}" + DagerSidenSendt switch { 0 => "", 1 => ", for 1 dag siden", var n => $", for {n} dager siden" },
-        EndringsmeldingStatus.SendtTilKunde => "Venter på svar fra kunden",
+        EndringsmeldingStatus.SendtTilKunde => "Merk som sendt uten å sende e-post",
         EndringsmeldingStatus.Godkjent => Laast ? "Låst, ordrebekreftelsen er laget" : "Låser tilbudet og lager ordrebekreftelse",
         _ => "Kunden takket nei"
     };
+
+    private TilbudUtsending? _utsending;
+    private bool _visSend, _utsEndret;
+
+    private async Task LastUtsending()
+    {
+        _utsending = _tilbud is null ? null : await TilbudSender.SisteAsync(_tilbud.Id);
+        _utsEndret = _utsending is { SignertDato: null } u && await TilbudSender.ErEndretAsync(u);
+    }
+
+    private void ApneSend() => (_stMeny, _stBekreft, _visSend) = (false, null, true);
+
+    // Sendt fra portalen: tilbudet går over til «Sendt til kunde» av seg selv.
+    private async Task TilbudSendt(string? melding)
+    {
+        if (_tilbud!.Status == EndringsmeldingStatus.SendtTilKunde)
+        {
+            (_tilbud.SendtDato, _tilbud.SendtSum, _tilbud.OppfolgingSendt) = (DateTime.Today, TotaltUtenMva, false);
+        }
+        else
+        {
+            await SettStatus(EndringsmeldingStatus.SendtTilKunde);
+        }
+        Db.TilbudHendelser.Add(NyHendelse(melding is null ? "Lenke til kunden laget" : $"Tilbudet er sendt på e-post. {melding}"));
+        await Db.SaveChangesAsync();
+        await OppdaterHendelser();
+        await LastUtsending();
+        if (melding is not null)
+        {
+            (_visSend, _savedMessage) = (false, melding);
+        }
+    }
 
     private async Task SettStatus(EndringsmeldingStatus s)
     {

@@ -129,6 +129,7 @@ builder.Services.AddScoped<DorpakkePdfService>();
 builder.Services.AddScoped<LasplanPdfService>();
 builder.Services.AddScoped<LasplanGodkjenningService>();
 builder.Services.AddScoped<ElektroService>();
+builder.Services.AddScoped<TilbudSendService>();
 builder.Services.AddScoped<ElektroTegningService>();
 builder.Services.AddScoped<ModulValg>();
 builder.Services.AddScoped<ServiceavtaleTilbudPdfService>();
@@ -2127,6 +2128,63 @@ app.MapPost("/e/{nokkel}/signer", async (string nokkel, ElektroService.Signering
     ElektroSvar(await ElektroLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.SignerAsync(x.Token, body, $"{http.Request.Scheme}://{http.Request.Host}") : ElektroBorte))
     .AllowAnonymous().RequireRateLimiting("login");
 
+// ---------- Tilbud i Lås og beslag: kundens side ----------
+// Som /e/ over: lenken er tilgangen, og organisasjonen settes før databasen åpnes.
+static async Task<(TilbudSendService Tjeneste, TilbudSendService.Side Side, Tenant Org)?> TilbudLenkeAsync(HttpContext http, string nokkel)
+{
+    http.Response.Headers.CacheControl = "no-store";
+    if (ElektroService.LesNokkel(nokkel) is not { } n
+        || await http.RequestServices.GetRequiredService<PlatformDbContext>().Tenants.FirstOrDefaultAsync(t => t.Id == n.TenantId && t.Status == TenantStatus.Aktiv) is not { } org)
+    {
+        return null;
+    }
+    http.RequestServices.GetRequiredService<ITenantContext>().Bruk(org);
+    var tjeneste = http.RequestServices.GetRequiredService<TilbudSendService>();
+    return await tjeneste.FinnAsync(n.Token) is { } s ? (tjeneste, s, org) : null;
+}
+
+app.MapGet("/t/{nokkel}", async (string nokkel, HttpContext http) =>
+    Results.Content(await TilbudLenkeAsync(http, nokkel) is { } x
+        ? TilbudKundeSide.Lag(x.Org, x.Side, $"/t/{nokkel}", $"/t/{nokkel}/pdf", false)
+        : ElektroKundeSide.Melding("Full Kontroll", "Fant ikke tilbudet", "Lenken er ugyldig eller ikke lenger i bruk. Ta kontakt med den som sendte deg tilbudet."), "text/html; charset=utf-8"))
+    .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapGet("/t/{nokkel}/pdf", async (string nokkel, HttpContext http) =>
+    await TilbudLenkeAsync(http, nokkel) is { } x && await x.Tjeneste.PdfAsync(x.Side.Utsending) is { } pdf ? Results.File(pdf, "application/pdf") : Results.NotFound())
+    .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapPost("/t/{nokkel}/apnet", async (string nokkel, HttpContext http) =>
+{
+    // Teller ikke når en av våre egne ser på siden.
+    if (http.User.Identity?.IsAuthenticated != true && await TilbudLenkeAsync(http, nokkel) is { } x)
+    {
+        await x.Tjeneste.ApnetAsync(x.Side.Utsending.Token);
+    }
+    return ElektroSvar(null);
+}).AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapPost("/t/{nokkel}/melding", async (string nokkel, ElektroMeldingBody body, HttpContext http) =>
+    ElektroSvar(await TilbudLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.KundeMeldingAsync(x.Side.Utsending.Token, body.Tekst) : ElektroBorte))
+    .AllowAnonymous().RequireRateLimiting("login");
+
+app.MapPost("/t/{nokkel}/signer", async (string nokkel, TilbudSendService.Signering body, HttpContext http) =>
+    ElektroSvar(await TilbudLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.SignerAsync(x.Side.Utsending.Token, body, $"{http.Request.Scheme}://{http.Request.Host}") : ElektroBorte))
+    .AllowAnonymous().RequireRateLimiting("login");
+
+// Slik kunden ser tilbudet hvis det sendes nå.
+app.MapGet("/tilbud/{id:int}/kundeside", async (int id, HttpContext http, ApplicationDbContext db, ITenantContext tenant) =>
+{
+    if (await db.Tilbud.AsNoTracking().Include(t => t.Linjer).Include(t => t.KodeLinjer).Include(t => t.Kunde).Include(t => t.Prosjekt!.Kunde).AsSplitQuery().FirstOrDefaultAsync(t => t.Id == id) is not { } t)
+    {
+        return Results.NotFound();
+    }
+    _ = int.TryParse(http.User.FindFirst("BrukerId")?.Value, out var brukerId);
+    var b = await db.Brukere.AsNoTracking().FirstOrDefaultAsync(x => x.Id == brukerId);
+    http.Response.Headers.CacheControl = "no-store";
+    var u = new TilbudUtsending { Tittel = t.Tittel, KundeNavn = t.ForKunde?.Navn ?? "", Sum = TilbudBeregningHelper.BeregnTotaltUtenMva(t), GyldigTil = t.GyldigTil, SendtAvNavn = b?.Navn };
+    return Results.Content(TilbudKundeSide.Lag(tenant.Current, new TilbudSendService.Side(u, t.Nr, EndringsmeldingStatus.SendtTilKunde, b?.Epost), "", $"/tilbud/{id}/pdf", true), "text/html; charset=utf-8");
+}).RequireAuthorization();
+
 // «Be om demo» på nettsiden (wwwroot/nettside/be-om-demo.html): sendes som
 // e-post til eieren. Svar går rett til den som spurte. Feltet «nettsted» er
 // skjult for mennesker og fanger roboter.
@@ -3071,6 +3129,9 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
         }
     }
 
+    // Svar på et tilbud i Lås og beslag: adressen sier hvilket. Svaret legges i Forespørsler.
+    var lasNokkel = PortalItlock.Web.Services.ElektroEpost.FinnLasNokkel(ResendInboundParser.HentMottakere(body));
+
     // Hvilken organisasjon? Adressen den ble sendt til (navn@full-kontroll.no)
     // avgjør, uansett store og små bokstaver. E-post til full-kontroll.no som
     // ikke passer en aktiv organisasjon, leveres ikke til noen, så ingen ser
@@ -3091,7 +3152,7 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
             .Join(platformDb.Tenants.Where(t => t.Status == TenantStatus.Aktiv), i => i.TenantId, t => t.Id, (i, t) => t)
             .FirstOrDefaultAsync();
         // Tilbudet i Elektro er borte eller trukket tilbake: e-posten legges i Forespørsler hos samme organisasjon.
-        if (treff is null && ElektroService.LesNokkel(elektroNokkel) is { } nokkel)
+        if (treff is null && ElektroService.LesNokkel(elektroNokkel ?? lasNokkel) is { } nokkel)
         {
             treff = await platformDb.Tenants.FirstOrDefaultAsync(t => t.Id == nokkel.TenantId && t.Status == TenantStatus.Aktiv);
         }
@@ -3126,7 +3187,8 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
     var emne = tolket.Emne;
     string? videresendtAv = null;
     var videresender = PortalItlock.Web.Services.ForesporselInn.TolkAvsender(tolket.FraEpost);
-    var opprinnelig = PortalItlock.Web.Services.ForesporselInn.FinnOpprinneligAvsender(tolket.Emne, innhold, videresender?.Epost);
+    // Et svar til tilbudsadressen er fra kunden selv, selv om e-posten vår er sitert under.
+    var opprinnelig = lasNokkel is not null ? null : PortalItlock.Web.Services.ForesporselInn.FinnOpprinneligAvsender(tolket.Emne, innhold, videresender?.Epost);
     if (opprinnelig is not null)
     {
         videresendtAv = string.IsNullOrWhiteSpace(tolket.FraNavn) ? (videresender?.Epost ?? tolket.FraEpost) : tolket.FraNavn;
@@ -3146,6 +3208,12 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
         VideresendtAv = videresendtAv,
         KundeId = await PortalItlock.Web.Services.ForesporselInn.FinnKundeAsync(db, fraEpost)
     };
+    if (ElektroService.LesNokkel(lasNokkel) is { } svarPa)
+    {
+        foresporsel.FraEpost = videresender?.Epost ?? fraEpost;
+        foresporsel.FraNavn ??= videresender?.Navn;
+        await TilbudSendService.KnyttAsync(db, foresporsel, svarPa.Token);
+    }
     db.Foresporsler.Add(foresporsel);
 
     foreach (var v in vedlegg)

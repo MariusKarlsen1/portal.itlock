@@ -3530,6 +3530,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<int?>("TilbudId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("TilbudUtsendingId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("VideresendtAv")
                         .HasColumnType("TEXT");
 
@@ -9509,6 +9512,87 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("TilbudLinjer");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.TilbudUtsending", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Aktiv")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AntallApnet")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Avtrykk")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("GyldigTil")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KundeNavn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("PaEpost")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("PdfId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SendtAvBrukerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SendtAvNavn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("SendtDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Signatur")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SignertAv")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SignertDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SistApnet")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("Sum")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tekst")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TilEpost")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TilbudId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Tittel")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TilbudId");
+
+                    b.HasIndex("Token")
+                        .IsUnique();
+
+                    b.ToTable("TilbudUtsendinger");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.Tilvalg", b =>
                 {
                     b.Property<int>("Id")
@@ -12313,6 +12397,17 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Component");
 
                     b.Navigation("PlukketAvBruker");
+
+                    b.Navigation("Tilbud");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.TilbudUtsending", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Tilbud", "Tilbud")
+                        .WithMany()
+                        .HasForeignKey("TilbudId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("Tilbud");
                 });

@@ -224,7 +224,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
     /// Svaret er en feilmelding når e-posten ikke ble sendt.
     public async Task<string?> EpostAsync(int id, string tekst, string? avsender, string baseUrl, byte[]? pdf = null)
     {
-        if (await EpostUtAsync(id, tekst, baseUrl, pdf, false) is { } feil)
+        if (await EpostUtAsync(id, tekst, baseUrl, pdf, false, avsender) is { } feil)
         {
             return feil;
         }
@@ -232,7 +232,11 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         return null;
     }
 
-    private async Task<string?> EpostUtAsync(int id, string tekst, string baseUrl, byte[]? pdf, bool svar)
+    /// E-posten slik kunden får den. Brukes også til forhåndsvisningen.
+    public static string EpostHtml(Tenant org, ElektroTilbud t, string tekst, string url, bool svar) => TilbudSendService.EpostHtml(org, t.Nummer.ToString(), string.IsNullOrWhiteSpace(t.Navn) ? $"Tilbud {t.Nummer}" : t.Navn,
+        t.Status == ElektroStatus.Sendt ? t.GyldigTil : t.Status == ElektroStatus.Kladd ? NorskTid.Idag.AddDays(t.GyldigDager) : null, t.KontaktNavn, tekst, url, svar);
+
+    private async Task<string?> EpostUtAsync(int id, string tekst, string baseUrl, byte[]? pdf, bool svar, string? avsender)
     {
         await using var d = Ny();
         var t = await d.ElektroTilbud.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
@@ -244,25 +248,9 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         {
             return string.IsNullOrWhiteSpace(t.KundeEpost) ? "Kunden mangler e-postadresse." : $"«{t.KundeEpost}» er ikke en gyldig e-postadresse.";
         }
-        var firma = org.PortalVisningsnavn ?? org.Navn;
-        var navn = string.IsNullOrWhiteSpace(t.Navn) ? $"Tilbud {t.Nummer}" : t.Navn;
-        List<(string, string)> fakta = [("Tilbud", EpostMal.E($"{t.Nummer} · {navn}"))];
-        if (t.Status == ElektroStatus.Sendt && t.GyldigTil is { } g)
-        {
-            fakta.Add(("Gyldig til", $"{g:dd.MM.yyyy}"));
-        }
-        if (!string.IsNullOrWhiteSpace(t.KontaktNavn))
-        {
-            fakta.Add(("Kontakt", EpostMal.E(t.KontaktNavn)));
-        }
         try
         {
-            var ok = await epost.SendAsync(t.KundeEpost!.Trim(), $"{(svar ? "Re: " : "")}Tilbud {t.Nummer}{(string.IsNullOrWhiteSpace(t.Navn) ? "" : $": {t.Navn}")}", EpostMal.Lag(org, new EpostMal.Innhold
-            {
-                Farge = EpostMal.Bla, Merke = svar ? "Svar" : "Tilbud", Tittel = svar ? $"Svar fra {firma}" : navn, IntroHtml = EpostMal.E(tekst.Trim()).Replace("\n", "<br>"), Fakta = fakta,
-                KnappTekst = "Åpne tilbudet", KnappUrl = url, Tips = "Lurer du på noe? Svar på denne e-posten, så får vi svaret ditt.",
-                Grunn = $"Du får denne e-posten fordi {firma} har laget et tilbud til deg."
-            }), pdf is null ? null : [($"Tilbud {t.Nummer}.pdf", pdf)], ElektroEpost.SvarAdresse(org.Id, t.Token), org.Id);
+            var ok = await epost.SendAsync(t.KundeEpost!.Trim(), $"{(svar ? "Re: " : "")}Tilbud {t.Nummer}{(string.IsNullOrWhiteSpace(t.Navn) ? "" : $": {t.Navn}")}", EpostHtml(org, t, tekst, url, svar), pdf is null ? null : [($"Tilbud {t.Nummer}.pdf", pdf)], ElektroEpost.SvarAdresse(org.Id, t.Token), org.Id, avsender);
             return ok ? null : "E-posten ble ikke sendt. Prøv igjen, eller send lenken selv.";
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -443,7 +431,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         return null;
     }
 
-    private static bool ErSignatur(string? s)
+    internal static bool ErSignatur(string? s)
     {
         const string start = "data:image/png;base64,";
         if (s is null || s.Length > MaksSignatur || !s.StartsWith(start, StringComparison.Ordinal))
@@ -496,7 +484,7 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         {
             return null;
         }
-        var feil = await EpostUtAsync(tilbudId, tekst, baseUrl, null, true);
+        var feil = await EpostUtAsync(tilbudId, tekst, baseUrl, null, true, avsender);
         await LeggTilSvarAsync(tilbudId, tekst, avsender, feil is null);
         return feil;
     }

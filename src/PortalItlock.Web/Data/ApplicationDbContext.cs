@@ -129,6 +129,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<TilbudKodeLinje> TilbudKodeLinjer => Set<TilbudKodeLinje>();
     public DbSet<ArbeidsordreKodeLinje> ArbeidsordreKodeLinjer => Set<ArbeidsordreKodeLinje>();
     public DbSet<TilbudHendelse> TilbudHendelser => Set<TilbudHendelse>();
+    public DbSet<TilbudUtsending> TilbudUtsendinger => Set<TilbudUtsending>();
     public DbSet<TilbudLinje> TilbudLinjer => Set<TilbudLinje>();
     public DbSet<MonteringLinje> MonteringLinjer => Set<MonteringLinje>();
     public DbSet<ServiceMinuttLinje> ServiceMinuttLinjer => Set<ServiceMinuttLinje>();
@@ -1869,6 +1870,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             .WithMany()
             .HasForeignKey(h => h.UtfortAvBrukerId)
             .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<TilbudUtsending>().HasOne(u => u.Tilbud).WithMany().HasForeignKey(u => u.TilbudId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<TilbudUtsending>().HasIndex(u => u.Token).IsUnique();
 
         modelBuilder.Entity<TilbudHendelse>()
             .HasOne(h => h.Tilbud)

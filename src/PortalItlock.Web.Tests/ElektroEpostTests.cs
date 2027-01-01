@@ -14,7 +14,7 @@ public sealed class ElektroEpostTests : IDisposable
     {
         public bool Virker = true;
         public List<(string Til, string Emne, string Html, string? SvarTil, int Vedlegg, int? Org)> Sendt = [];
-        public override Task<bool> SendAsync(string til, string emne, string html, IEnumerable<(string Filnavn, byte[] Data)>? vedlegg = null, string? svarTil = null, int? fraOrganisasjonId = null)
+        public override Task<bool> SendAsync(string til, string emne, string html, IEnumerable<(string Filnavn, byte[] Data)>? vedlegg = null, string? svarTil = null, int? fraOrganisasjonId = null, string? fraPerson = null)
         {
             if (Virker)
             {

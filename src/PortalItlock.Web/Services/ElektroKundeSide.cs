@@ -21,6 +21,10 @@ public static class ElektroKundeSide
     public static string Melding(string org, string tittel, string tekst) =>
         Ramme(tittel, $"<main><header class=\"topp\"><h1>{E(org)}</h1></header><section class=\"inn\"><h2>{E(tittel)}</h2><p class=\"mut\">{E(tekst)}</p></section></main>", "");
 
+    internal static string Logo(Tenant? tenant, string navn) => tenant?.LogoData is { Length: > 0 and < 400_000 } l
+        ? $"<img class=\"logo\" alt=\"{E(navn)}\" src=\"data:{E(FilSikkerhet.TryggContentType(tenant.LogoContentType ?? "image/png"))};base64,{Convert.ToBase64String(l)}\">"
+        : "";
+
     public static object Meldinger(ElektroTilbud t) => t.Meldinger.Select(m => new { kunde = m.FraKunde, tekst = m.Tekst, tid = m.Tid.ToString("dd.MM.yyyy HH:mm") });
 
     public static string Side(Tenant? tenant, ElektroTilbud t, ElektroKundeTilbud v, string? svartid, string sti, bool forhandsvis)
@@ -34,9 +38,7 @@ public static class ElektroKundeSide
             signert = t.Status == ElektroStatus.Signert ? new { av = t.SignertAv, dato = t.SignertDato?.ToString("dd.MM.yyyy"), oppstart = t.Oppstart, valgte } : null,
             meldinger = Meldinger(t), svartid
         }, Json);
-        var logo = tenant?.LogoData is { Length: > 0 and < 400_000 } l
-            ? $"<img class=\"logo\" alt=\"{E(org.Navn)}\" src=\"data:{E(FilSikkerhet.TryggContentType(tenant.LogoContentType ?? "image/png"))};base64,{Convert.ToBase64String(l)}\">"
-            : "";
+        var logo = Logo(tenant, org.Navn);
         var kontakt = string.IsNullOrWhiteSpace(v.Kontakt) ? org.Navn : v.Kontakt;
         var epost = string.IsNullOrWhiteSpace(v.KontaktEpost) ? org.Epost : v.KontaktEpost;
         var html = $"""
@@ -62,9 +64,9 @@ public static class ElektroKundeSide
         return Ramme($"{v.Navn} – {org.Navn}", html, Skript);
     }
 
-    private static string Initialer(string navn) => string.Concat(navn.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(s => char.ToUpperInvariant(s[0])));
+    internal static string Initialer(string navn) => string.Concat(navn.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(s => char.ToUpperInvariant(s[0])));
 
-    private static string Ramme(string tittel, string innhold, string skript) => $$"""
+    internal static string Ramme(string tittel, string innhold, string skript) => $$"""
 <!doctype html>
 <html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <title>{{E(tittel)}}</title>

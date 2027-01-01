@@ -13,7 +13,7 @@ namespace PortalItlock.Web.Services;
 // og svar går dit organisasjonen har valgt.
 public class EmailService(HttpClient http, PlattformOppsettService oppsett, ITenantContext tenantContext, PlatformDbContext platformDb)
 {
-    public virtual async Task<bool> SendAsync(string til, string emne, string html, IEnumerable<(string Filnavn, byte[] Data)>? vedlegg = null, string? svarTil = null, int? fraOrganisasjonId = null)
+    public virtual async Task<bool> SendAsync(string til, string emne, string html, IEnumerable<(string Filnavn, byte[] Data)>? vedlegg = null, string? svarTil = null, int? fraOrganisasjonId = null, string? fraPerson = null)
     {
         var apiKey = await oppsett.ResendNokkelAsync();
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(til))
@@ -21,7 +21,7 @@ public class EmailService(HttpClient http, PlattformOppsettService oppsett, ITen
             return false;
         }
 
-        var (fraAdresse, svar) = await AvsenderAsync(fraOrganisasjonId);
+        var (fraAdresse, svar) = await AvsenderAsync(fraOrganisasjonId, fraPerson);
 
         var payload = new Dictionary<string, object?>
         {
@@ -59,8 +59,9 @@ public class EmailService(HttpClient http, PlattformOppsettService oppsett, ITen
         return response.IsSuccessStatusCode;
     }
 
-    // Avsender og svaradresse for organisasjonen, eller standardavsenderen.
-    public async Task<(string Fra, string? SvarTil)> AvsenderAsync(int? organisasjonId = null)
+    // Avsender og svaradresse for organisasjonen, eller standardavsenderen. Med person vises
+    // navnet foran firmaet («Kari Nes, Firma AS»). Adressen er alltid organisasjonens.
+    public async Task<(string Fra, string? SvarTil)> AvsenderAsync(int? organisasjonId = null, string? person = null)
     {
         var standard = await oppsett.StandardAvsenderAsync();
         var tenantId = organisasjonId ?? tenantContext.Current?.Id;
@@ -76,7 +77,8 @@ public class EmailService(HttpClient http, PlattformOppsettService oppsett, ITen
         }
 
         var adresse = OrganisasjonOppsett.Adresse(org.EpostNavn);
-        var navn = (org.AvsenderNavn ?? "").Replace("\"", "").Replace("<", "").Replace(">", "").Trim();
+        var navn = new string(string.Join(", ", new[] { person, org.AvsenderNavn }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!.Trim()))
+            .Where(c => c is not ('"' or '<' or '>' or '\\') && !char.IsControl(c)).ToArray());
         var fra = navn.Length > 0 ? $"\"{navn}\" <{adresse}>" : adresse;
         var svar = org.SvarTilPortal ? adresse : org.SvarTilEpost;
         return (fra, svar);

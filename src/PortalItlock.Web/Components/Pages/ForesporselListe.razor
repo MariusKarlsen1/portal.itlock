@@ -9,6 +9,7 @@
 @inject ApplicationDbContext Db
 @inject NavigationManager Nav
 @inject EmailService Epost
+@inject TilbudSendService TilbudSender
 @inject ResendReceivingClient ResendKlient
 @inject IJSRuntime JS
 
@@ -274,7 +275,7 @@
                                     }
                                     @if (_valgt.TilbudId is int tbId)
                                     {
-                                        <a href="@($"/tilbud/{tbId}")"><Icon Name="file-text" />Tilbud laget fra forespørselen</a>
+                                        <a href="@($"/tilbud/{tbId}")"><Icon Name="file-text" />@(_valgt.TilbudUtsendingId is null ? "Tilbud laget fra forespørselen" : "Gjelder tilbudet vi sendte")</a>
                                     }
                                 </div>
                             }
@@ -397,9 +398,11 @@
                                     <div class="ol-svar">
                                         <div class="ol-svar-til">Til: <b>@(string.IsNullOrWhiteSpace(_valgt.FraNavn) ? _valgt.FraEpost : _valgt.FraNavn)</b> &lt;@_valgt.FraEpost&gt; · SV: @_valgt.Emne</div>
                                         <textarea rows="5" @bind="_svarTekst" @bind:event="oninput" placeholder="Skriv svaret ditt …"></textarea>
+                                        @if (_svarFeil is not null) { <p class="fp-svar-feil" role="alert">@_svarFeil</p> }
+                                        <p class="ol-svar-til">@(_valgt.TilbudUtsendingId is null ? "Svaret lagres på saken. Det sendes ikke på e-post." : "Svaret sendes til kunden på e-post, med lenke til tilbudet.")</p>
                                         <div class="ol-svar-bar">
                                             <button type="button" class="fp-knapp" @onclick="@(() => _visSvarBoks = false)">Forkast</button>
-                                            <button type="button" class="fp-knapp fp-knapp-primaer" @onclick="SendSvar" disabled="@string.IsNullOrWhiteSpace(_svarTekst)"><Icon Name="send" />Send</button>
+                                            <button type="button" class="fp-knapp fp-knapp-primaer" @onclick="SendSvar" disabled="@(_svarer || string.IsNullOrWhiteSpace(_svarTekst))"><Icon Name="send" />@(_valgt.TilbudUtsendingId is null ? "Lagre svaret" : _svarer ? "Sender …" : "Send")</button>
                                         </div>
                                     </div>
                                 }
@@ -411,7 +414,7 @@
                                 }
                                 @if (_svarSendtOk is bool ok)
                                 {
-                                    <p class="@(ok ? "fp-svar-ok" : "fp-svar-feil")">@(ok ? "Svar sendt." : "Svar lagret, men e-post kunne ikke sendes.")</p>
+                                    <p class="fp-svar-ok">@(ok ? "Svaret er sendt på e-post." : "Svaret er lagret på saken.")</p>
                                 }
                             }
                             else if (_aktivFane == "vedlegg")
@@ -675,6 +678,8 @@
     private bool _visSvarBoks;
     private string _svarTekst = "";
     private bool? _svarSendtOk;
+    private string? _svarFeil;
+    private bool _svarer;
     private string _nyttNotat = "";
 
     private string _sok = "";
@@ -1104,6 +1109,8 @@
         _visMeny = false;
         _visRaadata = false;
         _svarSendtOk = null;
+        _svarFeil = null;
+        _svarTekst = "";
 
         if (!f.Lest)
         {
@@ -1262,13 +1269,30 @@
 
     private async Task SendSvar()
     {
-        if (_valgt is null || string.IsNullOrWhiteSpace(_svarTekst))
+        if (_valgt is null || _svarer || string.IsNullOrWhiteSpace(_svarTekst))
         {
             return;
         }
 
-        // Svar sendes aldri på e-post til kunden - de registreres bare på saken.
-        Logg($"Svar registrert (sendes ikke på e-post): {_svarTekst.Trim()}");
+        // Gjelder saken et tilbud vi har sendt, går svaret til kunden på e-post. Ellers lagres det bare på saken.
+        var paEpost = _valgt.TilbudUtsendingId is not null;
+        if (paEpost)
+        {
+            _svarer = true;
+            try
+            {
+                _svarFeil = await TilbudSender.SvarAsync(_valgt, _svarTekst, Nav.BaseUri, _naverendeBruker?.Navn);
+            }
+            finally
+            {
+                _svarer = false;
+            }
+            if (_svarFeil is not null)
+            {
+                return;
+            }
+        }
+        Logg($"{(paEpost ? "Svar sendt på e-post" : "Svar registrert (sendes ikke på e-post)")}: {_svarTekst.Trim()}");
         if (_valgt.Status == ForesporselStatus.Ny)
         {
             _valgt.Status = ForesporselStatus.UnderBehandling;
@@ -1276,7 +1300,7 @@
         }
 
         await Db.SaveChangesAsync();
-        _svarSendtOk = true;
+        _svarSendtOk = paEpost;
         _svarTekst = "";
         _visSvarBoks = false;
         await LastDataAsync();

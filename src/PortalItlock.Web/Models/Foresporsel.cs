@@ -42,6 +42,8 @@ public class Foresporsel
     // Arbeidsordre eller tilbud som er laget fra forespørselen.
     public int? ArbeidsordreId { get; set; }
     public int? TilbudId { get; set; }
+    /// Svar eller spørsmål fra kunden om et tilbud vi har sendt (TilbudId). Svarene våre går da på e-post.
+    public int? TilbudUtsendingId { get; set; }
 
     public List<ForesporselMedia> Media { get; set; } = [];
     public List<ForesporselNotat> Notater { get; set; } = [];

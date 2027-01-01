@@ -1,0 +1,120 @@
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@using Microsoft.EntityFrameworkCore
+@inject TilbudSendService Sender
+@inject TilbudPdfService Pdf
+@inject EmailService Epost
+@inject ApplicationDbContext Db
+@inject ITenantContext TenantCtx
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@* «Send tilbud» i Lås og beslag: skriv teksten til venstre, se e-posten slik kunden får den til høyre. *@
+<div class="stv-bak" @onclick="Lukk"></div>
+<div class="stv" role="dialog" aria-modal="true" aria-label="Send tilbud" @onkeydown="@(e => e.Key == "Escape" ? Lukk.InvokeAsync() : Task.CompletedTask)">
+    <header><div><b>@(_lenke is null ? "Send tilbud" : "Lenken er klar")</b><small>@Tilbud.Nr · @Tilbud.Tittel · @ElektroService.Kr(Sum) eks. mva</small></div><button type="button" class="stv-x" aria-label="Lukk" @onclick="Lukk"><Icon Name="x" /></button></header>
+    @if (_lenke is not null)
+    {
+        <div class="stv-lenke">
+            <p>Tilbudet står nå som sendt. Send lenken til kunden selv, for eksempel på SMS. Kunden kan lese og godta tilbudet der.</p>
+            <label>Lenke<input readonly value="@_lenke" /></label>
+            <button type="button" class="stv-kn" @onclick="Kopier"><Icon Name="copy" />@(_kopiert ? "Kopiert" : "Kopier lenken")</button>
+        </div>
+        <footer><button type="button" class="stv-kn p" @onclick="Lukk">Ferdig</button></footer>
+    }
+    else
+    {
+        <div class="stv-to">
+            <div class="stv-v">
+                @if (_fra is not null) { <p class="stv-fra">Fra <b>@_fra</b></p> }
+                <label>Til<input type="email" @bind="_til" @bind:event="oninput" placeholder="kunde@firma.no" autocomplete="off" /></label>
+                <label>Tekst til kunden<textarea rows="10" maxlength="@TilbudSendService.MaksTekst" @bind="_tekst" @bind:event="oninput"></textarea></label>
+                <label>Gyldig til<input type="date" @bind="_gyldig" /></label>
+                <label class="stv-valg"><input type="checkbox" @bind="_medPdf" /><span>Legg ved tilbudet som PDF<small>Leser kunden bare PDF-en, vises tilbudet som ikke åpnet</small></span></label>
+                @if (Sum <= 0) { <p class="stv-tips gul"><Icon Name="alert-triangle" />Summen på tilbudet er 0 kr. Sjekk prisene før du sender.</p> }
+                <p class="stv-tips"><Icon Name="mail" />Svarer kunden på e-posten, kommer svaret i Forespørsler. Signerer kunden, blir tilbudet godkjent av seg selv.</p>
+            </div>
+            <div class="stv-h"><span class="stv-t">Slik ser e-posten ut</span><EpostForhandsvisning Html="@Html" /></div>
+        </div>
+        @if (_feil is not null) { <p class="stv-feil" role="alert">@_feil</p> }
+        <footer>
+            <a class="stv-kn" href="@($"/tilbud/{Tilbud.Id}/kundeside")" target="_blank" rel="noopener"><Icon Name="eye" />Se kundens side</a>
+            <button type="button" class="stv-kn" disabled="@_opptatt" @onclick="@(() => Send(false))"><Icon Name="link" />Bare lag lenke</button>
+            <button type="button" class="stv-kn p" disabled="@_opptatt" @onclick="@(() => Send(true))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send tilbud")</button>
+        </footer>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Tilbud Tilbud { get; set; } = null!;
+    [Parameter] public decimal Sum { get; set; }
+    [Parameter] public int? BrukerId { get; set; }
+    /// Lagrer det som ikke er lagret, før PDF-en lages.
+    [Parameter] public EventCallback LagreForst { get; set; }
+    /// Tilbudet er sendt. Verdien er beskjeden som vises, null når bare lenken er laget.
+    [Parameter] public EventCallback<string?> Sendt { get; set; }
+    [Parameter] public EventCallback Lukk { get; set; }
+
+    private string? _til, _feil, _lenke, _navn, _fra;
+    private string _tekst = "";
+    private DateTime? _gyldig;
+    private bool _medPdf, _opptatt, _kopiert;
+
+    private string Html => TenantCtx.Current is { } org
+        ? TilbudSendService.EpostHtml(org, Tilbud.Nr, Tilbud.Tittel, _gyldig, _navn, _tekst, Nav.BaseUri, false) : "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _navn = await Db.Brukere.AsNoTracking().Where(b => b.Id == BrukerId).Select(b => b.Navn).FirstOrDefaultAsync();
+        _fra = (await Epost.AvsenderAsync(person: _navn)).Fra.Replace("\"", "");
+        _til = string.IsNullOrWhiteSpace(Tilbud.KontaktpersonEpost) ? Tilbud.ForKunde?.Epost : Tilbud.KontaktpersonEpost;
+        _gyldig = Tilbud.GyldigTil ?? NorskTid.Idag.AddDays(30);
+        var fornavn = Tilbud.KontaktpersonNavn?.Trim().Split(' ')[0];
+        _tekst = $"Hei{(string.IsNullOrEmpty(fornavn) ? "" : " " + fornavn)},\n\nHer er tilbudet fra oss. Trykk på knappen for å lese det, og godta det der hvis alt ser bra ut.\n\nTa kontakt hvis du lurer på noe.\n\nMed vennlig hilsen\n{_navn ?? TenantCtx.Current?.Navn}";
+    }
+
+    private async Task Send(bool epost)
+    {
+        if (_opptatt)
+        {
+            return;
+        }
+        (_opptatt, _feil) = (true, null);
+        try
+        {
+            if (epost && !ElektroEpost.Gyldig(_til))
+            {
+                _feil = string.IsNullOrWhiteSpace(_til) ? "Fyll inn e-postadressen til kunden." : $"«{_til}» er ikke en gyldig e-postadresse.";
+                return;
+            }
+            Tilbud.GyldigTil = _gyldig;
+            if (string.IsNullOrWhiteSpace(Tilbud.KontaktpersonEpost) && epost)
+            {
+                Tilbud.KontaktpersonEpost = _til!.Trim();
+            }
+            await LagreForst.InvokeAsync();
+            if (await Pdf.GenerateAsync(Tilbud.Id) is not { } pdf)
+            {
+                _feil = "PDF-en kunne ikke lages. Prøv igjen.";
+                return;
+            }
+            _feil = await Sender.SendAsync(Tilbud.Id, new(_til, _tekst, _gyldig, Sum, _medPdf, BrukerId, _navn), pdf, epost, Nav.BaseUri);
+            if (_feil is not null)
+            {
+                return;
+            }
+            if (!epost && await Sender.SisteAsync(Tilbud.Id) is { } u && TenantCtx.Current is { } org)
+            {
+                _lenke = Nav.BaseUri.TrimEnd('/') + TilbudSendService.Sti(org.Id, u.Token);
+            }
+            await Sendt.InvokeAsync(epost ? $"Sendt til {_til!.Trim()}." : null);
+        }
+        finally
+        {
+            _opptatt = false;
+        }
+    }
+
+    private async Task Kopier() => _kopiert = await JS.InvokeAsync<bool>("kopierTekst", _lenke);
+}
