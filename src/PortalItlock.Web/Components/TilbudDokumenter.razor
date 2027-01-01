@@ -83,7 +83,7 @@
 <PdfPreviewModal Url="@_visUrl" Tittel="@_visTittel" OnClose="@(() => _visUrl = null)" />
 
 @code {
-    private enum Type { Lagret, Sendt, Ordre }
+    private enum Type { Lagret, Sendt, SendtFor, Ordre }
     private sealed record Dok(LagretPdf Pdf, Type Type, string Navn, string? Sum, bool Nyeste);
 
     [Parameter, EditorRequired] public string Nr { get; set; } = "";
@@ -92,6 +92,8 @@
     [Parameter] public List<LagretPdf> Sendte { get; set; } = [];
     [Parameter] public List<LagretPdf> Ordrebekreftelser { get; set; } = [];
     [Parameter] public TilbudUtsending? Utsending { get; set; }
+    /// Utsendinger som er erstattet av en nyere. PDF-ene deres ligger i Sendte.
+    [Parameter] public List<TilbudUtsending> Tidligere { get; set; } = [];
     [Parameter] public EventCallback LagNy { get; set; }
     [Parameter] public EventCallback<LagretPdf> OnSlett { get; set; }
 
@@ -109,7 +111,7 @@
     protected override void OnParametersSet()
     {
         var eldste = Lagrede.OrderBy(p => p.OpprettetDato).ToList();
-        var alle = Sendte.Select(p => new Dok(p, Type.Sendt, $"Tilbud {Nr}", Utsending is { Sum: > 0 } u ? Kr(u.Sum) : null, true))
+        var alle = Sendte.Select(SendtDok)
             .Concat(eldste.Select((p, n) => new Dok(p, Type.Lagret, $"Tilbud {Nr}, versjon {n + 1}", SumFor(p), n == eldste.Count - 1)))
             .Concat(Ordrebekreftelser.Select((p, n) => new Dok(p, Type.Ordre, p.Navn.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? p.Navn[..^4] : p.Navn, null, n == 0)))
             .OrderByDescending(d => d.Pdf.OpprettetDato).ToList();
@@ -121,6 +123,13 @@
         {
             _par = null;
         }
+    }
+
+    private Dok SendtDok(LagretPdf p)
+    {
+        var na = Utsending is null || Utsending.PdfId == p.Id;
+        var u = na ? Utsending : Tidligere.FirstOrDefault(x => x.PdfId == p.Id);
+        return new Dok(p, na ? Type.Sendt : Type.SendtFor, $"Tilbud {Nr}", u is { Sum: > 0 } ? Kr(u.Sum) : null, na);
     }
 
     private static string Kr(decimal v) => $"{v.ToString("N0", Kultur)} kr";
@@ -150,6 +159,7 @@
         {
             Type.Ordre => ("gronn", d.Nyeste ? "Ordrebekreftelse" : "Tidligere"),
             Type.Lagret => ("", "Bare lagret"),
+            Type.SendtFor => ("", "Sendt tidligere"),
             _ when Utsending?.SignertDato is not null => ("gronn", "Signert av kunden"),
             _ when Status == EndringsmeldingStatus.Godkjent => ("gronn", "Godkjent"),
             _ when Status == EndringsmeldingStatus.Avslatt => ("", "Avslått"),

@@ -69,13 +69,8 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
             return IkkeSendt;
         }
 
-        // Gamle lenker stenges, og PDF-ene deres slettes så de ikke tar plass.
-        var gamle = await db.TilbudUtsendinger.AsNoTracking().Where(x => x.TilbudId == tilbudId && x.Id != ny.Id && x.Aktiv && x.SignertDato == null).Select(x => new { x.Id, x.PdfId }).ToListAsync();
-        foreach (var x in gamle)
-        {
-            await db.TilbudUtsendinger.Where(y => y.Id == x.Id).ExecuteUpdateAsync(s => s.SetProperty(y => y.Aktiv, false));
-            await lagretPdf.SlettAsync(x.PdfId);
-        }
+        // Gamle lenker stenges. PDF-ene beholdes, så dere ser hva kunden har fått før.
+        await db.TilbudUtsendinger.Where(x => x.TilbudId == tilbudId && x.Id != ny.Id && x.Aktiv && x.SignertDato == null).ExecuteUpdateAsync(s => s.SetProperty(x => x.Aktiv, false));
         return null;
     }
 
@@ -156,8 +151,9 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         return new Side(u, t.Nr, t.Status, epostAdresse);
     }
 
+    /// En erstattet lenke gir ikke ut det gamle tilbudet.
     public async Task<byte[]?> PdfAsync(TilbudUtsending u) =>
-        await db.LagredePdfer.AsNoTracking().Where(p => p.Id == u.PdfId && p.EntityType == PdfType).Select(p => p.Data).FirstOrDefaultAsync();
+        !u.Aktiv ? null : await db.LagredePdfer.AsNoTracking().Where(p => p.Id == u.PdfId && p.EntityType == PdfType).Select(p => p.Data).FirstOrDefaultAsync();
 
     public async Task ApnetAsync(string token)
     {

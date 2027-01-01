@@ -89,6 +89,19 @@ public sealed class LasTilbudSendTests : IDisposable
     }
 
     [Fact]
+    public async Task Tidligere_sendte_pdf_er_beholdes_men_gammel_lenke_gir_dem_ikke_ut()
+    {
+        var t = await Nytt();
+        var forste = await Sendt(t);
+        var andre = await Sendt(t);
+        Assert.Equal(2, await _db.LagredePdfer.CountAsync(p => p.EntityType == TilbudSendService.PdfType && p.EntityId == t.Id));
+        var gammel = (await _s.FinnAsync(forste.Token))!.Utsending;
+        Assert.False(gammel.Aktiv);
+        Assert.Null(await _s.PdfAsync((await _s.FinnAsync(gammel.Token))!.Utsending));
+        Assert.NotNull(await _s.PdfAsync(andre));
+    }
+
+    [Fact]
     public async Task Feil_ved_sending_etterlater_ingenting_og_den_gamle_lenken_virker()
     {
         var t = await Nytt();
@@ -108,7 +121,7 @@ public sealed class LasTilbudSendTests : IDisposable
         var gammel = await Sendt(t);
         var ny = await Sendt(t);
         Assert.NotNull(await _s.SignerAsync(gammel.Token, new("Kari Kunde", Sig), Url));
-        Assert.Null(await _s.PdfAsync(gammel));
+        Assert.Null(await _s.PdfAsync((await _s.FinnAsync(gammel.Token))!.Utsending));
         Assert.Null(await _s.SignerAsync(ny.Token, new("Kari Kunde", Sig), Url));
     }
 
