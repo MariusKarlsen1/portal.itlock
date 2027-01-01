@@ -1089,7 +1089,7 @@ app.MapPost("/account/glemt-passord", async (HttpContext http, TenantOppslagServ
                 $"<p>Du (eller noen andre) har bedt om å sette eller tilbakestille passordet for kontoen din i Full Kontroll hos {System.Net.WebUtility.HtmlEncode(tenant.PortalVisningsnavn ?? tenant.Navn)}.</p>" +
                 $"<p><a href=\"{lenke}\">Trykk her for å velge nytt passord</a></p>" +
                 "<p>Lenken er gyldig i 1 time. Har du ikke bedt om dette, kan du se bort fra denne e-posten.</p>";
-            await epost.SendAsync(bruker.Epost, "Sett nytt passord – Full Kontroll", html, fraOrganisasjonId: tenant.Id);
+            await epost.SendAlltidAsync(bruker.Epost, "Sett nytt passord – Full Kontroll", html, fraOrganisasjonId: tenant.Id);
         }
     }
 
@@ -1348,7 +1348,7 @@ app.MapPost("/plattform/konto/glemt-passord", async (HttpContext http, PlatformD
             "<p>Du (eller noen andre) har bedt om å sette eller tilbakestille passordet for plattform-kontoen din.</p>" +
             $"<p><a href=\"{lenke}\">Trykk her for å velge nytt passord</a></p>" +
             "<p>Lenken er gyldig i 1 time. Har du ikke bedt om dette, kan du se bort fra denne e-posten.</p>";
-        await epost.SendAsync(bruker.Epost, "Sett/tilbakestill plattform-passord - itlock", html);
+        await epost.SendAlltidAsync(bruker.Epost, "Sett/tilbakestill plattform-passord - itlock", html);
     }
 
     return Results.Redirect($"/{redirectTil}?sendt=1");
@@ -2300,7 +2300,7 @@ app.MapPost("/nettside/be-om-demo", async (DemoForesporselBody body, EmailServic
   <p style="color:#6B7488;font-size:13px">Sendt fra «Be om demo» på full-kontroll.no. Svar på denne e-posten for å svare {E(navn)}.</p>
 </div>
 """;
-    var sendt = await epost.SendAsync("marius@itlock.no", $"Demo av Full Kontroll – {bedrift}", html, svarTil: fra);
+    var sendt = await epost.SendAlltidAsync("marius@itlock.no", $"Demo av Full Kontroll – {bedrift}", html, svarTil: fra);
     return Results.Json(sendt
         ? new { ok = true, melding = (string?)null }
         : new { ok = false, melding = (string?)"Kunne ikke sende akkurat nå. Send en e-post til marius@itlock.no, så tar vi kontakt." });

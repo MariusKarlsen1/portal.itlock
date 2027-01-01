@@ -66,7 +66,7 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         {
             await db.TilbudUtsendinger.Where(x => x.Id == ny.Id).ExecuteDeleteAsync();
             await lagretPdf.SlettAsync(lagret.Id);
-            return IkkeSendt;
+            return epost.Feil(IkkeSendt);
         }
 
         // Gamle lenker stenges. PDF-ene beholdes, så dere ser hva kunden har fått før.

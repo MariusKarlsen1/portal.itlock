@@ -772,6 +772,9 @@ namespace PortalItlock.Web.Migrations.Platform
                     b.Property<string>("AvsenderNavn")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("EpostAv")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("EpostNavn")
                         .HasColumnType("TEXT");
 

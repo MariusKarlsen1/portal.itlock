@@ -22,6 +22,10 @@ public class TenantInnstillinger
     public bool SvarTilPortal { get; set; } = true;
     public string? SvarTilEpost { get; set; }
 
+    // Skrudd av i adminportalen, f.eks. i en testperiode: portalen sender ingen
+    // e-post for organisasjonen, bortsett fra lenken når noen har glemt passordet.
+    public bool EpostAv { get; set; }
+
     // Økonomisystemet organisasjonen fakturerer i (Plattform → organisasjon →
     // Økonomisystem). Null = som før: Tripletex hvis nøkkel er lagt inn, ellers
     // ingen. «Ingen» betyr at fakturaen lages for hånd i eget system, og

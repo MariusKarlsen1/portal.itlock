@@ -13,8 +13,39 @@ namespace PortalItlock.Web.Services;
 // og svar går dit organisasjonen har valgt.
 public class EmailService(HttpClient http, PlattformOppsettService oppsett, ITenantContext tenantContext, PlatformDbContext platformDb)
 {
+    /// Sist SendAsync ga false fordi e-post er skrudd av for organisasjonen.
+    public bool Stoppet { get; protected set; }
+
+    public const string AvTekst = "E-post er skrudd av for organisasjonen, så ingenting ble sendt.";
+
+    /// Teksten brukeren skal se når SendAsync ga false.
+    public string Feil(string ellers) => Stoppet ? AvTekst : ellers;
+
+    /// Nytt passord, demo-forespørsler og test fra adminportalen går også når e-post er skrudd av.
+    public async Task<bool> SendAlltidAsync(string til, string emne, string html, string? svarTil = null, int? fraOrganisasjonId = null)
+    {
+        _alltid = true;
+        try
+        {
+            return await SendAsync(til, emne, html, svarTil: svarTil, fraOrganisasjonId: fraOrganisasjonId);
+        }
+        finally
+        {
+            _alltid = false;
+        }
+    }
+
+    private bool _alltid;
+
     public virtual async Task<bool> SendAsync(string til, string emne, string html, IEnumerable<(string Filnavn, byte[] Data)>? vedlegg = null, string? svarTil = null, int? fraOrganisasjonId = null, string? fraPerson = null)
     {
+        var orgId = fraOrganisasjonId ?? tenantContext.Current?.Id;
+        Stoppet = !_alltid && orgId is not null && await platformDb.TenantInnstillinger.AsNoTracking().AnyAsync(i => i.TenantId == orgId && i.EpostAv);
+        if (Stoppet)
+        {
+            return false;
+        }
+
         var apiKey = await oppsett.ResendNokkelAsync();
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(til))
         {

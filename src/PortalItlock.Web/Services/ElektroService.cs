@@ -249,7 +249,7 @@ public partial class ElektroService(ApplicationDbContext db, EmailService epost,
         try
         {
             var ok = await epost.SendAsync(t.KundeEpost!.Trim(), $"{(svar ? "Re: " : "")}Tilbud {t.Nummer}{(string.IsNullOrWhiteSpace(t.Navn) ? "" : $": {t.Navn}")}", EpostHtml(org, t, tekst, url, svar), pdf is null ? null : [($"Tilbud {t.Nummer}.pdf", pdf)], ElektroEpost.SvarAdresse(org.Id, t.Token), org.Id, avsender);
-            return ok ? null : "E-posten ble ikke sendt. Prøv igjen, eller send lenken selv.";
+            return ok ? null : epost.Feil("E-posten ble ikke sendt. Prøv igjen, eller send lenken selv.");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {

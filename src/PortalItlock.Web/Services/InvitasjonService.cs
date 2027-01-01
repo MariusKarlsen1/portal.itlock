@@ -54,6 +54,6 @@ public class InvitasjonService(EmailService epost, PlattformOppsettService oppse
         });
 
         var sendt = await epost.SendAsync(bruker.Epost, $"Du er invitert til {firmanavn} i Full Kontroll", html, fraOrganisasjonId: tenant.Id);
-        return sendt ? null : "E-posten ble ikke sendt. Sjekk Resend-nøkkelen under Innstillinger.";
+        return sendt ? null : epost.Feil("E-posten ble ikke sendt. Sjekk Resend-nøkkelen under Innstillinger.");
     }
 }

@@ -70,6 +70,10 @@ else
                     <div class="pod-navn-rad">
                         <h1 class="pod-h1">@_tenant.Navn</h1>
                         <span class="pod-badge pod-badge-@StatusKlasse(_tenant.Status)"><span class="pod-dot"></span>@_tenant.Status.Visningsnavn()</span>
+                        @if (_innstillinger?.EpostAv == true)
+                        {
+                            <span class="pod-chip pod-chip-gul">E-post er av</span>
+                        }
                     </div>
                     <div class="pod-meta-rad">
                         @if (!string.IsNullOrWhiteSpace(_tenant.Subdomene))
@@ -107,6 +111,12 @@ else
             @if (!string.IsNullOrWhiteSpace(_tenant.Kundeansvarlig))
             {
                 <span>Kontakt <b>@_tenant.Kundeansvarlig</b></span>
+            }
+            @if (_innstillinger is { } epInn)
+            {
+                <span class="pod-epost-bryter" title="Når den er av, sender portalen ingen e-post for organisasjonen. Bare lenken for glemt passord går ut.">Send e-post <b>@(epInn.EpostAv ? "Av" : "På")</b>
+                    <button type="button" class="pod-modul-bryter" role="switch" aria-checked="@(epInn.EpostAv ? "false" : "true")" aria-label="Send e-post for organisasjonen" @onclick="VekslEpost"></button>
+                </span>
             }
         </div>
 
@@ -2145,9 +2155,9 @@ else
         {
             var punkter = string.Concat(mangler.Select(m => $"<li>{System.Net.WebUtility.HtmlEncode(m)}</li>"));
             var html = $"<p>Hei!</p><p>For å gjøre ferdig oppsettet av Full Kontroll for {System.Net.WebUtility.HtmlEncode(_tenant.Navn)} trenger vi dette fra dere:</p><ul>{punkter}</ul><p>Svar gjerne på denne e-posten.</p>";
-            var ok = await Epost.SendAsync(_tenant.Epost, $"Oppsett av Full Kontroll for {_tenant.Navn}", html);
+            var ok = _innstillinger?.EpostAv != true && await Epost.SendAlltidAsync(_tenant.Epost, $"Oppsett av Full Kontroll for {_tenant.Navn}", html);
             _listeFeil = !ok;
-            _listeMelding = ok ? $"Listen med {mangler.Count} punkter er sendt til {_tenant.Epost}." : "Kunne ikke sende. Sjekk e-postoppsettet under Innstillinger.";
+            _listeMelding = ok ? $"Listen med {mangler.Count} punkter er sendt til {_tenant.Epost}." : _innstillinger?.EpostAv == true ? EmailService.AvTekst : "Kunne ikke sende. Sjekk e-postoppsettet under Innstillinger.";
             if (ok)
             {
                 await AbonnementSvc.LoggAsync(_tenant.Id, $"Liste over det som mangler sendt til {_tenant.Epost}", "mail", _plattformBruker);
@@ -2886,6 +2896,22 @@ else
     }
 
     // ---------- E-post og varsler ----------
+    private async Task VekslEpost()
+    {
+        if (_innstillinger is null || _tenant is null)
+        {
+            return;
+        }
+
+        // Bare dette feltet lagres, så halvferdige endringer i andre skjema på siden ikke blir med.
+        var av = !_innstillinger.EpostAv;
+        await PlatformDb.TenantInnstillinger.Where(i => i.TenantId == _tenant.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.EpostAv, av));
+        var felt = PlatformDb.Entry(_innstillinger).Property(i => i.EpostAv);
+        felt.CurrentValue = av;
+        felt.OriginalValue = av;
+        await AbonnementSvc.LoggAsync(_tenant.Id, av ? "E-post skrudd av" : "E-post skrudd på", "mail", _plattformBruker);
+    }
+
     private async Task LagreEpost()
     {
         _epostFeil = null;

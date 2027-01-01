@@ -214,7 +214,7 @@ public class InnkjopService(ApplicationDbContext db, LagerService lager, Reserva
             [($"Innkjopsordre-{ordre.Visningsnummer}.pdf", fil)], svarTil);
         if (!ok)
         {
-            return (false, "E-posten kunne ikke sendes. Last ned PDF-en og send den selv, og trykk «Marker som bestilt».");
+            return (false, epost.Feil("E-posten kunne ikke sendes.") + " Last ned PDF-en og send den selv, og trykk «Marker som bestilt».");
         }
 
         MarkerSendt(ordre, til.Trim());

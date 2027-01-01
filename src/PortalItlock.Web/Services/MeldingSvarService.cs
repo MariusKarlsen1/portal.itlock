@@ -53,7 +53,7 @@ public partial class MeldingSvarService(ApplicationDbContext db, EmailService ep
         }
         if (harEpost && !await EpostAsync(org, f, tekst, baseUrl, avsender, filer))
         {
-            return "E-posten ble ikke sendt. Prøv igjen.";
+            return epost.Feil("E-posten ble ikke sendt. Prøv igjen.");
         }
 
         var notat = new ForesporselNotat
