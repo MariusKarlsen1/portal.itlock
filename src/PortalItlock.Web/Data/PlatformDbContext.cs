@@ -30,6 +30,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     public DbSet<PlattformInnstillinger> PlattformInnstillinger => Set<PlattformInnstillinger>();
     public DbSet<PrisPakke> PrisPakker => Set<PrisPakke>();
     public DbSet<PakkePris> PakkePriser => Set<PakkePris>();
+    public DbSet<TenantAi> TenantAi => Set<TenantAi>();
+    public DbSet<AiForbruk> AiForbruk => Set<AiForbruk>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -44,6 +46,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
         modelBuilder.Entity<TenantAvtalepris>().HasIndex(a => new { a.TenantId, a.Nokkel }).IsUnique();
         modelBuilder.Entity<TenantAbonnement>().HasIndex(a => a.TenantId).IsUnique();
         modelBuilder.Entity<TenantAntallEndring>().HasIndex(e => e.TenantId);
+        modelBuilder.Entity<TenantAi>().HasIndex(a => a.TenantId).IsUnique();
+        modelBuilder.Entity<AiForbruk>().HasIndex(f => new { f.TenantId, f.Maaned, f.Formaal }).IsUnique();
         modelBuilder.Entity<TenantAntallEndring>().HasOne<Tenant>().WithMany().HasForeignKey(e => e.TenantId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<PlattformFaktura>().HasIndex(f => new { f.TenantId, f.PeriodeFra });
         modelBuilder.Entity<PlattformFaktura>().HasMany(f => f.Linjer).WithOne(l => l.Faktura).HasForeignKey(l => l.FakturaId).OnDelete(DeleteBehavior.Cascade);

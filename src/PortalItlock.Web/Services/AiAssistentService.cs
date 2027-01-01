@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -19,7 +18,7 @@ public record AiSvar(string? Tekst, AiForeslattHandling? ForeslattHandling);
 // Messages API med søk/oppslag-verktøy (kjøres automatisk) og et lite sett skrivehandlinger
 // (opprette prosjekt/ticket, endre komponenter) - skrivehandlinger kjøres ALDRI automatisk, de
 // returneres som et forslag brukeren må bekrefte eksplisitt før UtforHandlingAsync faktisk lagrer noe.
-public class AiAssistentService(HttpClient http, IConfiguration config, ApplicationDbContext db)
+public class AiAssistentService(AiKall ai, IConfiguration config, ApplicationDbContext db)
 {
     private static readonly HashSet<string> SkrivehandlingNavn =
     [
@@ -29,7 +28,7 @@ public class AiAssistentService(HttpClient http, IConfiguration config, Applicat
     ];
 
     private const string SystemPrompt =
-        "Du er AI-assistenten i Full Kontroll, et internt driftssystem for itlock AS (dør/lås-montering). " +
+        "Du er AI-assistenten i Full Kontroll, et driftssystem for firmaer som jobber med dører, lås og beslag. " +
         "Du hjelper ansatte med å finne svar i portalens data - prosjekter, dører, tickets, komponenter - og kan " +
         "foreslå konkrete endringer: opprette prosjekt, opprette/endre komponent i vareregisteret " +
         "(aktivere/deaktivere, endre priser, garantitid, navn m.m.), opprette ticket, endre ticket-status, knytte " +
@@ -61,12 +60,6 @@ public class AiAssistentService(HttpClient http, IConfiguration config, Applicat
 
     public async Task<AiSvar> SvarAsync(IReadOnlyList<AiMelding> historikk, string nyttSporsmal, CancellationToken ct = default)
     {
-        var apiKey = config["Anthropic:ApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            return new AiSvar("AI-assistenten er ikke satt opp enda - mangler API-nøkkel. Legg inn \"Anthropic:ApiKey\" i konfigurasjonen (miljøvariabel ANTHROPIC__APIKEY).", null);
-        }
-
         var model = config["Anthropic:Model"] ?? "claude-haiku-4-5-20251001";
 
         var meldinger = new JsonArray();
@@ -87,20 +80,12 @@ public class AiAssistentService(HttpClient http, IConfiguration config, Applicat
                 ["messages"] = JsonNode.Parse(meldinger.ToJsonString())
             };
 
-            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/messages");
-            httpRequest.Headers.Add("x-api-key", apiKey);
-            httpRequest.Headers.Add("anthropic-version", "2023-06-01");
-            httpRequest.Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
-
-            using var response = await http.SendAsync(httpRequest, ct);
-            var responseBody = await response.Content.ReadAsStringAsync(ct);
-
-            if (!response.IsSuccessStatusCode)
+            var (svarJson, feil) = await ai.SendAsync(AiKall.Assistent, request, ct);
+            if (feil is not null)
             {
-                return new AiSvar($"AI-kallet feilet ({(int)response.StatusCode}). Sjekk at API-nøkkelen er gyldig. Detaljer: {responseBody}", null);
+                return new AiSvar(feil, null);
             }
 
-            var svarJson = JsonNode.Parse(responseBody);
             var stopReason = svarJson?["stop_reason"]?.GetValue<string>();
             var contentBlokker = svarJson?["content"]?.AsArray() ?? [];
 

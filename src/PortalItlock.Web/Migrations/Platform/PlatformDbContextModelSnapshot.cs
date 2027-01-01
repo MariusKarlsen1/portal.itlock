@@ -17,6 +17,42 @@ namespace PortalItlock.Web.Migrations.Platform
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "8.0.11");
 
+            modelBuilder.Entity("PortalItlock.Web.Models.AiForbruk", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Antall")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Formaal")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Kroner")
+                        .HasColumnType("REAL");
+
+                    b.Property<int>("Maaned")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("TokensInn")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("TokensUt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "Maaned", "Formaal")
+                        .IsUnique();
+
+                    b.ToTable("AiForbruk");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.LisensPris", b =>
                 {
                     b.Property<int>("Id")
@@ -198,6 +234,9 @@ namespace PortalItlock.Web.Migrations.Platform
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Adresse")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("AiDollarkurs")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("AndrePriserJson")
@@ -530,6 +569,29 @@ namespace PortalItlock.Web.Migrations.Platform
                         .IsUnique();
 
                     b.ToTable("TenantAbonnementer");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.TenantAi", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MaksKroner")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Pa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TenantId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId")
+                        .IsUnique();
+
+                    b.ToTable("TenantAi");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.TenantAntallEndring", b =>
@@ -943,6 +1005,17 @@ namespace PortalItlock.Web.Migrations.Platform
                     b.ToTable("TenantVarselRoller");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.AiForbruk", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Tenant", "Tenant")
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Tenant");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.PlattformBrukerPasswordResetToken", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.PlattformBruker", "PlattformBruker")
@@ -977,6 +1050,17 @@ namespace PortalItlock.Web.Migrations.Platform
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.TenantAbonnement", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Tenant", "Tenant")
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Tenant");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.TenantAi", b =>
                 {
                     b.HasOne("PortalItlock.Web.Models.Tenant", "Tenant")
                         .WithMany()

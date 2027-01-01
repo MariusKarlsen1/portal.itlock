@@ -15,7 +15,7 @@ namespace PortalItlock.Web.Services;
 //
 // I utviklingsmiljøet uten nøkkel simuleres tolkingen ut fra ordren, slik
 // at flyten kan prøves i demoen - det merkes tydelig i skjermbildet.
-public partial class DokumentTolkService(HttpClient http, IConfiguration config, IHostEnvironment miljo)
+public partial class DokumentTolkService(AiKall ai, IConfiguration config, IHostEnvironment miljo)
 {
     public const string Ordrebekreftelse = "ordrebekreftelse";
     public const string Pakkseddel = "pakkseddel";
@@ -56,9 +56,10 @@ public partial class DokumentTolkService(HttpClient http, IConfiguration config,
         var request = new JsonObject
         {
             ["model"] = config["Anthropic:DokumentModel"] ?? "claude-sonnet-5-5",
-            ["max_tokens"] = 4000,
+            ["max_tokens"] = 16000,
             ["tools"] = new JsonArray { Verktoy() },
-            ["tool_choice"] = new JsonObject { ["type"] = "tool", ["name"] = "registrer_dokument" },
+            // Modellen godtar ikke tvungent verktøy, så instruksjonen ber om det i stedet.
+            ["tool_choice"] = new JsonObject { ["type"] = "auto" },
             ["messages"] = new JsonArray
             {
                 new JsonObject
@@ -69,29 +70,18 @@ public partial class DokumentTolkService(HttpClient http, IConfiguration config,
             }
         };
 
-        try
+        var (svar, feil) = await ai.SendAsync(AiKall.Dokument, request, ct);
+        if (feil is not null)
         {
-            using var melding = new HttpRequestMessage(HttpMethod.Post, "v1/messages");
-            melding.Headers.Add("x-api-key", apiKey);
-            melding.Headers.Add("anthropic-version", "2023-06-01");
-            melding.Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
-            using var svar = await http.SendAsync(melding, ct);
-            var tekst = await svar.Content.ReadAsStringAsync(ct);
-            if (!svar.IsSuccessStatusCode)
-            {
-                return new TolketDokument(type, null, null, null, null, null, [], Feil: $"Innlesingen feilet ({(int)svar.StatusCode}). Prøv igjen, eller fyll inn for hånd.");
-            }
+            return new TolketDokument(type, null, null, null, null, null, [], Feil: $"{feil} Du kan også fylle inn for hånd.");
+        }
 
-            var input = JsonNode.Parse(tekst)?["content"]?.AsArray()
-                .FirstOrDefault(b => b?["type"]?.GetValue<string>() == "tool_use")?["input"];
-            return input is null
-                ? new TolketDokument(type, null, null, null, null, null, [], Feil: "Fant ingen varelinjer i dokumentet.")
-                : FraJson(type, input);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            return new TolketDokument(type, null, null, null, null, null, [], Feil: "Fikk ikke kontakt med tjenesten som leser dokumentet. Prøv igjen.");
-        }
+        var input = svar?["stop_reason"]?.GetValue<string>() == "tool_use"
+            ? svar["content"]?.AsArray().FirstOrDefault(b => b?["type"]?.GetValue<string>() == "tool_use")?["input"]
+            : null;
+        return input is null
+            ? new TolketDokument(type, null, null, null, null, null, [], Feil: "Fant ingen varelinjer i dokumentet.")
+            : FraJson(type, input);
     }
 
     private static string Instruksjon(string type, string filnavn, IReadOnlyList<Innkjopsordre> kandidater, IReadOnlyDictionary<int, Component> varer)
@@ -114,6 +104,7 @@ public partial class DokumentTolkService(HttpClient http, IConfiguration config,
             }
         }
 
+        sb.AppendLine("Lever resultatet med verktøyet registrer_dokument. Ikke svar med vanlig tekst.");
         sb.AppendLine("Datoer skrives som YYYY-MM-DD. Tall med punktum som desimaltegn.");
         return sb.ToString();
     }

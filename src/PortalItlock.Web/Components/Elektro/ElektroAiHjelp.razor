@@ -1,0 +1,73 @@
+@* Knapp som lager et utkast med AI. Ingenting brukes før man trykker «Bruk teksten».
+   Vises ikke når AI er av for organisasjonen. *@
+@inject AiKall Ai
+
+@if (_status is { Pa: true } s)
+{
+    <div class="el-ai">
+        @if (!_apen)
+        {
+            <button type="button" class="el-kn s" disabled="@s.Full" @onclick="@(() => Nytt(null))"><Icon Name="sparkle" />@Knapp</button>
+            @if (s.Full) { <small class="el-mut">AI er brukt opp for denne måneden</small> }
+        }
+        else
+        {
+            <section class="el-ai-boks" aria-label="Forslag fra AI" aria-busy="@(_venter ? "true" : "false")">
+                <header><Icon Name="sparkle" /><b>Forslag</b><button type="button" class="el-kn ik" aria-label="Lukk forslaget" @onclick="@(() => _apen = false)"><Icon Name="x" /></button></header>
+                @if (_venter) { <p class="el-mut" role="status">Skriver …</p> }
+                else if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
+                @if (_tekst is not null)
+                {
+                    <p class="forslag @(_venter ? "venter" : "")">@_tekst</p>
+                }
+                <div class="endre">
+                    @foreach (var (navn, onske) in Hurtig) { <button type="button" class="el-kn s" disabled="@_venter" @onclick="@(() => Nytt(onske))">@navn</button> }
+                </div>
+                <form @onsubmit="@(() => Nytt(_onske))"><input class="el-inp" maxlength="300" placeholder="Skriv hva som skal endres" aria-label="Skriv hva som skal endres" @bind="_onske" @bind:event="oninput" /><button class="el-kn" disabled="@(_venter || string.IsNullOrWhiteSpace(_onske))">Endre</button></form>
+                <footer>@if (s.NaerGrensen) { <small class="el-mut">@s.Prosent % av AI for måneden er brukt</small> }<i class="luft"></i><button type="button" class="el-kn p" disabled="@(_venter || _tekst is null)" @onclick="BrukDen">Bruk teksten</button></footer>
+            </section>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Knapp { get; set; } = "";
+    /// Ønske og forrige utkast inn, ferdig forslag ut.
+    [Parameter, EditorRequired] public Func<string?, string?, Task<AiTekst>> Lag { get; set; } = null!;
+    [Parameter] public IReadOnlyList<(string Navn, string Onske)> Hurtig { get; set; } = [];
+    [Parameter] public EventCallback<string> Bruk { get; set; }
+
+    private AiStatus? _status;
+    private bool _apen, _venter;
+    private string? _tekst, _feil;
+    private string _onske = "";
+
+    protected override async Task OnInitializedAsync() => _status = await Ai.StatusAsync();
+
+    private async Task Nytt(string? onske)
+    {
+        if (_venter)
+        {
+            return;
+        }
+        if (!_apen)
+        {
+            (_tekst, _onske) = (null, "");
+        }
+        (_apen, _venter, _feil) = (true, true, null);
+        StateHasChanged();
+        var (tekst, feil) = await Lag(onske, _tekst);
+        (_venter, _feil) = (false, feil);
+        if (tekst is not null)
+        {
+            (_tekst, _onske) = (tekst, "");
+        }
+        _status = await Ai.StatusAsync();
+    }
+
+    private async Task BrukDen()
+    {
+        _apen = false;
+        await Bruk.InvokeAsync(_tekst);
+    }
+}

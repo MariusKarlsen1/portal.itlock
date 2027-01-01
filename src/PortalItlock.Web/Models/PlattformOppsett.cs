@@ -42,6 +42,9 @@ public class PlattformInnstillinger
     // Kjørerute (km tur/retur) via OpenRouteService. Én nøkkel for hele plattformen.
     public string? RuteNokkelKryptert { get; set; }
 
+    // Kroner per dollar når AI-forbruket regnes om (Anthropic fakturerer i dollar).
+    public decimal AiDollarkurs { get; set; } = 11;
+
     // E-post via Resend.
     public string? ResendApiKeyKryptert { get; set; }
     public string? StandardAvsender { get; set; }

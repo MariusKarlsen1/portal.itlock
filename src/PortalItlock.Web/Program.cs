@@ -251,21 +251,15 @@ builder.Services.AddHttpClient<BronnoysundClient>(client =>
     client.BaseAddress = new Uri("https://data.brreg.no/enhetsregisteret/api/");
     client.Timeout = TimeSpan.FromSeconds(5);
 });
-builder.Services.AddHttpClient<AiAssistentService>(client =>
+builder.Services.AddHttpClient<AiKall>(client =>
 {
-    client.BaseAddress = new Uri("https://api.anthropic.com/");
-    client.Timeout = TimeSpan.FromSeconds(60);
-});
-builder.Services.AddHttpClient<DokumentTolkService>(client =>
-{
-    client.BaseAddress = new Uri("https://api.anthropic.com/");
+    client.BaseAddress = new Uri(builder.Configuration["Anthropic:BaseUrl"] ?? "https://api.anthropic.com/");
     client.Timeout = TimeSpan.FromSeconds(120);
 });
-builder.Services.AddHttpClient<DorImportService>(client =>
-{
-    client.BaseAddress = new Uri("https://api.anthropic.com/");
-    client.Timeout = TimeSpan.FromSeconds(120);
-});
+builder.Services.AddScoped<AiTekstService>();
+builder.Services.AddScoped<AiAssistentService>();
+builder.Services.AddScoped<DokumentTolkService>();
+builder.Services.AddScoped<DorImportService>();
 builder.Services.Configure<TripletexOptions>(builder.Configuration.GetSection("Tripletex"));
 // Navngitt (ikke typet) HttpClient. TripletexService er scoped, siden den må
 // vite hvilken organisasjon som spør (bare itlock har Tripletex inntil hver

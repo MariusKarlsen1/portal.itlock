@@ -1,0 +1,95 @@
+@* Adminportalen: AI av eller på, månedsgrense og forbruk for én organisasjon. *@
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@inject PlatformDbContext Db
+@inject AbonnementService Logg
+
+@if (_status is { } s)
+{
+    <section class="ai-kort">
+        <div class="topp"><div><h3>AI for @Organisasjon.Navn</h3><p>Én felles grense for alt: AI-assistenten, import av dører og ordrebekreftelser i Lås og beslag, og tekst og svar til kunder i Elektro.</p></div>
+            <button type="button" class="bryter" role="switch" aria-checked="@(_pa ? "true" : "false")" aria-label="AI på" @onclick="@(() => { _pa = !_pa; return Lagre(); })"></button></div>
+        <div class="felt">
+            <label>Grense per måned, kr<input type="number" min="0" max="100000" step="10" @bind="_maks" @bind:after="Lagre" /></label>
+            <label>Kroner per dollar (gjelder alle)<input type="number" min="1" max="100" step="0.1" @bind="_kurs" @bind:after="LagreKurs" /></label>
+        </div>
+        @if (_melding is not null) { <p class="ok" role="status">@_melding</p> }
+    </section>
+    <section class="ai-kort">
+        <h3>Brukt i @Navn(AiKall.Maaned(NorskTid.Idag))</h3>
+        <p class="sum"><b>@Kr(s.Brukt)</b> av @s.MaksKroner kr</p>
+        <div class="strek" role="progressbar" aria-label="Brukt av grensen" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@s.Prosent"><i class="@(s.Full ? "full" : s.NaerGrensen ? "naer" : "")" style="width:@(s.Prosent)%"></i></div>
+        @if (!s.Pa) { <p>AI er av. Ingen i organisasjonen kan bruke den.</p> }
+        else if (s.Full) { <p class="rod">Grensen er nådd. AI er stoppet til neste måned, eller til du øker grensen.</p> }
+        else if (s.NaerGrensen) { <p class="gul">@s.Prosent % er brukt. Organisasjonen ser det der de bruker AI.</p> }
+        @if (_forbruk.Count == 0) { <p>Ingen bruk ennå.</p> }
+        else
+        {
+            <div class="ramme"><table>
+                <thead><tr><th>Måned</th><th>Brukt til</th><th class="n">Ganger</th><th class="n">Kostnad</th></tr></thead>
+                <tbody>
+                    @foreach (var m in _forbruk.GroupBy(f => f.Maaned).OrderByDescending(g => g.Key))
+                    {
+                        <tr class="mnd"><td>@Navn(m.Key)</td><td>I alt</td><td class="n">@m.Sum(f => f.Antall)</td><td class="n">@Kr(m.Sum(f => f.Kroner))</td></tr>
+                        @foreach (var f in m.OrderByDescending(f => f.Kroner)) { <tr><td></td><td>@f.Formaal</td><td class="n">@f.Antall</td><td class="n">@Kr(f.Kroner)</td></tr> }
+                    }
+                </tbody>
+            </table></div>
+        }
+        <p>Kostnaden er beregnet fra listeprisene til Anthropic. Fakturaen derfra kan avvike litt.</p>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public Tenant Organisasjon { get; set; } = null!;
+    [CascadingParameter] private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? Auth { get; set; }
+
+    private AiStatus? _status;
+    private List<AiForbruk> _forbruk = [];
+    private bool _pa;
+    private int _maks;
+    private decimal _kurs;
+    private string? _melding;
+    private static readonly System.Globalization.CultureInfo Nb = System.Globalization.CultureInfo.GetCultureInfo("nb-NO");
+
+    protected override Task OnInitializedAsync() => Last();
+
+    private async Task Last()
+    {
+        _status = await AiKall.StatusAsync(Db, Organisasjon);
+        (_pa, _maks) = (_status.Pa, _status.MaksKroner);
+        var fra = AiKall.Maaned(NorskTid.Idag.AddMonths(-11));
+        _forbruk = await Db.AiForbruk.AsNoTracking().Where(f => f.TenantId == Organisasjon.Id && f.Maaned >= fra).ToListAsync();
+        _kurs = await Db.PlattformInnstillinger.AsNoTracking().Select(p => (decimal?)p.AiDollarkurs).FirstOrDefaultAsync() ?? 11;
+    }
+
+    private async Task Lagre()
+    {
+        _maks = Math.Clamp(_maks, 0, 100_000);
+        if (await Db.TenantAi.FirstOrDefaultAsync(a => a.TenantId == Organisasjon.Id) is not { } rad)
+        {
+            Db.TenantAi.Add(rad = new TenantAi { TenantId = Organisasjon.Id });
+        }
+        (rad.Pa, rad.MaksKroner) = (_pa, _maks);
+        await Db.SaveChangesAsync();
+        await Logg.LoggAsync(Organisasjon.Id, _pa ? $"AI på, grense {_maks} kr per måned" : "AI av", "settings", Auth is null ? null : (await Auth).User.Identity?.Name);
+        await Last();
+        _melding = _pa ? $"Lagret. AI er på, med {_maks} kr i måneden." : "Lagret. AI er av.";
+    }
+
+    private async Task LagreKurs()
+    {
+        _kurs = Math.Clamp(_kurs, 1, 100);
+        if (await Db.PlattformInnstillinger.FirstOrDefaultAsync() is not { } p)
+        {
+            Db.PlattformInnstillinger.Add(p = new PlattformInnstillinger());
+        }
+        p.AiDollarkurs = _kurs;
+        await Db.SaveChangesAsync();
+        _melding = "Lagret. Kursen gjelder ny bruk fra nå av.";
+    }
+
+    private static string Kr(double v) => v.ToString("#,##0.00", Nb) + " kr";
+    private static string Navn(int maaned) => new DateTime(maaned / 100, maaned % 100, 1).ToString("MMMM yyyy", Nb);
+}

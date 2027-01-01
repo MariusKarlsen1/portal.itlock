@@ -38,7 +38,7 @@ public record DorImportResultat(List<DorImportRad> Rader, string? Feil);
 // Tolker en opplastet dørskjema-fil (PDF, Excel, CSV eller bilde) fra en dørleverandør
 // ved hjelp av Claude, og returnerer en strukturert liste med dører klar til
 // forhåndsvisning før de opprettes/oppdateres i prosjektet (se DorImportModal.razor).
-public class DorImportService(HttpClient http, IConfiguration config)
+public class DorImportService(AiKall ai)
 {
     // Én rad per dørnummer i skjemaet (f.eks. «Dørnummer 018,175» på kortet for ID01).
     // Slagretning settes bare når alle dørene av typen slår samme vei.
@@ -75,12 +75,6 @@ public class DorImportService(HttpClient http, IConfiguration config)
         if (Path.GetExtension(filnavn).Equals(".pdf", StringComparison.OrdinalIgnoreCase) && FraDorskjema(data) is { Count: > 0 } direkte)
         {
             return new DorImportResultat(direkte, null);
-        }
-
-        var apiKey = config["Anthropic:ApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            return new DorImportResultat([], "AI-tolkning er ikke satt opp enda - mangler API-nøkkel.");
         }
 
         JsonObject? kildeBlokk;
@@ -143,31 +137,14 @@ public class DorImportService(HttpClient http, IConfiguration config)
             ["messages"] = new JsonArray { new JsonObject { ["role"] = "user", ["content"] = innhold } }
         };
 
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/messages");
-        httpRequest.Headers.Add("x-api-key", apiKey);
-        httpRequest.Headers.Add("anthropic-version", "2023-06-01");
-        httpRequest.Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
-
-        string responseBody;
-        HttpResponseMessage response;
-        try
+        var (svarJson, feil) = await ai.SendAsync(AiKall.Dorskjema, request, ct);
+        if (feil is not null)
         {
-            response = await http.SendAsync(httpRequest, ct);
-            responseBody = await response.Content.ReadAsStringAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            return new DorImportResultat([], $"Klarte ikke å kontakte AI-tjenesten: {ex.Message}");
-        }
-
-        if (!response.IsSuccessStatusCode)
-        {
-            return new DorImportResultat([], $"AI-kallet feilet ({(int)response.StatusCode}). Prøv igjen, eller last opp en tydeligere fil.");
+            return new DorImportResultat([], feil);
         }
 
         try
         {
-            var svarJson = JsonNode.Parse(responseBody);
             var contentBlokker = svarJson?["content"]?.AsArray() ?? [];
             var verktoyBlokk = contentBlokker.FirstOrDefault(b =>
                 b?["type"]?.GetValue<string>() == "tool_use" && b["name"]?.GetValue<string>() == "lever_dorer");
