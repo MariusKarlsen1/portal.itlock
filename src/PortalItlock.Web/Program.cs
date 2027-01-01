@@ -2074,21 +2074,22 @@ app.MapGet("/elektro/tegninger/{id:int}/pdf", async (int id, HttpContext http, M
 
 // Kundens side. Kunden er ikke innlogget - lenken er tilgangen, og organisasjonen ligger i
 // den. Organisasjonen settes før databasen åpnes, derfor hentes tjenesten først etterpå.
-static async Task<(ElektroService Tjeneste, ElektroTilbud Tilbud, ElektroKundeTilbud Visning, Tenant Org, string Token)?> ElektroLenkeAsync(HttpContext http, string nokkel)
+static async Task<(ElektroService Tjeneste, ElektroTilbud Tilbud, ElektroKundeTilbud Visning, Tenant Org, string Token)?> ElektroLenkeAsync(HttpContext http, string nokkel, IServiceProvider? tjenester = null)
 {
+    tjenester ??= http.RequestServices;
     http.Response.Headers.CacheControl = "no-store";
     if (ElektroService.LesNokkel(nokkel) is not { } n)
     {
         return null;
     }
-    var platform = http.RequestServices.GetRequiredService<PlatformDbContext>();
+    var platform = tjenester.GetRequiredService<PlatformDbContext>();
     var org = await platform.Tenants.FirstOrDefaultAsync(t => t.Id == n.TenantId && t.Status == TenantStatus.Aktiv);
     if (org is null || !await platform.TenantModuler.AnyAsync(m => m.TenantId == org.Id && m.Modul == TilleggsModuler.Elektro && m.Aktiv))
     {
         return null;
     }
-    http.RequestServices.GetRequiredService<ITenantContext>().Bruk(org);
-    var tjeneste = http.RequestServices.GetRequiredService<ElektroService>();
+    tjenester.GetRequiredService<ITenantContext>().Bruk(org);
+    var tjeneste = tjenester.GetRequiredService<ElektroService>();
     return await tjeneste.FinnAsync(n.Token) is { } t && ElektroBeregning.LesVisning(t.KundeVisning) is { } v ? (tjeneste, t, v, org, n.Token) : null;
 }
 static IResult ElektroSvar(string? feil) => Results.Json(new { ok = feil is null, melding = feil });
@@ -3055,6 +3056,21 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
 
     innholdHtml ??= ResendInboundParser.HentHtml(body);
 
+    // Svar på et tilbud i Elektro: adressen sier hvilket, og svaret legges i samtalen. Egen
+    // tjenesteramme, fordi databasen i denne forespørselen alt er åpnet for standard-organisasjonen.
+    var elektroNokkel = PortalItlock.Web.Services.ElektroEpost.FinnNokkel(ResendInboundParser.HentMottakere(body));
+    if (elektroNokkel is not null && !PortalItlock.Web.Services.ForesporselInn.ErAutosvar(tolket.Emne, body))
+    {
+        await using var ramme = http.RequestServices.CreateAsyncScope();
+        var fra = PortalItlock.Web.Services.ForesporselInn.TolkAvsender(tolket.FraEpost);
+        if (await ElektroLenkeAsync(http, elektroNokkel, ramme.ServiceProvider) is { } x
+            && await x.Tjeneste.EpostSvarAsync(x.Token, tolket.EmailId, tolket.FraNavn ?? fra?.Navn, fra?.Epost ?? tolket.FraEpost, PortalItlock.Web.Services.ElektroEpost.Rens(innhold, innholdHtml),
+                vedlegg.Where(v => !v.ErInline).Select(v => new ElektroService.Vedlegg(v.Filnavn, v.ContentType, v.Data)).ToList(), $"{http.Request.Scheme}://{http.Request.Host}"))
+        {
+            return Results.Ok();
+        }
+    }
+
     // Hvilken organisasjon? Adressen den ble sendt til (navn@full-kontroll.no)
     // avgjør, uansett store og små bokstaver. E-post til full-kontroll.no som
     // ikke passer en aktiv organisasjon, leveres ikke til noen, så ingen ser
@@ -3074,6 +3090,11 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
             .Where(i => i.EpostNavn != null && navn.Contains(i.EpostNavn.ToLower()))
             .Join(platformDb.Tenants.Where(t => t.Status == TenantStatus.Aktiv), i => i.TenantId, t => t.Id, (i, t) => t)
             .FirstOrDefaultAsync();
+        // Tilbudet i Elektro er borte eller trukket tilbake: e-posten legges i Forespørsler hos samme organisasjon.
+        if (treff is null && ElektroService.LesNokkel(elektroNokkel) is { } nokkel)
+        {
+            treff = await platformDb.Tenants.FirstOrDefaultAsync(t => t.Id == nokkel.TenantId && t.Status == TenantStatus.Aktiv);
+        }
         if (treff is null)
         {
             logger.LogWarning("Innkommende e-post til {Adresser} passer ingen aktiv organisasjon og er ikke levert", string.Join(", ", navn.Select(n => n + domene)));

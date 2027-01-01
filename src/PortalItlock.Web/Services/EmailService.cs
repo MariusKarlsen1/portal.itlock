@@ -13,7 +13,7 @@ namespace PortalItlock.Web.Services;
 // og svar går dit organisasjonen har valgt.
 public class EmailService(HttpClient http, PlattformOppsettService oppsett, ITenantContext tenantContext, PlatformDbContext platformDb)
 {
-    public async Task<bool> SendAsync(string til, string emne, string html, IEnumerable<(string Filnavn, byte[] Data)>? vedlegg = null, string? svarTil = null, int? fraOrganisasjonId = null)
+    public virtual async Task<bool> SendAsync(string til, string emne, string html, IEnumerable<(string Filnavn, byte[] Data)>? vedlegg = null, string? svarTil = null, int? fraOrganisasjonId = null)
     {
         var apiKey = await oppsett.ResendNokkelAsync();
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(til))

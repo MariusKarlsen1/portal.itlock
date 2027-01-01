@@ -5,6 +5,8 @@
 @inherits ElektroSide
 @inject IJSRuntime JS
 @inject ElektroTegningService Tegninger
+@inject ITenantContext Tenant
+@inject PdfLogo Logo
 
 <PageTitle>@(_t?.Navn is { Length: > 0 } n ? n : "Tilbud")</PageTitle>
 
@@ -24,16 +26,19 @@ else
         <a class="el-kn" href="/elektro/tilbud/@_t.Id/pdf" target="_blank"><Icon Name="download" />PDF</a>
         @if (_t.Status != ElektroStatus.Kladd) { <a class="el-kn" href="/elektro/meldinger/@_t.Id"><Icon Name="melding" />Meldinger</a> }
         <details class="el-flere"><summary class="el-kn ik" aria-label="Flere valg"><Icon Name="more-horizontal" /></summary><div>
-            @if (_t.Status == ElektroStatus.Sendt) { <button type="button" @onclick="@(() => _vindu = "lenke")">Vis lenken til kunden</button><button type="button" @onclick="@(() => _vindu = "trekk")">Trekk tilbake tilbudet</button> }
+            @if (_t.Status == ElektroStatus.Sendt) { <button type="button" @onclick="@(() => (_vindu, _feil) = ("lenke", null))">Vis lenken til kunden</button><button type="button" @onclick="@(() => _vindu = "trekk")">Trekk tilbake tilbudet</button> }
             <button type="button" @onclick="KopierTilbud">Lag kopi av tilbudet</button>
             @if (!tomt) { <button type="button" @onclick="@(() => (_vindu, _navn) = ("lagrepakke", _t.Navn))">Lagre som pakke</button> }
             @if (_t.Status == ElektroStatus.Kladd && _t.SendtDato is null) { <button type="button" class="rod" @onclick="@(() => _vindu = "slett")">Slett utkastet</button> }
         </div></details>
-        @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(() => (_vindu, _feil) = ("send", null))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send til kunde" : "Send på nytt")</button> }
+        @if (!Laast) { <button type="button" class="el-kn p" disabled="@tomt" @onclick="@(() => (_vindu, _feil) = ("send", KanIkkeSendes(_t, _i)))"><Icon Name="send" />@(_t.Status == ElektroStatus.Kladd ? "Send tilbud" : "Send på nytt")</button> }
         else if (_t.ProsjektId is { } p) { <a class="el-kn p" href="/modul/las?prosjekt=@p" data-enhance-nav="false"><Icon Name="folder" />Åpne prosjektet</a> }
         else { <button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Prosjekt"><Icon Name="folder" />Opprett prosjekt</button> }
+        <ElektroUtvid />
     </div>
+    <ElektroApnet Tilbud="_t" />
 
+    @if (_ok is not null) { <p class="el-stripe ok" role="status">@_ok</p> }
     @if (Laast) { <p class="el-stripe ok">Signert av @_t.SignertAv @_t.SignertDato?.ToString("dd.MM.yyyy"). Ønsket oppstart: @_t.Oppstart. Tilbudet er låst.</p> }
     else if (_t.Status == ElektroStatus.Sendt && _t.Innhold != _t.SendtInnhold) { <p class="el-stripe gul">Du har endret tilbudet etter at det ble sendt. Kunden ser fortsatt det gamle til du sender på nytt.</p> }
 
@@ -148,14 +153,15 @@ else
             </ElektroVindu>
             break;
         case "send":
-            <ElektroVindu Tittel="@($"Send til {_t.KundeNavn}")" Side="true" Lukk="LukkSend">
+            <ElektroVindu Tittel="@($"Send til {_t.KundeNavn}")" Side="true" Feil="@_feil" Lukk="LukkSend">
                 <ChildContent>
                     <details open><summary>Levering</summary><div>
                         <label class="el-felt">E-post<input class="el-inp" type="email" @bind="_t.KundeEpost" /></label>
                         <label class="el-felt">Telefon<input class="el-inp" type="tel" @bind="_t.KundeTelefon" /></label>
                         <label class="el-felt">Gyldig i<select class="el-inp" @bind="_t.GyldigDager">@foreach (var d in new[] { 14, 30, 60, 90 }.Append(_t.GyldigDager).Distinct().Order()) { <option value="@d">@d dager</option> }</select></label>
                     </div></details>
-                    <details open><summary>Melding til kunden</summary><div><textarea class="el-inp" rows="5" aria-label="Melding til kunden" maxlength="2000" @bind="_t.Melding"></textarea><p class="el-mut">Lenken til tilbudet blir lagt inn automatisk.</p></div></details>
+                    <details open><summary>Melding til kunden</summary><div><textarea class="el-inp" rows="5" aria-label="Melding til kunden" maxlength="2000" @bind="_t.Melding"></textarea><p class="el-mut">Kunden får en e-post med teksten og en knapp som åpner tilbudet. Svarer kunden på e-posten, kommer svaret under Meldinger.</p>
+                        <label class="el-valg"><input type="checkbox" @bind="_medPdf" /><span>Legg ved tilbudet som PDF<small>Leser kunden bare PDF-en, vises tilbudet som ikke åpnet</small></span></label></div></details>
                     <details open><summary>Hva kunden ser</summary><div>
                         <label class="el-valg"><input type="checkbox" @bind="_t.VisPriser" /><span>Vis pris per del og produkt</span></label>
                         <label class="el-valg"><input type="checkbox" @bind="_t.MedForbehold" /><span>Ta med forbehold</span></label>
@@ -164,13 +170,12 @@ else
                     </div></details>
                     <details><summary>Beskrivelse i tilbudet</summary><div><textarea class="el-inp" rows="5" aria-label="Beskrivelse" maxlength="5000" @bind="_t.Beskrivelse"></textarea></div></details>
                     <details><summary>Forbehold</summary><div><textarea class="el-inp" rows="5" aria-label="Forbehold" maxlength="5000" @bind="_t.Forbehold"></textarea><p class="el-mut">Ett forbehold per linje.</p></div></details>
-                    @if (_feil is not null) { <p class="el-feil" role="alert">@_feil</p> }
                 </ChildContent>
-                <Knapper><b class="luft">@Kr(pris) <span class="el-mut">eks. mva</span></b><button type="button" class="el-kn" @onclick="Forhandsvis">Forhåndsvis</button><button type="button" class="el-kn p" disabled="@_opptatt" @onclick="Send"><Icon Name="send" />Lag lenke</button></Knapper>
+                <Knapper><b class="luft">@Kr(pris) <span class="el-mut">eks. mva</span></b><button type="button" class="el-kn" @onclick="Forhandsvis">Forhåndsvis</button><button type="button" class="el-kn" disabled="@_opptatt" @onclick="@(() => Send(false))">Bare lag lenke</button><button type="button" class="el-kn p" disabled="@(_opptatt || string.IsNullOrWhiteSpace(_t.KundeEpost))" title="@(string.IsNullOrWhiteSpace(_t.KundeEpost) ? "Fyll ut e-post under Levering" : null)" @onclick="@(() => Send(true))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send tilbud")</button></Knapper>
             </ElektroVindu>
             break;
         case "lenke":
-            <ElektroLenke Tilbud="_t" Tittel="@(_nettopp ? "Tilbudet er klart for kunden" : "Lenken til kunden")" Lukk="@(() => { _nettopp = false; Lukk(); })" />
+            <ElektroLenke Tilbud="_t" Feil="@_feil" Tittel="@(_nettopp ? "Tilbudet er klart for kunden" : "Lenken til kunden")" Lukk="@(() => { _nettopp = false; Lukk(); })" />
             break;
         case "lagrepakke":
             <ElektroVindu Tittel="Lagre som pakke" Lukk="Lukk">
@@ -388,7 +393,10 @@ else
         await JS.InvokeVoidAsync("open", $"/elektro/tilbud/{Id}/forhandsvis", "_blank");
     }
 
-    private async Task Send()
+    private bool _medPdf;
+    private string? _ok;
+
+    private async Task Send(bool epost)
     {
         if (_opptatt)
         {
@@ -398,12 +406,27 @@ else
         try
         {
             await Lagre();
-            _feil = await Tjeneste.SendAsync(Id);
-            await Last();
-            if (_feil is null)
+            if (epost && !ElektroEpost.Gyldig(_t!.KundeEpost))
             {
-                (_nettopp, _vindu) = (true, "lenke");
+                _feil = $"«{_t.KundeEpost}» er ikke en gyldig e-postadresse.";
+                return;
             }
+            _feil = await Tjeneste.SendAsync(Id, epost);
+            await Last();
+            if (_feil is not null || _t is null)
+            {
+                return;
+            }
+            if (epost)
+            {
+                var pdf = _medPdf && LesVisning(_t.KundeVisning) is { } v ? ElektroPdf.Lag(_t, v, Tenant.Current, Logo) : null;
+                var tekst = string.IsNullOrWhiteSpace(_t.Melding) ? "Her er tilbudet fra oss." : _t.Melding;
+                _feil = await Tjeneste.EpostAsync(Id, tekst, BrukerNavn, Nav.BaseUri, pdf);
+                await Last();
+            }
+            // Gikk ikke e-posten, er tilbudet likevel klart: vis lenken, så den kan sendes på en annen måte.
+            var sendt = epost && _feil is null;
+            (_nettopp, _vindu, _ok) = (!sendt, sendt ? null : "lenke", sendt ? $"Tilbudet er sendt til {_t.KundeEpost}." : null);
         }
         finally
         {

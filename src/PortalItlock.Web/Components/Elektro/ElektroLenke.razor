@@ -2,14 +2,16 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
-@* Lenken til kunden. Portalen sender ikke selv: brukeren sender fra egen e-post eller mobil. *@
+@* Lenken til kunden: send e-post fra portalen, eller bruk egen e-post eller SMS. *@
 <ElektroVindu Tittel="@Tittel" Lukk="Lukk">
     <ChildContent>
-        <p>Send lenken til <b>@Tilbud.KundeNavn</b>. Portalen sender ikke selv, så du velger e-post eller SMS under.</p>
+        <p>Send lenken til <b>@Tilbud.KundeNavn</b>.</p>
+        @if (Feil is not null) { <p class="el-feil" role="alert">@Feil</p> }
         <label class="el-felt">Melding<textarea class="el-inp" rows="5" @bind="_tekst" @bind:event="oninput"></textarea></label>
         <label class="el-felt">Lenke<input class="el-inp" readonly value="@_url" /></label>
         <div class="el-send">
-            <a class="el-kn @(HarEpost ? "p" : "")" href="@Epost"><Icon Name="mail" />Åpne i e-post</a>
+            <button type="button" class="el-kn p" disabled="@(_opptatt || _sendt || !HarEpost)" @onclick="Send"><Icon Name="@(_sendt ? "check-circle" : "send")" />@(_sendt ? "E-posten er sendt" : _opptatt ? "Sender …" : "Send e-post nå")</button>
+            <a class="el-kn" href="@Epost"><Icon Name="mail" />Bruk egen e-post</a>
             <a class="el-kn" href="@Sms"><Icon Name="phone" />Åpne i SMS</a>
             <button type="button" class="el-kn" @onclick="Kopier"><Icon Name="copy" />@(_kopiert ? "Kopiert" : "Kopier melding og lenke")</button>
         </div>
@@ -28,7 +30,10 @@
     [Parameter] public EventCallback Lukk { get; set; }
 
     private string _tekst = "", _url = "";
-    private bool _kopiert;
+    /// Hvorfor forrige forsøk på å sende ikke gikk.
+    [Parameter] public string? Feil { get; set; }
+
+    private bool _kopiert, _opptatt, _sendt;
 
     private bool HarEpost => !string.IsNullOrWhiteSpace(Tilbud.KundeEpost);
     private string Alt => $"{_tekst.Trim()}\n\n{_url}";
@@ -39,6 +44,17 @@
     {
         _tekst = Tekst ?? Tilbud.Melding ?? "Her er tilbudet fra oss.";
         _url = Tjeneste.Lenke(Tilbud, Nav.BaseUri) ?? "";
+    }
+
+    private async Task Send()
+    {
+        if (_opptatt || _tekst.Trim() == "")
+        {
+            return;
+        }
+        _opptatt = true;
+        Feil = await Tjeneste.EpostAsync(Tilbud.Id, _tekst, Tilbud.KontaktNavn, Nav.BaseUri);
+        (_opptatt, _sendt) = (false, Feil is null);
     }
 
     private async Task Kopier() => _kopiert = await JS.InvokeAsync<bool>("kopierTekst", Alt);

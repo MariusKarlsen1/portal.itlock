@@ -1,0 +1,108 @@
+@page "/elektro/kunder/{Id:int}"
+@layout PortalItlock.Web.Components.Layout.ElektroLayout
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inherits ElektroSide
+@inject ElektroTegningService Tegninger
+
+<PageTitle>@(_k?.Navn ?? "Kunde")</PageTitle>
+
+<ElektroTopp Tittel="@(_k is null ? "Kunde" : string.IsNullOrWhiteSpace(_k.Navn) ? "Uten navn" : _k.Navn)" Ikon="user" Intro="@_k?.Type?.Visningsnavn()" Tilbake="/elektro/kunder" TilbakeTekst="Til kunder" />
+
+<div class="el-ramme">
+@if (!Klar) { <p class="el-mut">Henter …</p> }
+else if (_k is null) { <p class="el-tom">Fant ikke kunden.</p> }
+else
+{
+    var (venter, signert) = (_tilbud.Where(t => t.Status == ElektroStatus.Sendt && !ElektroOversikt.Utlopt(t, NorskTid.Idag)).ToList(), _tilbud.Where(t => t.Status == ElektroStatus.Signert).ToList());
+    var uleste = _tilbud.Where(ElektroOversikt.HarUlest).ToList();
+    <div class="el-filter">
+        <button type="button" class="el-kn p" disabled="@_opptatt" @onclick="NyttTilbud"><Icon Name="plus" />Nytt tilbud</button>
+        <button type="button" class="el-kn" @onclick="@(() => _rediger = true)"><Icon Name="edit" />Rediger kunde</button>
+        @if (uleste.Count > 0) { <a class="el-kn" href="/elektro/meldinger/@uleste[0].Id"><Icon Name="melding" />Ny melding fra kunden</a> }
+        <i class="luft"></i><ElektroUtvid />
+    </div>
+    <div class="ek">
+        <div class="el-kort ek-info"><div class="el-kh">Kontakt</div>
+            <dl>
+                @Felt("Kontaktperson", _k.Kontaktperson)
+                @Felt("Telefon", _k.Telefon, _k.Telefon is null ? null : "tel:" + _k.Telefon.Replace(" ", ""))
+                @Felt("E-post", _k.Epost, "mailto:" + _k.Epost)
+                @Felt("Adresse", Adresse, "https://www.google.com/maps/search/?api=1&query=" + Uri.EscapeDataString(Adresse ?? ""))
+                @Felt("Org.nr", _k.OrgNr)
+            </dl>
+        </div>
+        <div>
+            <div class="ek-tall">
+                <div class="el-kort el-tall"><div>Venter på svar</div><b>@Kr(venter.Sum(t => t.Sum)) <small>@venter.Count tilbud</small></b></div>
+                <div class="el-kort el-tall"><div>Signert</div><b>@Kr(signert.Sum(t => t.Sum)) <small>@signert.Count tilbud</small></b></div>
+            </div>
+            <div class="el-kort tg-rull">
+                @if (_tilbud.Count == 0) { <div class="el-kh">Tilbud</div><p class="el-tom">Ingen tilbud til denne kunden ennå</p> }
+                else
+                {
+                    <table class="el-tabell">
+                        <thead><tr><th>Tilbud</th><th>Status</th><th class="skjul">Opprettet</th><th class="skjul">Sendt</th><th>Sum eks. mva</th></tr></thead>
+                        <tbody>
+                            @foreach (var t in _tilbud)
+                            {
+                                <tr @key="t.Id" @onclick="@(() => Nav.NavigateTo($"/elektro/tilbud/{t.Id}"))">
+                                    <td class="navn"><a href="/elektro/tilbud/@t.Id">@(string.IsNullOrWhiteSpace(t.Navn) ? "Uten navn" : t.Navn)</a><small>@t.Nummer</small></td>
+                                    <td><ElektroStatusPille Tilbud="t" /></td>
+                                    <td class="skjul">@t.OpprettetDato.ToString("dd.MM.yyyy")</td>
+                                    <td class="skjul">@if (t.SendtDato is { } d) { @d.ToString("dd.MM.yyyy") } else { <span class="tomt">—</span> }</td>
+                                    <td class="sum tall">@if (t.Sum > 0) { @Kr(t.Sum) } else { <span class="tomt">—</span> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </div>
+            @if (_tegninger.Count > 0)
+            {
+                <section class="el-kort tg-deler"><div class="el-kh">Tegninger</div><div class="tg-kort">@foreach (var x in _tegninger) { <ElektroTegningKort @key="x.Id" Tegning="x" MedTilbud="true" /> }</div></section>
+            }
+        </div>
+    </div>
+}
+</div>
+
+@if (_rediger) { <ElektroKundeVindu Id="Id" Lukk="@(() => _rediger = false)" Lagret="Lagret" /> }
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private Kunde? _k;
+    private List<ElektroTilbud> _tilbud = [];
+    private List<ElektroTegning> _tegninger = [];
+    private bool _rediger, _opptatt;
+
+    protected override async Task HentAsync()
+    {
+        _k = await Tjeneste.KundeAsync(Id);
+        _tilbud = (await Tjeneste.AlleAsync()).Where(t => t.KundeId == Id).ToList();
+        var ider = _tilbud.Select(t => (int?)t.Id).ToHashSet();
+        _tegninger = ider.Count == 0 ? [] : (await Tegninger.AlleAsync()).Where(t => t.TilbudId is not null && ider.Contains(t.TilbudId)).ToList();
+    }
+
+    private string? Adresse => string.Join(", ", new[] { _k?.Adresse, $"{_k?.Postnr} {_k?.Sted}".Trim() }.Where(s => !string.IsNullOrWhiteSpace(s))) is { Length: > 0 } a ? a : null;
+
+    private static RenderFragment Felt(string navn, string? verdi, string? lenke = null) =>
+        @<div><dt>@navn</dt><dd>@if (string.IsNullOrWhiteSpace(verdi)) { <span class="tomt">Ikke fylt ut</span> } else if (lenke is null) { @verdi } else { <a href="@lenke" target="@(lenke.StartsWith("http") ? "_blank" : null)" rel="noopener">@verdi</a> }</dd></div>;
+
+    private async Task NyttTilbud()
+    {
+        if (_opptatt || _k is null)
+        {
+            return;
+        }
+        _opptatt = true;
+        Nav.NavigateTo($"/elektro/tilbud/{await Tjeneste.OpprettAsync(_k, BrukerId)}");
+    }
+
+    private async Task Lagret(int _)
+    {
+        _k = await Tjeneste.KundeAsync(Id);
+        _rediger = false;
+    }
+}

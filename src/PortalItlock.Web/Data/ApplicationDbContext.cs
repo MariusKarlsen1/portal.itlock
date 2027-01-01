@@ -846,6 +846,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasMany(t => t.Meldinger).WithOne(m => m.Tilbud).HasForeignKey(m => m.TilbudId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ElektroTegning>().HasOne(t => t.Tilbud).WithMany().HasForeignKey(t => t.TilbudId).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<ElektroFil>().HasOne<ElektroMelding>().WithMany().HasForeignKey(f => f.MeldingId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ElektroFil>().HasOne(f => f.Tegning).WithMany().HasForeignKey(f => f.TegningId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<Lager>().HasOne(l => l.Prosjekt).WithMany().HasForeignKey(l => l.ProsjektId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<Innkjopsordre>(e =>

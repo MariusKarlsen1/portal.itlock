@@ -77,6 +77,13 @@ public class ElektroMelding
     public DateTime Tid { get; set; }
     /// Meldinger fra kunden: om noen hos oss har åpnet samtalen.
     public bool Lest { get; set; }
+    /// Sendt til kunden på e-post, eller kommet inn som svar på e-post.
+    public bool PaEpost { get; set; }
+    /// Id-en til e-posten som kom inn, så samme e-post ikke lagres to ganger.
+    public string? EpostId { get; set; }
+    /// Vedlegg i svaret fra kunden: id og navn. Hentes for seg, uten selve filene.
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public List<(int Id, string Navn)> Filer { get; set; } = [];
 }
 
 public class ElektroProdukt

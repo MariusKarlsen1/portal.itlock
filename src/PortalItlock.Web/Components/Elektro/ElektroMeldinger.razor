@@ -8,9 +8,10 @@
 
 <PageTitle>Meldinger</PageTitle>
 
-<ElektroTopp Tittel="Meldinger" Ikon="melding" Intro="Samtalene med kundene om tilbudene." />
+<ElektroTopp Tittel="Meldinger" Ikon="melding" Intro="Samtalene med kundene om tilbudene. Kunden får svarene på e-post, og kan svare rett på e-posten." />
 
 <div class="el-ramme">
+<div class="el-filter liten"><p class="el-antall-treff">@(Klar ? $"{_alle.Count} {(_alle.Count == 1 ? "samtale" : "samtaler")}" : "")</p><i class="luft"></i><ElektroUtvid /></div>
 @if (!Klar) { <p class="el-mut">Henter …</p> }
 else if (_alle.Count == 0) { <div class="el-kort"><p class="el-tom">Ingen meldinger ennå. Samtalen starter når et tilbud er sendt.</p></div> }
 else
@@ -19,25 +20,26 @@ else
         <div class="liste">
             @foreach (var t in _alle)
             {
-                <a class="el-rad @(t.Id == Id ? "pa" : "")" href="/elektro/meldinger/@t.Id"><span class="el-av">@Initialer(t.KundeNavn)</span><span class="dekk"><b>@t.KundeNavn</b><small class="kutt">@t.Navn</small></span>@if (t.Id != Id && ElektroOversikt.HarUlest(t)) { <span class="el-pille apnet">Ny</span> }</a>
+                <a class="el-rad @(t.Id == Id ? "pa" : "")" href="/elektro/meldinger/@t.Id"><span class="el-av">@Initialer(t.KundeNavn)</span><span class="dekk"><b>@t.KundeNavn</b><small class="kutt">@t.Navn</small><small class="el-sett @(t.AntallApnet > 0 ? "ja" : "")"><Icon Name="@(t.AntallApnet > 0 ? "eye" : "mail")" />@(t.Status == ElektroStatus.Signert ? "Signert" : t.Status == ElektroStatus.Kladd ? "Trukket tilbake" : t.AntallApnet > 0 ? "Åpnet" : "Ikke åpnet ennå")</small></span>@if (t.Id != Id && ElektroOversikt.HarUlest(t)) { <span class="el-pille apnet">Ny</span> }</a>
             }
         </div>
         @if (_valgt is { } v)
         {
             <div class="samtale">
                 <div class="el-kh"><a class="el-kn ik bare-mobil" href="/elektro/meldinger" aria-label="Alle samtaler"><Icon Name="chevron-left" /></a><span class="dekk"><b>@v.KundeNavn</b> <small>@v.Navn</small></span><a class="el-kn s" href="/elektro/tilbud/@v.Id">Åpne tilbudet</a></div>
+                <ElektroApnet Tilbud="v" />
                 <div class="bobler">
                     @foreach (var m in Enumerable.Reverse(v.Meldinger))
                     {
-                        <div @key="m.Id" class="@(m.FraKunde ? "" : "vi")">@m.Tekst<small>@(m.FraKunde ? m.Avsender : m.Avsender ?? "Automatisk") · @m.Tid.ToString("dd.MM HH:mm")</small></div>
+                        <div @key="m.Id" class="@(m.FraKunde ? "" : "vi")">@m.Tekst@foreach (var f in m.Filer) { <a class="fil" href="/elektro/fil/@f.Id" target="_blank"><Icon Name="file-text" />@f.Navn</a> }<small>@if (m.PaEpost) { <Icon Name="mail" /> }@(m.FraKunde ? m.Avsender : m.Avsender ?? "Automatisk") · @m.Tid.ToString("dd.MM HH:mm")</small></div>
                     }
                 </div>
                 @if (v.Status == ElektroStatus.Kladd) { <p class="el-tom">Tilbudet er trukket tilbake. Send det på nytt for å skrive til kunden.</p> }
                 else
                 {
-                    @if (!v.Meldinger[^1].FraKunde && v.Meldinger[^1].Avsender == BrukerNavn && _svart)
+                    @if (_feil is not null)
                     {
-                        <p class="tips">Kunden ser svaret på tilbudssiden. <button type="button" class="el-kn s" @onclick="@(() => _lenke = true)">Gi beskjed til kunden</button></p>
+                        <p class="tips feil" role="alert">@_feil Svaret ligger på tilbudssiden til kunden. <button type="button" class="el-kn s" @onclick="@(() => _lenke = true)">Gi beskjed selv</button></p>
                     }
                     <form class="skriv" @onsubmit="Svar"><textarea class="el-inp" rows="2" maxlength="2000" placeholder="Skriv et svar" aria-label="Skriv et svar" @bind="_tekst" @bind:event="oninput"></textarea><button class="el-kn p" disabled="@(_tekst.Trim() == "")"><Icon Name="send" />Svar</button></form>
                 }
@@ -55,7 +57,8 @@ else
     private List<ElektroTilbud> _alle = [];
     private ElektroTilbud? _valgt;
     private string _tekst = "";
-    private bool _lenke, _svart;
+    private bool _lenke, _opptatt;
+    private string? _feil;
     private int? _sist;
     private readonly CancellationTokenSource _stopp = new();
 
@@ -65,7 +68,7 @@ else
     {
         if (Klar && _sist != Id)
         {
-            (_tekst, _svart, _lenke) = ("", false, false);
+            (_tekst, _feil, _lenke) = ("", null, false);
             await Last();
         }
     }
@@ -97,6 +100,9 @@ else
         }
     }
 
+    // Alle sendte tilbud er med, også før noen har skrevet, så man ser om kunden har åpnet det.
+    private static bool ErSamtale(ElektroTilbud t) => t.Meldinger.Count > 0 || t.Status != ElektroStatus.Kladd;
+
     private async Task Last()
     {
         var id = _sist = Id;
@@ -104,23 +110,24 @@ else
         {
             await Tjeneste.MarkerLestAsync(x);
         }
-        var alle = (await Tjeneste.AlleAsync()).Where(t => t.Meldinger.Count > 0).OrderByDescending(t => t.Meldinger[^1].Id).ToList();
+        var alle = (await Tjeneste.AlleAsync()).Where(ErSamtale).OrderByDescending(t => t.Meldinger.Count > 0 ? t.Meldinger[^1].Tid : t.SendtDato).ToList();
         var valgt = id is { } y ? await Tjeneste.HentAsync(y) : null;
         if (id == Id)
         {
-            (_alle, _valgt) = (alle, valgt is { Meldinger.Count: > 0 } ? valgt : null);
+            (_alle, _valgt) = (alle, valgt is not null && ErSamtale(valgt) ? valgt : null);
         }
     }
 
     private async Task Svar()
     {
-        if (_valgt is null || _tekst.Trim() == "")
+        if (_opptatt || _valgt is null || _tekst.Trim() == "")
         {
             return;
         }
         var tekst = _tekst;
-        (_tekst, _svart) = ("", true);
-        await Tjeneste.SvarAsync(_valgt.Id, tekst, BrukerNavn);
+        (_tekst, _opptatt) = ("", true);
+        _feil = await Tjeneste.SvarAsync(_valgt.Id, tekst, BrukerNavn, Nav.BaseUri);
+        _opptatt = false;
         await Last();
     }
 

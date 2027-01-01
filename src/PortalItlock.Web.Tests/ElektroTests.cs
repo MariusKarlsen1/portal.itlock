@@ -49,6 +49,22 @@ public sealed class ElektroTests : IDisposable
         Tillegg = [new() { Navn = "Lader", Linjer = [new() { Id = "a", Navn = "22 kW", Materiell = 1000 }, new() { Id = "b", Navn = "7 kW", Materiell = 500 }] }]
     };
 
+    [Fact]
+    public async Task Kunden_kan_opprettes_og_rettes_uten_at_resten_av_kundekortet_endres()
+    {
+        var id = await _s.LagreKundeAsync(new Kunde { Navn = " Kari ", Telefon = " ", Type = KundeType.Privatperson });
+        await _db.Kunder.Where(k => k.Id == id).ExecuteUpdateAsync(s => s.SetProperty(k => k.Notater, "Ring før 10").SetProperty(k => k.TripletexKundenummer, "77"));
+        var k = (await _s.KundeAsync(id))!;
+        Assert.Equal(("Kari", null), (k.Navn, k.Telefon));
+        Assert.Equal(id, await _s.LagreKundeAsync(k));
+        Assert.False((await _s.KundeAsync(id))!.TripletexMaSendes);
+        k.Telefon = "99887766";
+        await _s.LagreKundeAsync(k);
+        k = (await _s.KundeAsync(id))!;
+        Assert.Equal(("99887766", "Ring før 10", "77", true), (k.Telefon, k.Notater, k.TripletexKundenummer, k.TripletexMaSendes));
+        Assert.Equal(1, await _db.Kunder.CountAsync());
+    }
+
     private async Task<ElektroTilbud> Sendt(KundeType type = KundeType.Privatperson)
     {
         var kunde = new Kunde { Navn = "Kari", Type = type };

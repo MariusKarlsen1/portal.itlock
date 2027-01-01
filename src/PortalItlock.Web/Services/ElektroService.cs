@@ -10,8 +10,8 @@ namespace PortalItlock.Web.Services;
 /// <summary>
 /// Tilbud i Elektro: lagring, lenken til kunden, meldinger og signering.
 /// Hver operasjon bruker egen databasekobling, så sider som oppdaterer seg selv
-/// ikke kolliderer med det brukeren gjør. Portalen sender ikke e-post til kunder:
-/// brukeren sender lenken selv. Egne ansatte får beskjed på e-post.
+/// ikke kolliderer med det brukeren gjør. Tilbudet og svarene våre
+/// sendes til kunden på e-post når brukeren trykker send, og svar på e-posten havner i samtalen.
 /// </summary>
 public class ElektroService(ApplicationDbContext db, EmailService epost, ITenantContext tenantContext, ILogger<ElektroService> logger)
 {
@@ -59,7 +59,43 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
     public async Task<ElektroTilbud?> HentAsync(int id)
     {
         await using var d = Ny();
-        return await d.ElektroTilbud.AsNoTracking().Include(t => t.Meldinger.OrderBy(m => m.Id)).FirstOrDefaultAsync(t => t.Id == id);
+        var t = await d.ElektroTilbud.AsNoTracking().Include(t => t.Meldinger.OrderBy(m => m.Id)).FirstOrDefaultAsync(t => t.Id == id);
+        if (t?.Meldinger.Any(m => m.EpostId is not null) == true)
+        {
+            var filer = (await d.ElektroFiler.Where(f => f.MeldingId != null && d.ElektroMeldinger.Any(m => m.Id == f.MeldingId && m.TilbudId == id))
+                .Select(f => new { f.Id, f.Navn, f.MeldingId }).ToListAsync()).ToLookup(f => f.MeldingId);
+            t.Meldinger.ForEach(m => m.Filer = filer[m.Id].Select(f => (f.Id, f.Navn)).ToList());
+        }
+        return t;
+    }
+
+    public async Task<Kunde?> KundeAsync(int id)
+    {
+        await using var d = Ny();
+        return await d.Kunder.AsNoTracking().FirstOrDefaultAsync(k => k.Id == id);
+    }
+
+    /// Oppretter kunden (Id = 0), eller retter feltene som vises i Elektro. Alt annet på kunden står urørt.
+    public async Task<int> LagreKundeAsync(Kunde ny)
+    {
+        static string? T(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+        await using var d = Ny();
+        var k = ny.Id == 0 ? null : await d.Kunder.FirstOrDefaultAsync(x => x.Id == ny.Id);
+        if (k is null)
+        {
+            k = new Kunde { Navn = "" };
+            d.Kunder.Add(k);
+        }
+        (k.Navn, k.OrgNr, k.Kontaktperson, k.Telefon, k.Epost) = (ny.Navn.Trim(), T(ny.OrgNr), T(ny.Kontaktperson), T(ny.Telefon), T(ny.Epost));
+        (k.Adresse, k.Postnr, k.Sted) = (T(ny.Adresse), T(ny.Postnr), T(ny.Sted));
+        // Kundetypen ligger ikke i Tripletex, så den alene utløser ingen sending.
+        if (d.Entry(k).State == EntityState.Modified)
+        {
+            k.TripletexMaSendes = true;
+        }
+        k.Type = ny.Type;
+        await d.SaveChangesAsync();
+        return k.Id;
     }
 
     public async Task<int> OpprettAsync(Kunde kunde, int? kontaktId)
@@ -154,7 +190,8 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         : null;
 
     /// Gjør tilbudet klart for kunden. Lenken er den samme når det sendes på nytt.
-    public async Task<string?> SendAsync(int id)
+    /// utenHilsen: e-posten som følger, blir første melding i samtalen.
+    public async Task<string?> SendAsync(int id, bool utenHilsen = false)
     {
         await using var d = Ny();
         var t = await d.ElektroTilbud.Include(x => x.Meldinger).FirstOrDefaultAsync(x => x.Id == id);
@@ -175,12 +212,103 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
         t.SendtInnhold = t.Innhold;
         t.KundeVisning = Skriv(TilKunde(t, i));
         var hilsen = (await d.ElektroOppsett.AsNoTracking().FirstOrDefaultAsync() ?? new ElektroOppsett()).ForsteMelding;
-        if (t.Meldinger.Count == 0 && !string.IsNullOrWhiteSpace(hilsen))
+        if (!utenHilsen && t.Meldinger.Count == 0 && !string.IsNullOrWhiteSpace(hilsen))
         {
             t.Meldinger.Add(new ElektroMelding { Tekst = hilsen.Trim(), Avsender = t.KontaktNavn, Tid = na, Lest = true });
         }
         await d.SaveChangesAsync();
         return null;
+    }
+
+    /// Sender en e-post med lenken til kunden. Svarer kunden på den, kommer svaret inn i samtalen.
+    /// Svaret er en feilmelding når e-posten ikke ble sendt.
+    public async Task<string?> EpostAsync(int id, string tekst, string? avsender, string baseUrl, byte[]? pdf = null)
+    {
+        if (await EpostUtAsync(id, tekst, baseUrl, pdf, false) is { } feil)
+        {
+            return feil;
+        }
+        await LeggTilSvarAsync(id, tekst, avsender, true);
+        return null;
+    }
+
+    private async Task<string?> EpostUtAsync(int id, string tekst, string baseUrl, byte[]? pdf, bool svar)
+    {
+        await using var d = Ny();
+        var t = await d.ElektroTilbud.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
+        if (t?.Token is null || tenantContext.Current is not { } org || Lenke(t, baseUrl) is not { } url)
+        {
+            return "Tilbudet er ikke gjort klart for kunden.";
+        }
+        if (!ElektroEpost.Gyldig(t.KundeEpost))
+        {
+            return string.IsNullOrWhiteSpace(t.KundeEpost) ? "Kunden mangler e-postadresse." : $"«{t.KundeEpost}» er ikke en gyldig e-postadresse.";
+        }
+        var firma = org.PortalVisningsnavn ?? org.Navn;
+        var navn = string.IsNullOrWhiteSpace(t.Navn) ? $"Tilbud {t.Nummer}" : t.Navn;
+        List<(string, string)> fakta = [("Tilbud", EpostMal.E($"{t.Nummer} · {navn}"))];
+        if (t.Status == ElektroStatus.Sendt && t.GyldigTil is { } g)
+        {
+            fakta.Add(("Gyldig til", $"{g:dd.MM.yyyy}"));
+        }
+        if (!string.IsNullOrWhiteSpace(t.KontaktNavn))
+        {
+            fakta.Add(("Kontakt", EpostMal.E(t.KontaktNavn)));
+        }
+        try
+        {
+            var ok = await epost.SendAsync(t.KundeEpost!.Trim(), $"{(svar ? "Re: " : "")}Tilbud {t.Nummer}{(string.IsNullOrWhiteSpace(t.Navn) ? "" : $": {t.Navn}")}", EpostMal.Lag(org, new EpostMal.Innhold
+            {
+                Farge = EpostMal.Bla, Merke = svar ? "Svar" : "Tilbud", Tittel = svar ? $"Svar fra {firma}" : navn, IntroHtml = EpostMal.E(tekst.Trim()).Replace("\n", "<br>"), Fakta = fakta,
+                KnappTekst = "Åpne tilbudet", KnappUrl = url, Tips = "Lurer du på noe? Svar på denne e-posten, så får vi svaret ditt.",
+                Grunn = $"Du får denne e-posten fordi {firma} har laget et tilbud til deg."
+            }), pdf is null ? null : [($"Tilbud {t.Nummer}.pdf", pdf)], ElektroEpost.SvarAdresse(org.Id, t.Token), org.Id);
+            return ok ? null : "E-posten ble ikke sendt. Prøv igjen, eller send lenken selv.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogError(ex, "E-post om elektrotilbud {Id} feilet.", id);
+            return "E-posten ble ikke sendt. Prøv igjen, eller send lenken selv.";
+        }
+    }
+
+    public sealed record Vedlegg(string Navn, string ContentType, byte[] Data);
+
+    /// Kunden har svart på e-posten. False = ikke lagret, så e-posten må legges i den vanlige innboksen.
+    public async Task<bool> EpostSvarAsync(string token, string? epostId, string? fraNavn, string fraEpost, string tekst, IReadOnlyList<Vedlegg> vedlegg, string baseUrl)
+    {
+        if (await FinnAsync(token) is not { } t || t.Meldinger.Count(m => m.FraKunde) >= 200)
+        {
+            return false;
+        }
+        if (epostId is not null && t.Meldinger.Any(m => m.EpostId == epostId))
+        {
+            return true;
+        }
+        var filer = vedlegg.Where(v => v.Data.Length is > 0 and <= 20_000_000).Take(10).ToList();
+        if (tekst.Length == 0)
+        {
+            tekst = filer.Count > 0 ? "Sendte vedlegg" : "Tom e-post";
+        }
+        if (filer.Count < vedlegg.Count)
+        {
+            tekst += "\n\n(Et vedlegg var for stort og er ikke lagret her.)";
+        }
+        var avsender = string.Equals(fraEpost, t.KundeEpost?.Trim(), StringComparison.OrdinalIgnoreCase) ? t.KundeNavn : string.IsNullOrWhiteSpace(fraNavn) ? fraEpost : $"{fraNavn} ({fraEpost})";
+        await using var d = Ny();
+        var m = new ElektroMelding { TilbudId = t.Id, FraKunde = true, Tekst = tekst, Avsender = avsender, Tid = NorskTid.Na, PaEpost = true, EpostId = epostId };
+        d.ElektroMeldinger.Add(m);
+        await d.SaveChangesAsync();
+        if (filer.Count > 0)
+        {
+            d.ElektroFiler.AddRange(filer.Select(v => new ElektroFil { MeldingId = m.Id, Navn = v.Navn, ContentType = v.ContentType, Data = v.Data, Storrelse = v.Data.Length, Dato = m.Tid }));
+            await d.SaveChangesAsync();
+        }
+        if (!t.Meldinger.Any(x => x.FraKunde && !x.Lest))
+        {
+            await VarsleAsync(t, "Ny melding", $"{t.KundeNavn} har svart på e-post", EpostMal.Bla, tekst, $"{baseUrl.TrimEnd('/')}/elektro/meldinger/{t.Id}", "Svar i portalen");
+        }
+        return true;
     }
 
     public async Task ForlengAsync(int id, int dager = 30)
@@ -360,15 +488,24 @@ public class ElektroService(ApplicationDbContext db, EmailService epost, ITenant
 
     // ---------- Meldinger hos oss ----------
 
-    public async Task SvarAsync(int tilbudId, string tekst, string? avsender)
+    /// Lagrer svaret i samtalen og sender det til kunden på e-post. Svaret er en feilmelding når e-posten ikke ble sendt.
+    public async Task<string?> SvarAsync(int tilbudId, string tekst, string? avsender, string baseUrl)
     {
         tekst = tekst.Trim();
         if (tekst.Length == 0)
         {
-            return;
+            return null;
         }
+        var feil = await EpostUtAsync(tilbudId, tekst, baseUrl, null, true);
+        await LeggTilSvarAsync(tilbudId, tekst, avsender, feil is null);
+        return feil;
+    }
+
+    private async Task LeggTilSvarAsync(int tilbudId, string tekst, string? avsender, bool paEpost)
+    {
+        tekst = tekst.Trim();
         await using var d = Ny();
-        d.ElektroMeldinger.Add(new ElektroMelding { TilbudId = tilbudId, Tekst = tekst[..Math.Min(tekst.Length, MaksMelding)], Avsender = avsender, Tid = NorskTid.Na, Lest = true });
+        d.ElektroMeldinger.Add(new ElektroMelding { TilbudId = tilbudId, Tekst = tekst[..Math.Min(tekst.Length, MaksMelding)], Avsender = avsender, Tid = NorskTid.Na, Lest = true, PaEpost = paEpost });
         await d.SaveChangesAsync();
     }
 

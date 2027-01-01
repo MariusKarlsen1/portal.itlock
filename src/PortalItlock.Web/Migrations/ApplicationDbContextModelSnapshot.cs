@@ -3020,6 +3020,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<DateTime>("Dato")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("MeldingId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Navn")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -3031,6 +3034,8 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MeldingId");
 
                     b.HasIndex("TegningId");
 
@@ -3046,10 +3051,16 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Avsender")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("EpostId")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("FraKunde")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("Lest")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PaEpost")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Tekst")
@@ -10643,6 +10654,11 @@ namespace PortalItlock.Web.Migrations
 
             modelBuilder.Entity("PortalItlock.Web.Models.ElektroFil", b =>
                 {
+                    b.HasOne("PortalItlock.Web.Models.ElektroMelding", null)
+                        .WithMany()
+                        .HasForeignKey("MeldingId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("PortalItlock.Web.Models.ElektroTegning", "Tegning")
                         .WithMany()
                         .HasForeignKey("TegningId")
