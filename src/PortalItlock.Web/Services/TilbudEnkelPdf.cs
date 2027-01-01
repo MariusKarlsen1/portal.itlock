@@ -6,8 +6,8 @@ using QuestPDF.Infrastructure;
 
 namespace PortalItlock.Web.Services;
 
-// «Enkelt tilbud»: kunde og firma øverst, linjene under og summen nederst. Forsiden fra
-// Maler kan komme først (huk på tilbudet).
+// «Enkelt tilbud»: kunde og firma øverst, linjene under og summen nederst. Rekkefølgen er
+// forsiden fra Maler (huk på tilbudet), så forbehold og betingelser, og til slutt tilbudet.
 public static class TilbudEnkelPdf
 {
     private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
@@ -23,6 +23,10 @@ public static class TilbudEnkelPdf
         return veiledende is { } v && Math.Abs(Math.Round(v * (1 - rabatt / 100m), 2) - utpris) <= 0.02m
             ? v : Math.Round(utpris / (1 - rabatt / 100m), 2);
     }
+
+    // Et tømt tekstfelt kan ha igjen tomme avsnitt. Det skal ikke gi en blank side.
+    private static bool HarTekst(string? html) => !string.IsNullOrWhiteSpace(html)
+        && !string.IsNullOrWhiteSpace(System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(html, "<(?!img)[^>]*>", "")));
 
     /// Tekstene på en linje når antall og beløp ikke kan regnes rett fra linjen (Elektro).
     public sealed record LinjeTall(string Antall, string Pris, string Rabatt, decimal Belop, string? Under);
@@ -47,7 +51,40 @@ public static class TilbudEnkelPdf
         static string Kr(decimal v) => v.ToString("N2", Kultur);
         static string Inkl(decimal v) => Kr(v + Math.Round(v * Mva, 2));
 
-        return Document.Create(doc => { forside?.Invoke(doc); doc.Page(page =>
+        void Bunn(PageDescriptor page) => page.Footer().PaddingTop(8).Row(r =>
+        {
+            r.RelativeItem().Text(bunnLinje).FontSize(7).FontColor(Dempet).ClampLines(1);
+            r.ConstantItem(120).AlignRight().Text(x =>
+            {
+                x.DefaultTextStyle(s => s.FontSize(7).FontColor(Dempet));
+                x.Span("Side ");
+                x.CurrentPageNumber();
+                x.Span(" / ");
+                x.TotalPages();
+            });
+        });
+
+        // Forbehold og betingelser står på egen side foran tilbudet.
+        void Forbehold(IDocumentContainer doc) => doc.Page(page =>
+        {
+            page.Size(PageSizes.A4);
+            page.MarginHorizontal(1.7f, Unit.Centimetre);
+            page.MarginVertical(1.4f, Unit.Centimetre);
+            page.DefaultTextStyle(x => x.FontSize(9).FontColor(Strek).LineHeight(1.25f));
+            page.Header().PaddingBottom(22).Row(r =>
+            {
+                r.RelativeItem().AlignBottom().Column(c =>
+                {
+                    c.Item().Text($"{tittel} {nr ?? tilbud.Nr}{revTekst}").FontColor(Dempet);
+                    c.Item().Text(tilbud.Tittel).FontSize(12).Bold();
+                });
+                r.ConstantItem(220).Element(e => org.TegnLogo(e, logo, 34, hoyrestilt: true));
+            });
+            page.Content().Column(col => ForsideRenderer.Render(col, tilbud.Forside!));
+            Bunn(page);
+        });
+
+        return Document.Create(doc => { forside?.Invoke(doc); if (HarTekst(tilbud.Forside)) { Forbehold(doc); } doc.Page(page =>
         {
             page.Size(PageSizes.A4);
             page.MarginHorizontal(1.7f, Unit.Centimetre);
@@ -253,27 +290,10 @@ public static class TilbudEnkelPdf
                     Sum("Sum inkl. mva", totaltEks + mva, true, false);
                 });
 
-                // Forbehold og betingelser fra tilbudet står etter summen.
-                if (!string.IsNullOrWhiteSpace(tilbud.Forside))
-                {
-                    col.Item().Height(22);
-                    ForsideRenderer.Render(col, tilbud.Forside);
-                }
                 etter?.Invoke(col);
             });
 
-            page.Footer().PaddingTop(8).Row(r =>
-            {
-                r.RelativeItem().Text(bunnLinje).FontSize(7).FontColor(Dempet).ClampLines(1);
-                r.ConstantItem(120).AlignRight().Text(x =>
-                {
-                    x.DefaultTextStyle(s => s.FontSize(7).FontColor(Dempet));
-                    x.Span("Side ");
-                    x.CurrentPageNumber();
-                    x.Span(" / ");
-                    x.TotalPages();
-                });
-            });
+            Bunn(page);
         }); sider?.Invoke(doc); }).GeneratePdf();
     }
 }

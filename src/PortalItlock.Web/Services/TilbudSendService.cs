@@ -109,7 +109,7 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
     {
         try
         {
-            return await epost.SendAsync(til.Trim(), $"{(svar ? "Re: " : "")}Tilbud {nr}: {u.Tittel}", EpostHtml(org, nr, u.Tittel, u.GyldigTil, u.SendtAvNavn, tekst, url, svar),
+            return await epost.SendAsync(til.Trim(), $"{(svar ? "Re: " : "")}Tilbud {nr}: {u.Tittel}", EpostHtml(org, nr, u.Tittel, u.GyldigTil, u.SendtAvNavn, tekst, svar ? $"{url}&chat=1" : url, svar, svar ? "Se svaret" : null),
                 pdf is null ? null : [($"Tilbud {nr}.pdf", pdf)], ElektroEpost.LasSvarAdresse(org.Id, u.Token), org.Id, avsender);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -289,6 +289,12 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         {
             (f.TilbudUtsendingId, f.TilbudId) = (u.Id, u.TilbudId);
             f.KundeId ??= u.KundeId;
+            var epost = f.Kanal == ForesporselKanal.Epost;
+            d.TilbudMeldinger.Add(new TilbudMelding
+            {
+                TilbudId = u.TilbudId, TilbudUtsendingId = u.Id, Foresporsel = f, FraKunde = true, PaEpost = epost, Tid = NorskTid.Na,
+                Avsender = string.IsNullOrWhiteSpace(f.FraNavn) ? f.FraEpost : f.FraNavn, Tekst = epost ? ElektroEpost.Rens(f.Innhold, f.InnholdHtml) : f.Innhold
+            });
         }
     }
 
@@ -306,6 +312,91 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         }
         // Er tilbudet sendt på nytt, får kunden den nyeste lenken.
         var siste = await SisteAsync(u.TilbudId) ?? u;
-        return await EpostAsync(org, siste, u.Tilbud.Nr, tekst, true, KundeUrl(baseUrl, org.Id, siste.Token), null, f.FraEpost, avsender) ? null : "E-posten ble ikke sendt. Prøv igjen.";
+        if (!await EpostAsync(org, siste, u.Tilbud.Nr, tekst, true, KundeUrl(baseUrl, org.Id, siste.Token), null, f.FraEpost, avsender))
+        {
+            return "E-posten ble ikke sendt. Prøv igjen.";
+        }
+        await using var d = db.UtenVersjon();
+        d.TilbudMeldinger.Add(new TilbudMelding { TilbudId = u.TilbudId, TilbudUtsendingId = siste.Id, ForesporselId = f.Id, Avsender = avsender, Tekst = tekst.Trim(), Tid = NorskTid.Na, PaEpost = true });
+        await d.SaveChangesAsync();
+        return null;
     }
+
+    // ---------- Meldinger på tilbudet ----------
+
+    public sealed record Fil(int Id, string Navn);
+    /// Mottaker er adressen svaret går til. Null når kunden ikke har noen e-postadresse her.
+    public sealed record Samtale(List<TilbudMelding> Meldinger, Dictionary<int, List<Fil>> Filer, string? Mottaker, bool Sendt, int Ulest);
+
+    /// Alt som er skrevet om tilbudet, eldste først. Har egen kobling, så den kan hentes mens siden er i bruk.
+    public async Task<Samtale> SamtaleAsync(int tilbudId, bool merkLest = false)
+    {
+        await using var d = db.UtenVersjon();
+        var meldinger = await d.TilbudMeldinger.AsNoTracking().Where(m => m.TilbudId == tilbudId).OrderBy(m => m.Tid).ThenBy(m => m.Id).ToListAsync();
+        var ider = meldinger.Where(m => m.FraKunde && m.ForesporselId != null).Select(m => m.ForesporselId!.Value).Distinct().ToList();
+        if (merkLest)
+        {
+            await d.Foresporsler.Where(f => ider.Contains(f.Id) && !f.Lest).ExecuteUpdateAsync(s => s.SetProperty(f => f.Lest, true));
+        }
+        var ulest = merkLest ? 0 : await d.Foresporsler.CountAsync(f => ider.Contains(f.Id) && !f.Lest);
+        var filer = (await d.ForesporselMedia.AsNoTracking().Where(x => ider.Contains(x.ForesporselId) && !x.ErInline).Select(x => new { x.ForesporselId, x.Id, x.Filnavn }).ToListAsync())
+            .GroupBy(x => x.ForesporselId).ToDictionary(g => g.Key, g => g.Select(x => new Fil(x.Id, x.Filnavn)).ToList());
+        var u = await d.TilbudUtsendinger.AsNoTracking().Where(x => x.TilbudId == tilbudId && x.Aktiv).OrderByDescending(x => x.Id).FirstOrDefaultAsync();
+        return new(meldinger, filer, u is null ? null : await MottakerAsync(d, u), u is not null, ulest);
+    }
+
+    // Den som sist skrev på det tilbudet som gjelder nå, ellers den tilbudet ble sendt til.
+    private static async Task<string?> MottakerAsync(ApplicationDbContext d, TilbudUtsending u)
+    {
+        var sist = await d.Foresporsler.AsNoTracking().Where(f => f.TilbudUtsendingId == u.Id).OrderByDescending(f => f.Id).Select(f => f.FraEpost).FirstOrDefaultAsync();
+        return ElektroEpost.Gyldig(sist) ? sist!.Trim() : ElektroEpost.Gyldig(u.TilEpost) ? u.TilEpost!.Trim() : null;
+    }
+
+    /// Vi skriver til kunden fra tilbudet. Med Feil er ingenting sendt eller lagret.
+    public async Task<(string? Feil, string? Info)> SkrivAsync(int tilbudId, string tekst, string baseUrl, int? brukerId, string? avsender)
+    {
+        tekst = tekst.Trim();
+        if (tekst.Length is 0 or > MaksTekst)
+        {
+            return (tekst.Length == 0 ? "Skriv en melding først." : $"Meldingen er for lang. Den kan ha {MaksTekst} tegn.", null);
+        }
+        await using var d = db.UtenVersjon();
+        var u = await d.TilbudUtsendinger.AsNoTracking().Include(x => x.Tilbud).Where(x => x.TilbudId == tilbudId && x.Aktiv).OrderByDescending(x => x.Id).FirstOrDefaultAsync();
+        if (u?.Tilbud is null || tenantContext.Current is not { } org)
+        {
+            return ("Send tilbudet til kunden først.", null);
+        }
+        var til = await MottakerAsync(d, u);
+        if (til is not null && !await EpostAsync(org, u, u.Tilbud.Nr, tekst, true, KundeUrl(baseUrl, org.Id, u.Token), null, til, avsender))
+        {
+            return ("E-posten ble ikke sendt. Prøv igjen.", null);
+        }
+        // Svaret står også på den siste forespørselen fra kunden, så den ikke ser ubesvart ut.
+        var f = await d.Foresporsler.Where(x => x.TilbudUtsendingId == u.Id).OrderByDescending(x => x.Id).FirstOrDefaultAsync();
+        if (f is not null)
+        {
+            f.Lest = true;
+            d.ForesporselNotater.Add(new ForesporselNotat { ForesporselId = f.Id, Tekst = $"{(til is null ? "Svar lagt på tilbudssiden" : "Svar sendt på e-post")}: {tekst}", ErSystem = true, OpprettetAvBrukerId = brukerId });
+            if (f.Status == ForesporselStatus.Ny)
+            {
+                f.Status = ForesporselStatus.UnderBehandling;
+                d.ForesporselNotater.Add(new ForesporselNotat { ForesporselId = f.Id, Tekst = "Status endret fra Ny til Under behandling.", ErSystem = true, OpprettetAvBrukerId = brukerId });
+            }
+        }
+        d.TilbudMeldinger.Add(new TilbudMelding { TilbudId = tilbudId, TilbudUtsendingId = u.Id, ForesporselId = f?.Id, Avsender = avsender, Tekst = tekst, Tid = NorskTid.Na, PaEpost = til is not null });
+        await d.SaveChangesAsync();
+        return (null, til is null ? "Kunden har ingen e-postadresse her. Meldingen ligger på tilbudssiden, så gi beskjed til kunden selv." : null);
+    }
+
+    // Er tilbudet sendt på nytt til en annen kunde, får den nye ikke se samtalen med den forrige. En gammel lenke viser bare sitt eget.
+    private static IQueryable<TilbudMelding> ForKunden(ApplicationDbContext d, TilbudUtsending u) => d.TilbudMeldinger.Where(m => m.TilbudId == u.TilbudId
+        && (m.TilbudUtsendingId == u.Id || (u.Aktiv && d.TilbudUtsendinger.Any(x => x.Id == m.TilbudUtsendingId && x.KundeNavn == u.KundeNavn))));
+
+    /// Samtalen slik kunden ser den.
+    public async Task<object> KundeMeldingerAsync(TilbudUtsending u) =>
+        (await ForKunden(db, u).AsNoTracking().OrderBy(m => m.Tid).ThenBy(m => m.Id).ToListAsync())
+            .Select(m => new { kunde = m.FraKunde, tekst = m.Tekst.Length > 0 ? m.Tekst : "(vedlegg)", tid = m.Tid.ToString("dd.MM.yyyy HH:mm"), fra = m.FraKunde ? null : m.Avsender, ny = !m.FraKunde && m.KundeLest == null }).ToList();
+
+    public async Task KundeLestAsync(TilbudUtsending u) =>
+        await ForKunden(db, u).Where(m => !m.FraKunde && m.KundeLest == null).ExecuteUpdateAsync(s => s.SetProperty(m => m.KundeLest, NorskTid.Na));
 }

@@ -9526,6 +9526,49 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("TilbudLinjer");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.TilbudMelding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Avsender")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ForesporselId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("FraKunde")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("KundeLest")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("PaEpost")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Tekst")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("Tid")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TilbudId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("TilbudUtsendingId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ForesporselId");
+
+                    b.HasIndex("TilbudId");
+
+                    b.ToTable("TilbudMeldinger");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.TilbudUtsending", b =>
                 {
                     b.Property<int>("Id")
@@ -12416,6 +12459,24 @@ namespace PortalItlock.Web.Migrations
                     b.Navigation("Component");
 
                     b.Navigation("PlukketAvBruker");
+
+                    b.Navigation("Tilbud");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.TilbudMelding", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Foresporsel", "Foresporsel")
+                        .WithMany()
+                        .HasForeignKey("ForesporselId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("PortalItlock.Web.Models.Tilbud", "Tilbud")
+                        .WithMany()
+                        .HasForeignKey("TilbudId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Foresporsel");
 
                     b.Navigation("Tilbud");
                 });

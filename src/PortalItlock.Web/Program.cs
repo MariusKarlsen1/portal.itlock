@@ -2223,6 +2223,19 @@ app.MapPost("/t/{nokkel}/apnet", async (string nokkel, HttpContext http) =>
     return ElektroSvar(null);
 }).AllowAnonymous().RequireRateLimiting("kundelenke");
 
+app.MapGet("/t/{nokkel}/meldinger", async (string nokkel, HttpContext http) =>
+    await TilbudLenkeAsync(http, nokkel) is { } x ? Results.Json(await x.Tjeneste.KundeMeldingerAsync(x.Side.Utsending)) : Results.NotFound())
+    .AllowAnonymous().RequireRateLimiting("kundelenke");
+
+app.MapPost("/t/{nokkel}/lest", async (string nokkel, HttpContext http) =>
+{
+    if ((http.User.Identity?.IsAuthenticated != true || http.Request.Query.ContainsKey("k")) && await TilbudLenkeAsync(http, nokkel) is { } x)
+    {
+        await x.Tjeneste.KundeLestAsync(x.Side.Utsending);
+    }
+    return ElektroSvar(null);
+}).AllowAnonymous().RequireRateLimiting("kundelenke");
+
 app.MapPost("/t/{nokkel}/melding", async (string nokkel, ElektroMeldingBody body, HttpContext http) =>
     ElektroSvar(await TilbudLenkeAsync(http, nokkel) is { } x ? await x.Tjeneste.KundeMeldingAsync(x.Side.Utsending.Token, body.Tekst) : ElektroBorte))
     .AllowAnonymous().RequireRateLimiting("login");

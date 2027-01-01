@@ -176,6 +176,10 @@
                                         <span class="ol-fra">@(string.IsNullOrWhiteSpace(f.FraNavn) ? f.FraEpost : f.FraNavn)@if (f.Kanal == ForesporselKanal.Driftsportal) {<em class="ol-drift-merke">(driftsmelding)</em>}</span>
                                         <span class="ol-emne">@f.Emne</span>
                                         <span class="ol-forh">@Forhand(f)</span>
+                                        @if (TilbudFor(f) is { } ft)
+                                        {
+                                            <span class="ol-tilbud" title="@($"Tilbud {ft.Nr} · {ft.Tittel}")"><Icon Name="file-text" /><span>Tilbud @ft.Nr · @(ft.Prosjekt?.Navn ?? ft.Tittel)</span></span>
+                                        }
                                     </span>
                                     <span class="ol-rad-r">
                                         <span>@KortTid(f.MottattDato)</span>
@@ -275,7 +279,7 @@
                                     }
                                     @if (_valgt.TilbudId is int tbId)
                                     {
-                                        <a href="@($"/tilbud/{tbId}")"><Icon Name="file-text" />@(_valgt.TilbudUtsendingId is null ? "Tilbud laget fra forespørselen" : "Gjelder tilbudet vi sendte")</a>
+                                        <a href="@($"/tilbud/{tbId}{(_valgt.TilbudUtsendingId is null ? "" : "?fane=meldinger")}")"><Icon Name="file-text" />@(TilbudFor(_valgt) is { } vt ? $"Tilbud {vt.Nr} · {vt.Tittel}{(vt.Prosjekt is { } vp && vp.Navn != vt.Tittel ? $" · {vp.Navn}" : "")}" : "Tilbud laget fra forespørselen")</a>
                                     }
                                 </div>
                             }
@@ -770,6 +774,9 @@
         }
     }
 
+    private Dictionary<int, Tilbud> _tilbudFor = [];
+    private Tilbud? TilbudFor(Foresporsel f) => f.TilbudUtsendingId is not null && f.TilbudId is { } id ? _tilbudFor.GetValueOrDefault(id) : null;
+
     private async Task LastDataAsync()
     {
         var valgtId = _valgt?.Id;
@@ -781,6 +788,10 @@
             .Include(f => f.AnsvarligBruker)
             .OrderByDescending(f => f.MottattDato)
             .ToListAsync();
+
+        // Svar fra kunder merkes med tilbudet og prosjektet de gjelder.
+        var tilbudIder = _foresporsler.Where(f => f.TilbudUtsendingId is not null && f.TilbudId is not null).Select(f => f.TilbudId!.Value).Distinct().ToList();
+        _tilbudFor = tilbudIder.Count == 0 ? [] : await Db.Tilbud.AsNoTracking().Include(t => t.Prosjekt).Where(t => tilbudIder.Contains(t.Id)).ToDictionaryAsync(t => t.Id);
 
         // Vedleggslisten viser kun Id/Filnavn (selve nedlastingen skjer via
         // /foresporselmedia/{id}/fil, uten å gå via C#) - henter derfor KUN

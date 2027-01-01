@@ -120,10 +120,24 @@ public class TilbudForsiderTests
         await db.SaveChangesAsync();
         var pdf = (await svc.GenerateAsync(t.Id))!;
         Assert.Equal(uten + 1, PDFtoImage.Conversion.GetPageCount(pdf));
+        // Forsiden først, så forbehold på egen side, og til slutt tilbudet. Et tømt felt gir ingen side.
+        t.Forside = "<p><br></p><p>&nbsp;</p>";
+        await db.SaveChangesAsync();
+        Assert.Equal(uten + 1, PDFtoImage.Conversion.GetPageCount((await svc.GenerateAsync(t.Id))!));
+        t.Forside = "<h2>Forbehold</h2><ul><li>Prisen gjelder i normal arbeidstid.</li><li>Strøm skal være klart.</li></ul>";
+        await db.SaveChangesAsync();
+        pdf = (await svc.GenerateAsync(t.Id))!;
+        Assert.Equal(uten + 2, PDFtoImage.Conversion.GetPageCount(pdf));
+        t.EnkelMedForside = false;
+        await db.SaveChangesAsync();
+        Assert.Equal(uten + 1, PDFtoImage.Conversion.GetPageCount((await svc.GenerateAsync(t.Id))!));
         if (Environment.GetEnvironmentVariable("TPDF_UT") is { Length: > 0 } ut)
         {
-            using var side = File.Create(Path.Combine(ut, "enkel-side2.png"));
-            PDFtoImage.Conversion.SavePng(side, pdf, page: 1);
+            for (var i = 0; i < 3; i++)
+            {
+                using var side = File.Create(Path.Combine(ut, $"enkel-side{i + 1}.png"));
+                PDFtoImage.Conversion.SavePng(side, pdf, page: i);
+            }
         }
     }
 

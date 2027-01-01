@@ -179,6 +179,66 @@ public sealed class LasTilbudSendTests : IDisposable
     }
 
     [Fact]
+    public async Task Samtalen_lagres_paa_tilbudet_og_kunden_ser_svarene()
+    {
+        var t = await Nytt();
+        Assert.Equal("Send tilbudet til kunden først.", (await _s.SkrivAsync(t.Id, "Hei", Url, null, "Ola Nes")).Feil);
+        var u = await Sendt(t);
+        Assert.Null(await _s.KundeMeldingAsync(u.Token, "Når kan dere komme?"));
+        var s = await _s.SamtaleAsync(t.Id);
+        Assert.Equal((1, 1, "kari@kunde.invalid"), (s.Meldinger.Count, s.Ulest, s.Mottaker));
+        Assert.Equal(0, (await _s.SamtaleAsync(t.Id, true)).Ulest);
+
+        Assert.Equal((null, null), await _s.SkrivAsync(t.Id, "På mandag", Url, null, "Ola Nes"));
+        Assert.Contains("chat=1", _epost.Sendt[^1].Html);
+        _epost.Virker = false;
+        Assert.NotNull((await _s.SkrivAsync(t.Id, "Går ikke", Url, null, "Ola Nes")).Feil);
+        _epost.Virker = true;
+        _db.ChangeTracker.Clear();
+        var f = await _db.Foresporsler.Include(x => x.Notater).SingleAsync();
+        Assert.True(f.Lest);
+        Assert.Equal(ForesporselStatus.UnderBehandling, f.Status);
+        Assert.Contains(f.Notater, n => n.Tekst.Contains("På mandag"));
+
+        string Json(object o) => System.Text.Json.JsonSerializer.Serialize(o, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        var ser = Json(await _s.KundeMeldingerAsync(u));
+        Assert.Contains("På mandag", ser);
+        Assert.Contains("\"ny\":true", ser);
+        Assert.DoesNotContain("Går ikke", ser);
+        await _s.KundeLestAsync(u);
+        Assert.DoesNotContain("\"ny\":true", Json(await _s.KundeMeldingerAsync(u)));
+
+        // Sendt på nytt til samme kunde: samtalen følger med. Til en annen kunde: den gjør ikke det.
+        var u2 = await Sendt(t);
+        Assert.Contains("På mandag", Json(await _s.KundeMeldingerAsync(u2)));
+        (await _db.Kunder.SingleAsync()).Navn = "Per";
+        await _db.SaveChangesAsync();
+        var u3 = await Sendt(t, Utkast("per@kunde.invalid"));
+        Assert.Equal("[]", Json(await _s.KundeMeldingerAsync(u3)));
+        Assert.Equal("per@kunde.invalid", (await _s.SamtaleAsync(t.Id)).Mottaker);
+
+        // Slettes forespørselen, står meldingene fortsatt på tilbudet.
+        _db.Foresporsler.Remove(f);
+        await _db.SaveChangesAsync();
+        Assert.Equal(2, (await _s.SamtaleAsync(t.Id)).Meldinger.Count);
+    }
+
+    [Fact]
+    public async Task Svar_paa_epost_legges_i_samtalen_uten_sitatet()
+    {
+        var t = await Nytt();
+        var u = await Sendt(t);
+        var f = new Foresporsel { FraEpost = "kari@kunde.invalid", FraNavn = "Kari", Emne = "Re: Tilbud", Innhold = "Det er greit.\n> Hei Kari" };
+        await _s.KnyttAsync(f, u.Token);
+        _db.Foresporsler.Add(f);
+        await _db.SaveChangesAsync();
+        var m = Assert.Single((await _s.SamtaleAsync(t.Id)).Meldinger);
+        Assert.Equal(("Det er greit.", "Kari", true, f.Id), (m.Tekst, m.Avsender, m.PaEpost, m.ForesporselId));
+        Assert.Null(await _s.SvarAsync(f, "Fint", Url, "Ola Nes"));
+        Assert.Equal("Fint", (await _s.SamtaleAsync(t.Id)).Meldinger[^1].Tekst);
+    }
+
+    [Fact]
     public void Kundesiden_escaper_og_har_bare_godta_naar_det_kan_signeres()
     {
         var u = new TilbudUtsending { Tittel = "<script>x", KundeNavn = "Kari", Sum = 1000, Aktiv = true };

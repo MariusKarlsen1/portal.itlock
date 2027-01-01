@@ -1,0 +1,137 @@
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@using Microsoft.EntityFrameworkCore
+@implements IDisposable
+@inject TilbudSendService Tjeneste
+@inject ApplicationDbContext Db
+@inject NavigationManager Nav
+
+@* Samtalen med kunden om tilbudet. Det kunden skriver, ligger også i Forespørsler. Nye meldinger kommer inn av seg selv. *@
+<div class="tm">
+    @if (_s is null) { <p class="tm-tom">Henter …</p> }
+    else
+    {
+        <div class="tm-bobler">
+            @for (var n = _s.Meldinger.Count - 1; n >= 0; n--)
+            {
+                var m = _s.Meldinger[n];
+                <div @key="m.Id" class="tm-bo @(m.FraKunde ? "" : "vi")">
+                    <b>@(string.IsNullOrWhiteSpace(m.Avsender) ? (m.FraKunde ? "Kunden" : "Oss") : m.Avsender)</b>
+                    @if (m.Tekst.Length > 0) { <span>@m.Tekst</span> }
+                    @if (m is { FraKunde: true, ForesporselId: { } fid })
+                    {
+                        @foreach (var f in _s.Filer.GetValueOrDefault(fid) ?? [])
+                        {
+                            <a href="@($"/foresporselmedia/{f.Id}/fil")" target="_blank"><Icon Name="paperclip" />@f.Navn</a>
+                        }
+                    }
+                    <small>@m.Tid.ToString("dd.MM.yyyy HH:mm")@(m.PaEpost ? " · e-post" : "")@(m.KundeLest is { } l ? $" · lest av kunden {l:dd.MM HH:mm}" : "")@if (m is { FraKunde: true, ForesporselId: { } id }) { <text> · </text><a href="@($"/foresporsler?id={id}")">Åpne i Forespørsler</a> }</small>
+                </div>
+            }
+            @if (_s.Meldinger.Count == 0) { <p class="tm-tom">@(_s.Sendt ? "Ingen meldinger ennå. Skriv til kunden under." : "Når tilbudet er sendt, kan du og kunden skrive til hverandre her.")</p> }
+        </div>
+        @if (_s.Sendt)
+        {
+            <form class="tm-skriv" @onsubmit="Send">
+                <textarea rows="3" maxlength="@TilbudSendService.MaksTekst" placeholder="Skriv en melding til kunden" aria-label="Skriv en melding til kunden" @bind="_tekst" @bind:event="oninput"></textarea>
+                <div>
+                    <small>@(_s.Mottaker is null ? "Kunden har ingen e-postadresse her. Meldingen legges på tilbudssiden." : $"Sendes på e-post til {_s.Mottaker} og legges på tilbudssiden.")</small>
+                    <button class="tm-send" disabled="@(_opptatt || string.IsNullOrWhiteSpace(_tekst))"><Icon Name="send" />@(_opptatt ? "Sender …" : "Send")</button>
+                </div>
+            </form>
+            @if (_feil is not null) { <p class="tm-feil" role="alert">@_feil</p> }
+            @if (_info is not null) { <p class="tm-info" role="status">@_info</p> }
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int TilbudId { get; set; }
+    [Parameter] public int? BrukerId { get; set; }
+    [Parameter] public EventCallback<(int Antall, int Ulest)> Oppdatert { get; set; }
+
+    private TilbudSendService.Samtale? _s;
+    private int _sist;
+    private bool _opptatt;
+    private string _tekst = "";
+    private string? _feil, _info;
+    private readonly CancellationTokenSource _stopp = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_sist != TilbudId)
+        {
+            (_sist, _s, _tekst, _feil, _info) = (TilbudId, null, "", null, null);
+            await Last();
+        }
+    }
+
+    protected override void OnAfterRender(bool forste)
+    {
+        if (forste)
+        {
+            _ = Folg();
+        }
+    }
+
+    private async Task Folg()
+    {
+        using var klokke = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (await klokke.WaitForNextTickAsync(_stopp.Token))
+            {
+                await InvokeAsync(async () => { await Last(); StateHasChanged(); });
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or Microsoft.Data.Sqlite.SqliteException)
+        {
+        }
+    }
+
+    private async Task Last()
+    {
+        var id = TilbudId;
+        var s = await Tjeneste.SamtaleAsync(id, merkLest: true);
+        if (id == TilbudId)
+        {
+            var nytt = _s is null || _s.Meldinger.Count != s.Meldinger.Count;
+            _s = s;
+            if (nytt)
+            {
+                await Oppdatert.InvokeAsync((s.Meldinger.Count, 0));
+            }
+        }
+    }
+
+    private async Task Send()
+    {
+        if (_opptatt || string.IsNullOrWhiteSpace(_tekst))
+        {
+            return;
+        }
+        (_opptatt, _feil, _info) = (true, null, null);
+        try
+        {
+            await using var d = Db.UtenVersjon();
+            var navn = await d.Brukere.AsNoTracking().Where(b => b.Id == BrukerId).Select(b => b.Navn).FirstOrDefaultAsync();
+            (_feil, _info) = await Tjeneste.SkrivAsync(TilbudId, _tekst, Nav.BaseUri, BrukerId, navn);
+            if (_feil is null)
+            {
+                _tekst = "";
+            }
+        }
+        finally
+        {
+            _opptatt = false;
+        }
+        await Last();
+    }
+
+    public void Dispose()
+    {
+        _stopp.Cancel();
+        _stopp.Dispose();
+    }
+}

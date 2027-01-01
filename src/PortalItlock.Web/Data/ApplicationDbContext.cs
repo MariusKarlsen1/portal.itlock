@@ -130,6 +130,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<ArbeidsordreKodeLinje> ArbeidsordreKodeLinjer => Set<ArbeidsordreKodeLinje>();
     public DbSet<TilbudHendelse> TilbudHendelser => Set<TilbudHendelse>();
     public DbSet<TilbudUtsending> TilbudUtsendinger => Set<TilbudUtsending>();
+    public DbSet<TilbudMelding> TilbudMeldinger => Set<TilbudMelding>();
     public DbSet<TilbudLinje> TilbudLinjer => Set<TilbudLinje>();
     public DbSet<MonteringLinje> MonteringLinjer => Set<MonteringLinje>();
     public DbSet<ServiceMinuttLinje> ServiceMinuttLinjer => Set<ServiceMinuttLinje>();
@@ -1874,6 +1875,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
         modelBuilder.Entity<TilbudUtsending>().HasOne(u => u.Tilbud).WithMany().HasForeignKey(u => u.TilbudId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<TilbudUtsending>().HasIndex(u => u.Token).IsUnique();
+        modelBuilder.Entity<TilbudMelding>().HasOne(m => m.Tilbud).WithMany().HasForeignKey(m => m.TilbudId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<TilbudMelding>().HasOne(m => m.Foresporsel).WithMany().HasForeignKey(m => m.ForesporselId).OnDelete(DeleteBehavior.SetNull);
 
         modelBuilder.Entity<TilbudHendelse>()
             .HasOne(h => h.Tilbud)
