@@ -59,9 +59,73 @@ public static class TemaCss
         {
             css += Ensretting(tema);
         }
+        else if (tema.Ramme is not null && fil == "PortalItlock.Web.styles.css")
+        {
+            css += Rammer(tema.Ramme, css, Les(filer, "app.css"), Les(filer, "elektro.css"));
+        }
 
         Cache[nokkel] = (info.LastModified, css);
         return css;
+    }
+
+    private static string Les(IFileProvider filer, string fil)
+    {
+        var info = filer.GetFileInfo(fil);
+        if (!info.Exists)
+        {
+            return "";
+        }
+
+        using var leser = new StreamReader(info.CreateReadStream());
+        return leser.ReadToEnd();
+    }
+
+    private static readonly Regex Kommentar = new(@"/\*.*?\*/", RegexOptions.Compiled | RegexOptions.Singleline);
+    private static readonly Regex Regel = new(@"([^{};]+)\{([^{}]*)\}", RegexOptions.Compiled);
+    private static readonly Regex Radius = new(@"border-radius:\s*([\d.]+)(px|rem)", RegexOptions.Compiled);
+    private static readonly Regex HelKant = new(@"(?<![\w-])border:\s*[\d.]+px\s+solid", RegexOptions.Compiled);
+    private static readonly Regex HvitFlate = new(@"(?<![\w-])background(-color)?:\s*(#fff\b|#ffffff\b|white\b|var\(--itlock-surface)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Hvite bokser med kant og runde hjørner (14-30 px), lest ut av stilarkene.
+    // Da får også nye sider rammen uten at de må føres opp et sted.
+    public static IReadOnlyList<string> Bokser(params string[] stilark) => stilark
+        .SelectMany(css => Regel.Matches(Kommentar.Replace(css, "")))
+        .Where(m => HelKant.IsMatch(m.Groups[2].Value) && HvitFlate.IsMatch(m.Groups[2].Value) && ErBoks(m.Groups[2].Value))
+        .SelectMany(m => m.Groups[1].Value.Split(','))
+        .Select(s => Regex.Replace(s, @"\s+", " ").Trim())
+        .Where(s => s.Length > 0 && !s.Contains(':') && !s.Contains('(') && !s.Contains(')') && !s.Contains('@'))
+        .Distinct()
+        .ToList();
+
+    private static bool ErBoks(string regel)
+    {
+        var m = Radius.Match(regel);
+        if (!m.Success)
+        {
+            return false;
+        }
+
+        var px = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * (m.Groups[2].Value == "rem" ? 16 : 1);
+        return px is >= 14 and <= 30;
+    }
+
+    // Strek rundt de ytterste boksene. Bokser inne i en annen boks beholder
+    // den rolige kantfargen. Elektro er alltid lys, også i mørk modus.
+    public static string Rammer(string farge, params string[] stilark)
+    {
+        var bokser = Bokser(stilark);
+        if (bokser.Count == 0)
+        {
+            return "";
+        }
+
+        var alle = string.Join(",", bokser);
+        return $$"""
+
+            /* ---------- Ramme rundt de store boksene ---------- */
+            html .el { --itlock-bg: #fff; --itlock-korn: none; }
+            :is(html:not([data-theme="dark"]) .content, .el-side) :is({{alle}}):not(:is({{alle}}) *) { border-color: {{farge}} !important; box-shadow: none !important; }
+            """;
     }
 
     public static string Omfarg(string css, int tone)

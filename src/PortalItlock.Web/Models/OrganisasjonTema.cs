@@ -22,7 +22,10 @@ public sealed record OrganisasjonTema(
     string? Kant = null,
     // Fargetone (0-360) som alle varme farger i stilarkene flyttes til
     // (se TemaCss), eller null for å bruke stilarkene som de er.
-    int? Omfarging = null)
+    int? Omfarging = null,
+    // Farge på streken rundt de store (ytterste) boksene, eller null for
+    // vanlig kantfarge. Temaer med ramme har helt ren bakgrunn uten korn.
+    string? Ramme = null)
 {
     public static readonly OrganisasjonTema Standard = new(
         Id: "Standard",
@@ -52,7 +55,18 @@ public sealed record OrganisasjonTema(
         Kant: "#E0E3E8",
         Omfarging: 214);
 
-    public static readonly IReadOnlyList<OrganisasjonTema> Alle = [Standard, Marinbla];
+    // Som Marineblå, men med hvit bakgrunn og svart strek rundt de store boksene.
+    public static readonly OrganisasjonTema MarinblaHvit = Marinbla with
+    {
+        Id = "MarinblaHvit",
+        Navn = "Marineblå hvit",
+        Beskrivelse = "Som Marineblå, men med hvit bakgrunn og svart strek rundt de store boksene.",
+        Bakgrunn = "#FFFFFF",
+        Kant = "#CDD2DA",
+        Ramme = "#1B1E24"
+    };
+
+    public static readonly IReadOnlyList<OrganisasjonTema> Alle = [Standard, Marinbla, MarinblaHvit];
 
     public static OrganisasjonTema FraId(string? id) =>
         Alle.FirstOrDefault(t => t.Id == id) ?? Standard;

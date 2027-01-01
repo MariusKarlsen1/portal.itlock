@@ -37,5 +37,33 @@ public class TemaCssTests
         Assert.Equal("kassa.css?v=3", TemaCss.Href(OrganisasjonTema.Marinbla, "kassa.css", 3));
     }
 
+    [Fact]
+    public void Rammer_TarBareStoreHviteBokserMedKant()
+    {
+        const string css = """
+            /* .kommentar { border: 1px solid red; border-radius: 16px; background: #fff } */
+            .kort[b-1], .panel[b-1] { border: 1px solid #ddd; border-radius: 18px; background: #fff; }
+            @media (max-width: 800px) { .smal { border: 1px solid #ddd; border-radius: 1rem; background-color: var(--itlock-surface); } }
+            .pille { border: 1px solid #ddd; border-radius: 999px; background: #fff; }
+            .felt { border: 1px solid #ddd; border-radius: 8px; background: #fff; }
+            .farget { border: 1px solid #ddd; border-radius: 16px; background: #eee; }
+            .utenkant { border-radius: 16px; background: #fff; }
+            .kort[b-1]:hover { border: 1px solid #000; border-radius: 18px; background: #fff; }
+            """;
+
+        Assert.Equal([".kort[b-1]", ".panel[b-1]", ".smal"], TemaCss.Bokser(css));
+        Assert.Contains("border-color: #1B1E24", TemaCss.Rammer("#1B1E24", css));
+        Assert.Equal("", TemaCss.Rammer("#1B1E24", ".a{color:red}"));
+    }
+
+    [Fact]
+    public void MarinblaHvit_HarHvitBakgrunnOgErValgbar()
+    {
+        Assert.Same(OrganisasjonTema.MarinblaHvit, OrganisasjonTema.FraId("MarinblaHvit"));
+        Assert.Equal("#FFFFFF", OrganisasjonTema.MarinblaHvit.Bakgrunn);
+        Assert.Equal(OrganisasjonTema.Marinbla.Primaer, OrganisasjonTema.MarinblaHvit.Primaer);
+        Assert.Null(OrganisasjonTema.Marinbla.Ramme);
+    }
+
     private static string Omfarg(string css) => TemaCss.Omfarg(css, 214);
 }
