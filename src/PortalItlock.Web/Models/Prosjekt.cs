@@ -26,6 +26,9 @@ public class Prosjekt
     public DateTime? ModellOpplastet { get; set; }
     public string? ModellOpplastetAv { get; set; }
     public ProsjektStatus? Status { get; set; }
+
+    /// Lager: alle varene bestilles til jobben, ingenting tas av det som ligger på lageret.
+    public bool BestillAlt { get; set; }
     public ProsjektType Type { get; set; } = ProsjektType.Annet;
     public DateTime? OverlevertDato { get; set; }
     public string? Notater { get; set; }

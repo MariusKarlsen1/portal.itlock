@@ -61,6 +61,69 @@ public class LagerReservertTests : IDisposable
     private Task<int> Fysisk() => _lager.AntallAsync(_las.Id, _hoved.Id);
     private async Task<int> Reservert() => (await _res.ReservertPerLagerAsync()).GetValueOrDefault((_las.Id, _hoved.Id));
 
+    private InnkjopService Innkjop => new(_db, _lager, _res, null!, null!, null!);
+    private async Task<(int Antall, int Venter)> ResAsync(int ordre) =>
+        await _db.LagerReservasjoner.AsNoTracking().Where(r => r.ArbeidsordreId == ordre).Select(r => new ValueTuple<int, int>(r.Antall, r.Venter)).FirstOrDefaultAsync();
+
+    [Fact]
+    public async Task BestillAlt_TarIkkeFraLageretOgFaarVarenSomBestillesTilJobben()
+    {
+        var annen = await OrdreAsync(20);
+        var o = await OrdreAsync(4);
+        await _db.Arbeidsordre.Where(a => a.Id == annen.Id).ExecuteUpdateAsync(u => u.SetProperty(a => a.PlanlagtDato, DateTime.Today));
+        var kilde = new ReservasjonService.Kilde(null, o.Id);
+        var behov = await _res.ArbeidsordreBehovAsync(o.Id);
+
+        await _res.SettBestillAltAsync(kilde, true, behov, null);
+        await _res.SikreAlleAsync(null);
+        Assert.Equal((0, 4), await ResAsync(o.Id));
+        Assert.Equal((10, 10), await ResAsync(annen.Id));
+        Assert.Equal(4, (await _res.IkkeBestiltAsync())[(kilde, _las.Id)]);
+        Assert.Equal(10, (await Innkjop.ForslagAsync()).Single().Antall);
+
+        var bestilling = await Innkjop.OpprettAsync(null, "Leverandør", null, [(_las.Id, 4)]);
+        bestilling.ArbeidsordreId = o.Id;
+        bestilling.Status = InnkjopStatus.Bekreftet;
+        await _db.SaveChangesAsync();
+        Assert.Empty(await _res.IkkeBestiltAsync());
+        Assert.Equal(10, (await Innkjop.ForslagAsync()).Single().Antall);
+
+        await Innkjop.MottaAsync(bestilling, new Dictionary<int, int> { [bestilling.Linjer[0].Id] = 4 }, null, null, null);
+        _db.ChangeTracker.Clear();
+        Assert.Equal((4, 0), await ResAsync(o.Id));
+        Assert.Equal((10, 10), await ResAsync(annen.Id));
+
+        // Det som er mottatt til jobben, blir ikke gitt tilbake om valget settes på nytt.
+        await _res.SettBestillAltAsync(kilde, true, behov, null);
+        Assert.Equal((4, 0), await ResAsync(o.Id));
+    }
+
+    [Fact]
+    public async Task BestillAlt_KanByttesFremOgTilbake()
+    {
+        var o = await OrdreAsync(4);
+        await _res.SikreAlleAsync(null);
+        var kilde = new ReservasjonService.Kilde(null, o.Id);
+        var behov = await _res.ArbeidsordreBehovAsync(o.Id);
+
+        await _res.SettBestillAltAsync(kilde, true, behov, null);
+        _db.ChangeTracker.Clear();
+        Assert.Equal((0, 4), await ResAsync(o.Id));
+        await _res.SettBestillAltAsync(kilde, false, behov, null);
+        Assert.Equal((4, 0), await ResAsync(o.Id));
+    }
+
+    [Fact]
+    public async Task BestillAlt_NyOrdreArverFraProsjektet_MenGamleBeholderSitt()
+    {
+        var gammel = await OrdreAsync(2, prosjektId: _prosjekt.Id);
+        await _res.SettBestillAltAsync(new(_prosjekt.Id, null), true, new Dictionary<int, int>(), null);
+        var ny = await OrdreAsync(3, prosjektId: _prosjekt.Id);
+        await _res.SikreAlleAsync(null);
+        Assert.Equal((2, 0), await ResAsync(gammel.Id));
+        Assert.Equal((0, 3), await ResAsync(ny.Id));
+    }
+
     [Fact]
     public async Task ReservertTilFakturertOgTrekkesEnGang()
     {

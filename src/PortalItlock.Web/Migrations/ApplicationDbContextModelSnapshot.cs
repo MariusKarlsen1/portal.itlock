@@ -155,6 +155,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Beskrivelse")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool?>("BestillAlt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Bestillingsnummer")
                         .HasColumnType("TEXT");
 
@@ -6797,6 +6800,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("BeslagslisteTabell")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("BestillAlt")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Byggkategori")

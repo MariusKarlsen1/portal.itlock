@@ -113,29 +113,14 @@ else
                     <span><b>@varer</b> varer</span>
                     <span><b>@sum</b> stk</span>
                     <span><b>@_antallDorer</b> dører</span>
-                    <span class="ps-hoyre">
-                        Lagrede PDF-er:
-                        @if (_lagredePdfer.Count == 0)
-                        {
-                            <text>ingen ennå – trykk «Last ned PDF»</text>
-                        }
-                        else
-                        {
-                            <b>@string.Join(" · ", _lagredePdfer.OrderByDescending(p => p.OpprettetDato).Take(3).Select(p => p.OpprettetDato.ToString("dd.MM.yyyy")))</b>
-                            <button type="button" class="ps-lenke" @onclick="@(() => _visAlleLagrede = !_visAlleLagrede)">@(_visAlleLagrede ? "Skjul" : "Vis alle")</button>
-                        }
-                    </span>
                 </div>
             </div>
-
-            @if (_visAlleLagrede && _lagredePdfer.Count > 0)
-            {
-                <LagredePdfListe Pdfer="_lagredePdfer" TillatSammenligning="true" Versjonsvisning="true" Tittel="Produktsammendrag" />
-            }
 
             <PdfPreviewModal Url="@_pdfUrl" Tittel="Produktsammendrag" SaveMessage="@_pdfSavedMessage"
                               OnSave="@(Db.LaastVersjon is null ? EventCallback.Factory.Create(this, LagreProduktsammendragPdf) : default)" OnClose="@(() => _pdfUrl = null)" />
         }
+
+        <div class="ps-lagrede"><LagredeVersjoner Pdfer="_lagredePdfer" Tittel="Produktsammendrag" TillatSammenligning="true" /></div>
     </div>
 }
 
@@ -154,7 +139,6 @@ else
 
     private string _sok = "";
     private LevertAv? _levFilter;
-    private bool _visAlleLagrede;
 
     private static readonly (LevertAv Lev, string Tekst, string Farge)[] Leveringer =
     [
@@ -199,9 +183,20 @@ else
             return;
         }
 
-        var etikett = _valgteByggetrinn.Count == 0 ? "" : $" ({string.Join(", ", _valgteByggetrinn)})";
+        await LastRader();
+        var linjer = _rader
+            .GroupBy(r => r.LevertAv == LevertAv.F ? r.Component.Navn : $"{r.Component.Navn} ({LeveringTekst(r.LevertAv)})")
+            .Select(g => new LagretPdfLinje(g.Key, g.Sum(r => r.Antall), null))
+            .ToList();
+        var etikett = _valgteByggetrinn.Count == 0 ? "" : $" (byggetrinn {string.Join(", ", _valgteByggetrinn)})";
+        if (LagredeVersjoner.ErUendret(_lagredePdfer, $"Produktsammendrag - {_prosjekt.Navn}{etikett}", linjer))
+        {
+            _pdfSavedMessage = "Ingen endringer siden forrige lagring.";
+            return;
+        }
+
         var pdf = await LagretPdfService.LagreAsync(
-            "Produktsammendrag", Id, $"Produktsammendrag - {_prosjekt.Navn}{etikett} - {DateTime.Now:dd.MM.yyyy HH.mm}.pdf", bytes);
+            "Produktsammendrag", Id, $"Produktsammendrag - {_prosjekt.Navn}{etikett} - {DateTime.Now:dd.MM.yyyy HH.mm}.pdf", bytes, linjer, LagredeVersjoner.Nokkeltall(linjer));
 
         _lagredePdfer.Add(pdf);
         _pdfSavedMessage = "PDF-en er lagret nedenfor.";

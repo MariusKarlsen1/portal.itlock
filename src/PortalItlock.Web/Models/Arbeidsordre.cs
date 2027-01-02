@@ -41,6 +41,9 @@ public class Arbeidsordre
     public int? AvdelingId { get; set; }
 
     public ArbeidsordreStatus Status { get; set; } = ArbeidsordreStatus.Ny;
+
+    /// Lager: alle varene bestilles til jobben, ingenting tas av det som ligger på lageret. Null = som prosjektet.
+    public bool? BestillAlt { get; set; }
     public ArbeidsordrePrioritet Prioritet { get; set; } = ArbeidsordrePrioritet.Normal;
     public ArbeidsordreType? Type { get; set; }
     public decimal? EstimerteTimer { get; set; }

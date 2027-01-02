@@ -199,29 +199,14 @@ else
                 <div class="pl-fot">
                     <span><b>@_rader.Count</b> varer</span>
                     <span><b>@plukket av @trengs</b> plukket</span>
-                    <span class="pl-hoyre">
-                        Lagrede PDF-er:
-                        @if (_lagredePdfer.Count == 0)
-                        {
-                            <text>ingen ennå – trykk «Last ned PDF»</text>
-                        }
-                        else
-                        {
-                            <b>@string.Join(" · ", _lagredePdfer.OrderByDescending(p => p.OpprettetDato).Take(3).Select(p => p.OpprettetDato.ToString("dd.MM.yyyy")))</b>
-                            <button type="button" class="pl-lenke" @onclick="@(() => _visAlleLagrede = !_visAlleLagrede)">@(_visAlleLagrede ? "Skjul" : "Vis alle")</button>
-                        }
-                    </span>
                 </div>
             </div>
-
-            @if (_visAlleLagrede && _lagredePdfer.Count > 0)
-            {
-                <LagredePdfListe Pdfer="_lagredePdfer" TillatSammenligning="true" Versjonsvisning="true" Tittel="Plukkliste" />
-            }
 
             <PdfPreviewModal Url="@_pdfUrl" Tittel="Plukkliste" SaveMessage="@_pdfSavedMessage"
                               OnSave="LagrePlukklistePdf" OnClose="@(() => _pdfUrl = null)" />
         }
+
+        <div class="pl-lagrede"><LagredeVersjoner Pdfer="_lagredePdfer" Tittel="Plukkliste" TillatSammenligning="true" /></div>
     </div>
 }
 
@@ -238,7 +223,6 @@ else
     private string? _pdfSavedMessage;
 
     private string _sok = "";
-    private bool _visAlleLagrede;
     private bool VisRad(PlukklisteRad rad)
     {
         var sok = _sok.Trim();
@@ -285,39 +269,25 @@ else
         }
 
         var linjer = await PdfService.GetSnapshotLinjerAsync(Id, byggetrinn, _kilde);
-        var forrige = _lagredePdfer.OrderByDescending(p => p.OpprettetDato).FirstOrDefault();
-
-        if (forrige is not null && ErUendretSidenForrige(forrige, linjer))
+        var utvalg = _kilde switch
+        {
+            null or "dorer" => _valgteByggetrinn.Count == 0 ? null : $"byggetrinn {string.Join(", ", _valgteByggetrinn)}",
+            "godkjente" => "Godkjente tilbud",
+            "alle" => "Alle tilbud",
+            _ => _tilbudListe.FirstOrDefault(t => $"t{t.Id}" == _kilde) is { } t ? $"Tilbud {t.Nr}" : "Ett tilbud"
+        };
+        var etikett = utvalg is null ? "" : $" ({utvalg})";
+        if (LagredeVersjoner.ErUendret(_lagredePdfer, $"Plukkliste - {_prosjekt!.Navn}{etikett}", linjer))
         {
             _pdfSavedMessage = "Ingen endringer siden forrige lagring.";
             return;
         }
 
-        var totalsum = linjer.Sum(l => l.Antall * (l.Pris ?? 0));
-        var nokkeltall = new List<LagretPdfNokkeltall>
-        {
-            new("Antall varelinjer", linjer.Count.ToString(), linjer.Count, ""),
-            new("Totalsum", totalsum.ToString("N0") + " kr", totalsum, "kr"),
-        };
-
-        var etikett = _valgteByggetrinn.Count == 0 ? "" : $" ({string.Join(", ", _valgteByggetrinn)})";
         var pdf = await LagretPdfService.LagreAsync(
-            "Plukkliste", Id, $"Plukkliste - {_prosjekt!.Navn}{etikett} - {DateTime.Now:dd.MM.yyyy HH.mm}.pdf", bytes, linjer, nokkeltall);
+            "Plukkliste", Id, $"Plukkliste - {_prosjekt!.Navn}{etikett} - {DateTime.Now:dd.MM.yyyy HH.mm}.pdf", bytes, linjer, LagredeVersjoner.Nokkeltall(linjer));
 
         _lagredePdfer.Add(pdf);
         _pdfSavedMessage = "PDF-en er lagret nedenfor.";
-    }
-
-    private static bool ErUendretSidenForrige(LagretPdf forrige, List<LagretPdfLinje> nyLinjer)
-    {
-        if (string.IsNullOrEmpty(forrige.DataJson))
-        {
-            return false;
-        }
-
-        var gamleLinjer = JsonSerializer.Deserialize<List<LagretPdfLinje>>(forrige.DataJson) ?? [];
-        return gamleLinjer.Count == nyLinjer.Count
-            && gamleLinjer.OrderBy(l => l.Navn).SequenceEqual(nyLinjer.OrderBy(l => l.Navn));
     }
 
     private async Task VelgAlleByggetrinn(bool valgt)

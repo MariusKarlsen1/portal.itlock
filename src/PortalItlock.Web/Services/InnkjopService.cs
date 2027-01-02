@@ -73,6 +73,12 @@ public class InnkjopService(ApplicationDbContext db, LagerService lager, Reserva
     public async Task<List<Forslag>> ForslagAsync()
     {
         var venter = await reservasjoner.VenterAsync();
+        // Jobber på «Bestill alt» bestilles fra jobben, og skal ikke foreslås her i tillegg.
+        foreach (var x in await reservasjoner.IkkeBestiltAsync())
+        {
+            venter[x.Key.ComponentId] -= x.Value;
+            if (venter[x.Key.ComponentId] <= 0) { venter.Remove(x.Key.ComponentId); }
+        }
         var reservert = await reservasjoner.ReservertAsync();
         var venterIder = venter.Keys.ToList();
         var varer = await db.Components.AsNoTracking()
@@ -307,7 +313,7 @@ public class InnkjopService(ApplicationDbContext db, LagerService lager, Reserva
             // Varer inn på hovedlager fyller reservasjoner som venter.
             if (mottakslager?.Type == LagerType.Hovedlager)
             {
-                foreach (var (r, n) in await reservasjoner.FordelMottakAsync(l.ComponentId, antall, ordre.ProsjektId))
+                foreach (var (r, n) in await reservasjoner.FordelMottakAsync(l.ComponentId, antall, ordre.ProsjektId, ordre.ArbeidsordreId))
                 {
                     tilReservasjoner.Add((r.Prosjekt?.Navn ?? r.Arbeidsordre?.Tittel ?? "Reservasjon", l.Navn, n));
                 }

@@ -44,6 +44,8 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
         public string? Undertekst { get; init; }
         public DateTime? Montasje { get; init; }
         public bool Aktiv { get; init; } = true;
+        /// Alt bestilles til jobben, ingenting tas av lageret.
+        public bool BestillAlt { get; init; }
         public Dictionary<int, int> Behov { get; init; } = [];
     }
 
@@ -81,6 +83,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
                 Undertekst = p.Kunde?.Navn,
                 Montasje = montasje.TryGetValue(p.Id, out var m) ? m : null,
                 Aktiv = p.Status is null || AktiveProsjekt.Contains(p.Status.Value),
+                BestillAlt = p.BestillAlt,
                 Behov = dorBehov.GetValueOrDefault(p.Id) ?? []
             });
         }
@@ -94,6 +97,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
                 Undertekst = "Arbeidsordre" + (a.Prosjekt is { } p ? $" · {p.Navn}" : a.Kunde is { } k ? $" · {k.Navn}" : ""),
                 Montasje = a.PlanlagtDato,
                 Aktiv = aoBehov.ContainsKey(a.Id),
+                BestillAlt = a.BestillAlt ?? a.Prosjekt?.BestillAlt ?? false,
                 Behov = aoBehov.GetValueOrDefault(a.Id) ?? []
             });
         }
@@ -246,6 +250,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
     public async Task<Resultat> ReserverTilOrdreAsync(int arbeidsordreId, IReadOnlyDictionary<int, int> behov, string? brukerNavn)
     {
         var prosjektId = await db.Arbeidsordre.AsNoTracking().Where(a => a.Id == arbeidsordreId).Select(a => a.ProsjektId).FirstOrDefaultAsync();
+        var overtatt = new Dictionary<int, int>();
         if (prosjektId is { } p && await db.LagerReservasjoner.Where(r => r.ProsjektId == p).ToListAsync() is { Count: > 0 } prosjektets)
         {
             var dorer = (await DorBehovAsync(p)).GetValueOrDefault(p) ?? [];
@@ -258,6 +263,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
                 }
 
                 var fraAntall = Math.Min(over, r.Antall);
+                overtatt[r.ComponentId] = overtatt.GetValueOrDefault(r.ComponentId) + fraAntall;
                 r.Antall -= fraAntall;
                 r.Venter -= over - fraAntall;
                 r.Plukket = Math.Min(r.Plukket, r.Antall);
@@ -271,7 +277,7 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
             await db.SaveChangesAsync();
         }
 
-        return await ReserverAsync(new Kilde(null, arbeidsordreId), behov, brukerNavn);
+        return await ReserverAsync(new Kilde(null, arbeidsordreId), behov, brukerNavn, overtatt);
     }
 
     // Alle ordre som ikke er fakturert får satt av varene sine, uten at noen må åpne
@@ -288,12 +294,13 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
             .Select(r => new { Ordre = r.ArbeidsordreId!.Value, r.ComponentId, r.Antall, r.Venter }).ToListAsync()).ToLookup(r => r.Ordre);
         var endret = 0;
         var behov = await OrdreBehovAsync(db.Arbeidsordre.Where(Holder));
+        var bestillAlt = (await db.Arbeidsordre.AsNoTracking().Where(a => a.BestillAlt ?? (a.Prosjekt != null && a.Prosjekt.BestillAlt)).Select(a => a.Id).ToListAsync()).ToHashSet();
         var start = await db.Arbeidsordre.AsNoTracking().Where(a => behov.Keys.Contains(a.Id)).Select(a => new { a.Id, a.PlanlagtDato }).ToListAsync();
         foreach (var id in start.OrderBy(a => a.PlanlagtDato ?? DateTime.MaxValue).ThenBy(a => a.Id).Select(a => a.Id))
         {
             var res = har[id].ToDictionary(r => r.ComponentId);
             if (behov[id].Keys.Union(res.Keys).All(v => behov[id].GetValueOrDefault(v) == (res.TryGetValue(v, out var r) ? r.Antall + r.Venter : 0))
-                && !res.Values.Any(r => r.Venter > 0 && ledig.GetValueOrDefault(r.ComponentId) > 0))
+                && !res.Values.Any(r => r.Venter > 0 && !bestillAlt.Contains(id) && ledig.GetValueOrDefault(r.ComponentId) > 0))
             {
                 continue;
             }
@@ -453,11 +460,12 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
 
     // «Kontroller lager og reserver»: tilpasser reservasjonene til behovet.
     // Mer behov → ta fra ledig, resten venter. Mindre behov → frigi
-    // (først det som venter, så det som er satt av).
-    public async Task<Resultat> ReserverAsync(Kilde kilde, IReadOnlyDictionary<int, int> behov, string? brukerNavn)
+    // (først det som venter, så det som er satt av). Står jobben på «Bestill alt»,
+    // tas ingenting av lageret - bare det ordren overtar fra prosjektet (overtatt).
+    public async Task<Resultat> ReserverAsync(Kilde kilde, IReadOnlyDictionary<int, int> behov, string? brukerNavn, Dictionary<int, int>? overtatt = null)
     {
         var hoved = (await HovedlagerIderAsync())[0];
-        var ledig = await LedigAsync();
+        var ledig = await BestillAltAsync(kilde) ? overtatt ?? [] : await LedigAsync();
         var eksisterende = await Reservasjoner(kilde).ToListAsync();
         int nyReservert = 0, nyVenter = 0, frigitt = 0;
 
@@ -518,6 +526,72 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
         return new Resultat(nyReservert, nyVenter, frigitt);
     }
 
+    // ---------- «Bestill alt» ----------
+
+    public async Task<bool> BestillAltAsync(Kilde k) => k.ProsjektId is { } p
+        ? await db.Prosjekter.AsNoTracking().Where(x => x.Id == p).Select(x => x.BestillAlt).FirstOrDefaultAsync()
+        : await db.Arbeidsordre.AsNoTracking().Where(a => a.Id == k.ArbeidsordreId).Select(a => a.BestillAlt ?? (a.Prosjekt != null && a.Prosjekt.BestillAlt)).FirstOrDefaultAsync();
+
+    // Bytter mellom å bruke lageret og å bestille alt til jobben. Ved «Bestill alt» går
+    // det som er satt av, tilbake til lageret - ikke det som er plukket eller mottatt til jobben.
+    public async Task<Resultat> SettBestillAltAsync(Kilde k, bool verdi, IReadOnlyDictionary<int, int> behov, string? brukerNavn)
+    {
+        if (k.ProsjektId is { } p)
+        {
+            // Ordrene som alt finnes, beholder valget de har i dag.
+            var forrige = await BestillAltAsync(k);
+            await db.Arbeidsordre.Where(a => a.ProsjektId == p && a.BestillAlt == null).ExecuteUpdateAsync(u => u.SetProperty(a => a.BestillAlt, (bool?)forrige));
+            await db.Prosjekter.Where(x => x.Id == p).ExecuteUpdateAsync(u => u.SetProperty(x => x.BestillAlt, verdi));
+        }
+        else
+        {
+            await db.Arbeidsordre.Where(a => a.Id == k.ArbeidsordreId).ExecuteUpdateAsync(u => u.SetProperty(a => a.BestillAlt, (bool?)verdi));
+        }
+
+        if (verdi)
+        {
+            var mottatt = (await TilJobben(k).Where(l => l.Mottatt > 0).Select(l => new { l.ComponentId, l.Mottatt }).ToListAsync())
+                .GroupBy(l => l.ComponentId).ToDictionary(g => g.Key, g => g.Sum(l => l.Mottatt));
+            foreach (var r in await Reservasjoner(k).ToListAsync())
+            {
+                var tilbake = Math.Max(0, r.Antall - Math.Max(r.Plukket, mottatt.GetValueOrDefault(r.ComponentId)));
+                r.Antall -= tilbake;
+                r.Venter += tilbake;
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        return await ReserverAsync(k, behov, brukerNavn);
+    }
+
+    // Innkjøpslinjer som er merket med jobben.
+    private IQueryable<InnkjopsordreLinje> TilJobben(Kilde k) => db.InnkjopsordreLinjer.AsNoTracking().Where(l => l.Innkjopsordre!.Status != InnkjopStatus.Kansellert)
+        .Where(l => k.ProsjektId != null
+            ? l.Innkjopsordre!.ProsjektId == k.ProsjektId && l.Innkjopsordre.ArbeidsordreId == null
+            : l.Innkjopsordre!.ArbeidsordreId == k.ArbeidsordreId
+                || (l.Innkjopsordre.ArbeidsordreId == null && l.Innkjopsordre.ProsjektId != null && db.Arbeidsordre.Any(a => a.Id == k.ArbeidsordreId && a.ProsjektId == l.Innkjopsordre.ProsjektId)));
+
+    // Det jobbene på «Bestill alt» venter på og som ikke er bestilt til dem ennå (utkast teller som bestilt).
+    public async Task<Dictionary<(Kilde Kilde, int ComponentId), int>> IkkeBestiltAsync()
+    {
+        var venter = await db.LagerReservasjoner.AsNoTracking()
+            .Where(r => r.Venter > 0 && (r.Prosjekt != null ? r.Prosjekt.BestillAlt : r.Arbeidsordre!.BestillAlt ?? (r.Arbeidsordre.Prosjekt != null && r.Arbeidsordre.Prosjekt.BestillAlt)))
+            .Select(r => new { r.ProsjektId, r.ArbeidsordreId, r.ComponentId, r.Venter }).ToListAsync();
+        var ut = new Dictionary<(Kilde, int), int>();
+        foreach (var jobb in venter.GroupBy(r => new Kilde(r.ProsjektId, r.ArbeidsordreId)))
+        {
+            var paVei = (await TilJobben(jobb.Key).Where(l => l.Antall > l.Mottatt).Select(l => new { l.ComponentId, Rest = l.Antall - l.Mottatt }).ToListAsync())
+                .GroupBy(l => l.ComponentId).ToDictionary(g => g.Key, g => g.Sum(l => l.Rest));
+            foreach (var r in jobb.Where(r => r.Venter > paVei.GetValueOrDefault(r.ComponentId)))
+            {
+                ut[(jobb.Key, r.ComponentId)] = r.Venter - paVei.GetValueOrDefault(r.ComponentId);
+            }
+        }
+
+        return ut;
+    }
+
     public async Task<int> FrigiAsync(Kilde kilde)
     {
         var rader = await Reservasjoner(kilde).ToListAsync();
@@ -532,9 +606,9 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
         : db.LagerReservasjoner.Where(r => r.ArbeidsordreId == kilde.ArbeidsordreId);
 
     // Varemottak: mottatte varer går først til reservasjoner som venter -
-    // prosjektet innkjøpet er merket med først, deretter den med tidligst
+    // arbeidsordren eller prosjektet innkjøpet er merket med først, deretter den med tidligst
     // montasje, deretter eldste reservasjon. Returnerer hvem som fikk.
-    public async Task<List<(LagerReservasjon Reservasjon, int Antall)>> FordelMottakAsync(int componentId, int antall, int? prosjektId)
+    public async Task<List<(LagerReservasjon Reservasjon, int Antall)>> FordelMottakAsync(int componentId, int antall, int? prosjektId, int? arbeidsordreId = null)
     {
         var fordelt = new List<(LagerReservasjon, int)>();
         if (antall <= 0)
@@ -554,7 +628,8 @@ public class ReservasjonService(ApplicationDbContext db, LagerService lager)
             (r.ProsjektId is { } p ? montasje.GetValueOrDefault(p) : r.Arbeidsordre?.PlanlagtDato) is { } d && d != default ? d : DateTime.MaxValue;
 
         foreach (var r in ventende
-            .OrderByDescending(r => prosjektId is not null && r.ProsjektId == prosjektId)
+            .OrderByDescending(r => arbeidsordreId is not null && r.ArbeidsordreId == arbeidsordreId)
+            .ThenByDescending(r => prosjektId is not null && (r.ProsjektId ?? r.Arbeidsordre?.ProsjektId) == prosjektId)
             .ThenBy(Dato).ThenBy(r => r.Opprettet))
         {
             if (antall == 0)

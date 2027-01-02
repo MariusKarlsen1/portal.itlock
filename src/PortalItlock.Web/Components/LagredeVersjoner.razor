@@ -1,11 +1,11 @@
 @using PortalItlock.Web.Models
 @using System.Text.RegularExpressions
 
-@* Lagrede PDF-er (FDV og beslagsliste): den nyeste stort med bilde av forsiden, tidligere i en liste under. Samme oppsett som PDF-fanen på tilbud (TilbudDokumenter). *@
+@* Lagrede PDF-er (FDV, beslagsliste, produktsammendrag og plukkliste): den nyeste stort med bilde av forsiden, tidligere i en liste under. Samme oppsett som PDF-fanen på tilbud (TilbudDokumenter). *@
 @if (_alle.Count > 0)
 {
     var n = _alle[0];
-    var velg = TillatSammenligning && _alle.Count > 1;
+    var velg = TillatSammenligning && _alle.Count(Har) > 1;
     <div class="lv">
         <section class="lv-helt">
             <button type="button" class="lv-ark" title="Åpne PDF" @onclick="@(() => Vis(n))"><img src="@($"/lagretpdf/{n.Pdf.Id}/forside")" alt="Første side" /></button>
@@ -25,7 +25,7 @@
                     <button type="button" class="lv-kn p" @onclick="@(() => Vis(n))"><Icon Name="eye" />Åpne PDF</button>
                     <a class="lv-kn" href="@($"/lagretpdf/{n.Pdf.Id}")" download="@n.Pdf.Navn"><Icon Name="download" />Last ned</a>
                 </div>
-                @if (velg) { <label class="lv-velg"><input type="checkbox" checked="@_valgte.Contains(n.Pdf.Id)" @onchange="@(e => Velg(n.Pdf.Id, (bool)e.Value!))" />Ta med i sammenligning</label> }
+                @if (velg && Har(n)) { <label class="lv-velg"><input type="checkbox" checked="@_valgte.Contains(n.Pdf.Id)" @onchange="@(e => Velg(n.Pdf.Id, (bool)e.Value!))" />Ta med i sammenligning</label> }
             </div>
         </section>
 
@@ -36,7 +36,7 @@
                 @foreach (var d in _alle.Skip(1).Take(_visAlle ? int.MaxValue : 3))
                 {
                     <li @key="d.Pdf.Id">
-                        @if (velg) { <input type="checkbox" checked="@_valgte.Contains(d.Pdf.Id)" @onchange="@(e => Velg(d.Pdf.Id, (bool)e.Value!))" aria-label="@($"Sammenlign versjon {d.Nr}")" /> }
+                        @if (velg && Har(d)) { <input type="checkbox" checked="@_valgte.Contains(d.Pdf.Id)" @onchange="@(e => Velg(d.Pdf.Id, (bool)e.Value!))" aria-label="@($"Sammenlign versjon {d.Nr}")" /> }
                         <span class="lv-ik">PDF</span>
                         <button type="button" class="lv-navn" title="@d.Pdf.Navn" @onclick="@(() => Vis(d))"><b>Versjon @d.Nr</b><small>@string.Join(" · ", new[] { Tid(d.Pdf), d.Gjelder, d.Pdf.RevisjonNr is int rev ? ProsjektRevisjon.NavnFor(rev) : null }.Where(x => x is not null))</small></button>
                         <button type="button" class="lv-kn ik" title="Åpne" aria-label="@($"Åpne versjon {d.Nr}")" @onclick="@(() => Vis(d))"><Icon Name="eye" /></button>
@@ -77,13 +77,35 @@
     protected override void OnParametersSet() =>
         _alle = Pdfer.OrderBy(p => p.OpprettetDato).ThenBy(p => p.Id).Select((p, i) => new Dok(p, i + 1, Gjelder(p.Navn))).Reverse().ToList();
 
-    /// Byggetrinnet står i filnavnet. Null når navnet slutter på en annen parentes: den kan være prosjektnavnet
+    /// Gamle PDF-er har ikke varelinjene med seg og kan ikke sammenlignes.
+    private static bool Har(Dok d) => !string.IsNullOrEmpty(d.Pdf.DataJson);
+
+    /// Samme varer og antall som den nyeste lagrede med samme navn (filnavnet uten dato, så utvalget er likt).
+    public static bool ErUendret(IEnumerable<LagretPdf> lagrede, string navnUtenDato, List<LagretPdfLinje> linjer)
+    {
+        var forrige = lagrede.Where(p => Regex.Replace(p.Navn, @" - \d{2}\.\d{2}\.\d{4} \d{2}\.\d{2}\.pdf$", "") == navnUtenDato).MaxBy(p => p.OpprettetDato);
+        if (string.IsNullOrEmpty(forrige?.DataJson)) { return false; }
+        var gamle = System.Text.Json.JsonSerializer.Deserialize<List<LagretPdfLinje>>(forrige.DataJson) ?? [];
+        return gamle.OrderBy(l => l.Navn).SequenceEqual(linjer.OrderBy(l => l.Navn));
+    }
+
+    public static List<LagretPdfNokkeltall> Nokkeltall(List<LagretPdfLinje> linjer)
+    {
+        var antall = linjer.Sum(l => l.Antall);
+        return [new("Antall varelinjer", linjer.Count.ToString(), linjer.Count), new("Antall varer", antall.ToString(), antall)];
+    }
+
+    /// Byggetrinnet eller tilbudet står i filnavnet. Null når navnet slutter på en annen parentes: den kan være prosjektnavnet
     /// eller byggetrinn på en gammel beslagsliste, så da sier vi ikke noe.
     public static string? Gjelder(string navn)
     {
         if (Regex.Match(navn, @"\(byggetrinn (.+?)\) - \d{2}\.\d{2}\.\d{4}") is { Success: true } m)
         {
             return $"Byggetrinn {m.Groups[1].Value}";
+        }
+        if (Regex.Match(navn, @"\((Godkjente tilbud|Alle tilbud|Ett tilbud|Tilbud [^()]+)\) - \d{2}\.\d{2}\.\d{4}") is { Success: true } t)
+        {
+            return t.Groups[1].Value;
         }
         return Regex.IsMatch(navn, @"[^)] - \d{2}\.\d{2}\.\d{4}") ? "Hele prosjektet" : null;
     }
