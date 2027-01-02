@@ -53,6 +53,10 @@
             {
                 @Kort("/elektro", "receipt", "Tilbud og prising", _tilbudTekst, _uleste > 0 ? Teller(_uleste) : null)
             }
+            else if (_kanTilbud)
+            {
+                @Kort("/app/tilbud", "receipt", "Tilbud", _tilbudTekst, _uleste > 0 ? Teller(_uleste) : null)
+            }
             @Kort("/app/ordre", "tool", "Ordre", $"{_pagaende} i arbeid · {_apne} åpne", null)
             @if (!_elektro)
             {
@@ -95,6 +99,8 @@
     private bool _harLager, _harTimer;
     // Samme forside i Elektro: med tilbud og prising, uten prosjekter, serviceavtaler og verktøy.
     private bool _elektro;
+    // Montører ser ikke priser, så Tilbud vises bare for admin og prosjektleder.
+    private bool _kanTilbud;
     private int _uleste;
     private string _tilbudTekst = "";
 
@@ -112,6 +118,13 @@
             _uleste = await ElektroTjeneste.AntallUlesteAsync();
             var (venter, arbeid) = (tilbud.Count(t => t.Status == ElektroStatus.Sendt && !ElektroOversikt.Utlopt(t, NorskTid.Idag)), tilbud.Count(t => t.Status == ElektroStatus.Kladd));
             _tilbudTekst = _uleste > 0 ? $"{_uleste} {(_uleste == 1 ? "ny melding" : "nye meldinger")} · {venter} venter svar" : tilbud.Count == 0 ? "Lag tilbud og send til kunden" : $"{venter} venter svar · {arbeid} under arbeid";
+        }
+        else if (AuthStateTask is not null && (await AuthStateTask).User is var u && (u.IsInRole(nameof(BrukerRolle.Admin)) || u.IsInRole(nameof(BrukerRolle.Prosjektleder))))
+        {
+            _kanTilbud = true;
+            _uleste = (await MobilTilbud.UlesteAsync(Db)).Values.Sum();
+            var venter = await Db.Tilbud.CountAsync(t => t.Status == EndringsmeldingStatus.SendtTilKunde);
+            _tilbudTekst = _uleste > 0 ? $"{_uleste} {(_uleste == 1 ? "ny melding" : "nye meldinger")} · {venter} venter svar" : venter > 0 ? $"{venter} venter svar" : "Lag tilbud og send til kunden";
         }
         var brukerId = 0;
         if (AuthStateTask is not null && int.TryParse((await AuthStateTask).User.FindFirst("BrukerId")?.Value, out var id))

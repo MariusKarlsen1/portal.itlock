@@ -1,0 +1,90 @@
+@using PortalItlock.Web.Services
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* Skanner med kameraet. Lukkes ikke etter en vare, så man kan skanne flere etter hverandre. *@
+<div class="ma-ark-bak" @onclick="Lukk">
+    <div class="ma-ark" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Skann strekkode">
+        <div class="ma-ark-handtak"></div>
+        <h2>Skann vare</h2>
+        <div class="mpk-video"><video @ref="_video" playsinline muted></video><span class="mpk-laser"></span></div>
+        @if (_treff is not null) { <p class="ma-melding" role="status">@_treff</p> }
+        @if (_feil is not null) { <p class="ma-feil" role="alert">@_feil</p> }
+        @if (_ukjent is { } kode) { <KobleStrekkode @key="kode" Kode="@kode" OnKoblet="@(() => OnStrekkodeSkannet(kode))" /> }
+        <div class="mpr-alternativ">
+            <label class="ma-knapp sek mpr-fil">
+                <Icon Name="camera" />Ta bilde av strekkoden
+                <input type="file" accept="image/*" capture="environment" onchange="eanSkanner.lesBilde(this)" />
+            </label>
+            <div class="mpr-sok" style="margin:0">
+                <input type="text" placeholder="Skriv varenummer eller EAN" aria-label="Varenummer eller EAN" @bind="_skrevet" @bind:event="oninput" @onkeydown="@(async e => { if (e.Key == "Enter") await Finn(); })" />
+                <button type="button" class="ma-knapp sek" style="width:auto;min-height:2.6rem;padding:0 1rem" @onclick="Finn">Finn</button>
+            </div>
+        </div>
+        <div class="ma-under"><button type="button" class="ma-knapp" @onclick="Lukk">Ferdig</button></div>
+    </div>
+</div>
+
+@code {
+    /// Får koden, og svarer med teksten som vises. Null betyr at varen ikke finnes.
+    [Parameter, EditorRequired] public Func<string, Task<string?>> Skannet { get; set; } = null!;
+    [Parameter] public EventCallback Lukk { get; set; }
+
+    private ElementReference _video;
+    private DotNetObjectReference<VareSkanner>? _ref;
+    private string _skrevet = "";
+    private string? _treff, _feil, _ukjent;
+
+    protected override async Task OnAfterRenderAsync(bool forste)
+    {
+        if (!forste)
+        {
+            return;
+        }
+        _ref = DotNetObjectReference.Create(this);
+        try
+        {
+            await JS.InvokeVoidAsync("eanSkanner.start", _video, _ref);
+        }
+        catch (JSException)
+        {
+            OnSkannerFeil("Fikk ikke startet kameraet. Ta bilde av strekkoden eller skriv inn varenummeret.");
+        }
+    }
+
+    private async Task Finn()
+    {
+        if (!string.IsNullOrWhiteSpace(_skrevet))
+        {
+            await OnStrekkodeSkannet(_skrevet.Trim());
+            _skrevet = "";
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnStrekkodeSkannet(string kode)
+    {
+        _treff = await Skannet(kode);
+        (_feil, _ukjent) = _treff is null ? ($"Fant ingen vare med koden {kode}.", kode) : (null, null);
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnSkannerFeil(string melding)
+    {
+        _feil = melding;
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("eanSkanner.stop");
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException or TaskCanceledException or InvalidOperationException)
+        {
+        }
+        _ref?.Dispose();
+    }
+}

@@ -1,0 +1,184 @@
+@page "/app/tilbud"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin,Prosjektleder")]
+@using System.Globalization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject NavigationManager Nav
+
+<PageTitle>Tilbud</PageTitle>
+
+@* Tilbud på mobil (forslag 1 i las-mobil-prising-forslag.html). Selve tilbudet åpnes i TilbudSkjema, så prisene er de samme som på PC. *@
+<div class="ma">
+    <AppHode Ikon="receipt" Sand="true" Tittel="Tilbud" Under="@Undertekst">
+        <button type="button" class="ma-ikonknapp" @onclick="ApneNy" aria-label="Nytt tilbud"><Icon Name="plus" /></button>
+    </AppHode>
+
+    <div class="ma-sok"><input type="search" placeholder="Søk navn, kunde eller nummer" aria-label="Søk" @bind="_sok" @bind:event="oninput" /></div>
+    <div class="ma-filter">
+        <span class="ma-trakt"><Icon Name="filter" /></span>
+        <label><span>Vis</span>
+            <select @bind="_vis">
+                <option value="apne">Under arbeid og sendt</option>
+                <option value="svar">Ubesvarte meldinger</option>
+                @foreach (var s in Enum.GetValues<EndringsmeldingStatus>()) { <option value="@s">@s.Visningsnavn()</option> }
+                <option value="alle">Alle</option>
+            </select>
+        </label>
+    </div>
+
+    <div class="ma-liste mti-liste">
+        @if (!_lastet) { <p class="ma-tom">Laster …</p> }
+        else if (Liste.Count == 0) { <p class="ma-tom">@(_sok.Trim().Length > 0 ? "Ingen tilbud passer søket." : "Ingen tilbud her.")</p> }
+        @foreach (var t in Liste.Take(_antall))
+        {
+            <a class="ma-kort" href="@($"/app/tilbud/{t.Id}{(t.Ulest > 0 ? "?fane=meldinger" : "")}")" @key="t.Id">
+                <div class="ma-kort-tekst">
+                    <h3>@t.Tittel</h3>
+                    <div class="ma-linje dempet"><span>@(t.Kunde ?? "Uten kunde")@(t.Prosjekt is null || t.Prosjekt == t.Tittel ? "" : $" · {t.Prosjekt}")</span></div>
+                    <div class="mti-rad"><b>@Kr(t.Sum)</b><span class="mti-pille @t.Status.PillFarge()">@(t.IkkeValgt ? "Ikke valgt" : t.Status.Visningsnavn())</span>@if (t.Ulest > 0) { <span class="mti-pille rod">@t.Ulest @(t.Ulest == 1 ? "ny melding" : "nye meldinger")</span> }</div>
+                </div>
+                <Icon Name="chevron-right" />
+            </a>
+        }
+        @if (Liste.Count > _antall) { <div class="mti-pad"><button type="button" class="ma-knapp sek" @onclick="@(() => _antall += 40)">Vis flere</button></div> }
+    </div>
+    <div class="mti-bunn"><button type="button" class="ma-knapp" @onclick="ApneNy"><Icon Name="plus" />Nytt tilbud</button></div>
+
+    @if (_ny)
+    {
+        <div class="ma-ark-bak" @onclick="@(() => _ny = false)">
+            <div class="ma-ark mti-skjema" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Nytt tilbud">
+                <div class="ma-ark-handtak"></div>
+                <h2>Nytt tilbud</h2>
+                <label>Hva gjelder det?<input type="text" placeholder="F.eks. Ny lås hovedinngang" @bind="_tittel" @bind:event="oninput" /></label>
+                @if (_kunde is { } valgt)
+                {
+                    <div class="mti-valgt"><span><small>Kunde</small><b>@valgt.Navn</b></span><button type="button" class="mti-lenke" @onclick="@(() => (_kunde, _prosjektId) = (null, null))">Bytt</button></div>
+                    @if (_prosjekter.Count > 0)
+                    {
+                        <label>Prosjekt<select @bind="_prosjektId"><option value="">Nytt oppdrag uten prosjekt</option>@foreach (var p in _prosjekter) { <option value="@p.Id">@p.Navn</option> }</select></label>
+                    }
+                    @if (_prosjektId is not null)
+                    {
+                        <label>Type<select @bind="_type"><option value="tilbud">Tilbud</option><option value="opsjoner">Opsjoner fra dørene</option></select></label>
+                    }
+                }
+                else if (_nyKunde)
+                {
+                    <label>Navn på kunden<input type="text" @bind="_kNavn" @bind:event="oninput" /></label>
+                    <label>Type kunde<select @bind="_kType">@foreach (var k in Enum.GetValues<KundeType>()) { <option value="@k">@k.Visningsnavn()</option> }</select></label>
+                    <label>E-post<input type="email" autocomplete="off" @bind="_kEpost" /></label>
+                    <label>Telefon<input type="tel" autocomplete="off" @bind="_kTelefon" /></label>
+                    <button type="button" class="mti-lenke" @onclick="@(() => _nyKunde = false)">Velg en kunde som finnes</button>
+                }
+                else
+                {
+                    <label>Kunde<input type="search" placeholder="Søk etter kunde" @bind="_kundeSok" @bind:event="oninput" /></label>
+                    <div class="mti-treff">
+                        @foreach (var k in KundeTreff) { <button type="button" @key="k.Id" @onclick="@(() => VelgKunde(k))"><b>@k.Navn</b>@if (!string.IsNullOrWhiteSpace(k.Sted)) { <small>@k.Sted</small> }</button> }
+                    </div>
+                    <button type="button" class="ma-knapp sek" @onclick="@(() => (_nyKunde, _kNavn) = (true, _kundeSok.Trim()))"><Icon Name="plus" />Ny kunde</button>
+                }
+                @if (_prosjektId is null && (_kunde is not null || _nyKunde)) { <label>Adresse<input type="text" autocomplete="off" @bind="_adresse" /></label> }
+                @if (_feil is not null) { <p class="ma-feil" role="alert">@_feil</p> }
+                <div class="ma-under"><button type="button" class="ma-knapp" disabled="@_lagrer" @onclick="Opprett">Lag tilbudet</button><button type="button" class="ma-knapp sek" @onclick="@(() => _ny = false)">Avbryt</button></div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private sealed record Rad(int Id, string? Nr, string Tittel, string? Kunde, string? Prosjekt, EndringsmeldingStatus Status, bool IkkeValgt, decimal Sum, int Ulest);
+    private sealed record KundeRad(int Id, string Navn, string? Sted, string? Adresse);
+    private sealed record ProsjektRad(int Id, string Navn);
+
+    private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
+    private static string Kr(decimal v) => v.ToString("N0", Kultur) + " kr";
+
+    private bool _lastet, _ny, _nyKunde, _lagrer;
+    private int _antall = 40;
+    private string _sok = "", _vis = "apne", _type = "tilbud", _tittel = "", _kundeSok = "", _kNavn = "";
+    private string? _kEpost, _kTelefon, _adresse, _feil;
+    private KundeType _kType = KundeType.Privatperson;
+    private KundeRad? _kunde;
+    private int? _prosjektId;
+    private List<Rad> _alle = [];
+    private List<KundeRad> _kunder = [];
+    private List<ProsjektRad> _prosjekter = [];
+
+    private string Undertekst => !_lastet ? "" : $"{_alle.Count(t => t.Status == EndringsmeldingStatus.SendtTilKunde)} venter svar · {_alle.Count(t => t.Status == EndringsmeldingStatus.Utkast)} under arbeid";
+
+    private List<Rad> Liste => _alle
+        .Where(t => _sok.Trim().Length > 0 ? $"{t.Tittel} {t.Kunde} {t.Prosjekt} {t.Nr}".Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase)
+            : _vis switch
+            {
+                "alle" => true,
+                "svar" => t.Ulest > 0,
+                "apne" => t.Status is EndringsmeldingStatus.Utkast or EndringsmeldingStatus.SendtTilKunde || t.Ulest > 0,
+                _ => t.Status.ToString() == _vis
+            })
+        .OrderByDescending(t => t.Ulest > 0).ThenByDescending(t => t.Id).ToList();
+
+    private IEnumerable<KundeRad> KundeTreff => _kundeSok.Trim().Length == 0 ? [] : _kunder
+        .Where(k => $"{k.Navn} {k.Sted}".Contains(_kundeSok.Trim(), StringComparison.OrdinalIgnoreCase))
+        .OrderBy(k => !k.Navn.StartsWith(_kundeSok.Trim(), StringComparison.OrdinalIgnoreCase)).ThenBy(k => k.Navn).Take(6);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ulest = await MobilTilbud.UlesteAsync(Db);
+        // Summen kunden fikk, ellers regnet som på tilbudet.
+        _alle = (await Db.Tilbud.AsNoTracking().AsSplitQuery().Where(t => t.Prosjekt != null)
+                .Include(t => t.Kunde).Include(t => t.Prosjekt).ThenInclude(p => p!.Kunde).Include(t => t.Linjer).Include(t => t.KodeLinjer).ToListAsync())
+            .Select(t => new Rad(t.Id, t.Nr, t.Tittel, t.ForKunde?.Navn, t.Prosjekt!.Status == ProsjektStatus.Serviceavtale ? null : t.Prosjekt.Navn, t.Status, t.IkkeValgt,
+                t.Status == EndringsmeldingStatus.Utkast ? TilbudBeregningHelper.BeregnTotaltUtenMva(t) : t.SendtSum ?? TilbudBeregningHelper.BeregnTotaltUtenMva(t), ulest.GetValueOrDefault(t.Id))).ToList();
+        _lastet = true;
+    }
+
+    private async Task ApneNy()
+    {
+        (_ny, _nyKunde, _feil, _kunde, _prosjektId, _type, _tittel, _kundeSok) = (true, false, null, null, null, "tilbud", "", "");
+        (_kNavn, _kEpost, _kTelefon, _adresse) = ("", null, null, null);
+        if (_kunder.Count == 0)
+        {
+            _kunder = await Db.Kunder.AsNoTracking().Where(k => k.Navn != "").OrderBy(k => k.Navn).Select(k => new KundeRad(k.Id, k.Navn, k.Sted, k.Adresse)).ToListAsync();
+        }
+    }
+
+    private async Task VelgKunde(KundeRad k)
+    {
+        (_kunde, _adresse, _prosjektId) = (k, k.Adresse, null);
+        _prosjekter = await Db.Prosjekter.AsNoTracking()
+            .Where(p => p.KundeId == k.Id && (p.Status == ProsjektStatus.Registrert || p.Status == ProsjektStatus.UnderArbeid))
+            .OrderByDescending(p => p.Id).Select(p => new ProsjektRad(p.Id, p.Navn)).ToListAsync();
+    }
+
+    private async Task Opprett()
+    {
+        _feil = string.IsNullOrWhiteSpace(_tittel) ? "Skriv hva tilbudet gjelder."
+            : _kunde is null && (!_nyKunde || string.IsNullOrWhiteSpace(_kNavn)) ? "Velg en kunde, eller lag en ny."
+            : _nyKunde && _kunde is null && !string.IsNullOrWhiteSpace(_kEpost) && !ElektroEpost.Gyldig(_kEpost) ? "E-postadressen er ikke gyldig."
+            : null;
+        if (_feil is not null || _lagrer)
+        {
+            return;
+        }
+        _lagrer = true;
+        try
+        {
+            int? bruker = AuthStateTask is not null && int.TryParse((await AuthStateTask).User.FindFirst("BrukerId")?.Value, out var id) ? id : null;
+            var t = await MobilTilbud.OpprettAsync(Db, _tittel, _kunde?.Id, _kunde is null ? new(_kNavn, _kEpost, _kTelefon, _kType) : null, _adresse, _prosjektId, _prosjektId is not null && _type == "opsjoner", bruker);
+            Nav.NavigateTo($"/app/tilbud/{t.Id}");
+        }
+        finally
+        {
+            _lagrer = false;
+        }
+    }
+}
