@@ -3,6 +3,7 @@
 @rendermode InteractiveServer
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @inherits ElektroSide
+@inject MinProfilService Profil
 @inject IJSRuntime JS
 @inject ElektroTegningService Tegninger
 @inject ITenantContext Tenant
@@ -178,6 +179,7 @@ else
                     <label class="el-felt">Navn<input class="el-inp" maxlength="200" @bind="_linje.Navn" @bind:event="oninput" /></label>
                     <label class="el-felt">Tekst til kunden<input class="el-inp" maxlength="500" @bind="_linje.Beskrivelse" /></label>
                     <div class="el-to"><label class="el-felt">Materiell, kostpris per stk<input class="el-inp" inputmode="decimal" value="@VisTall(_linje.Materiell)" @onchange="@(e => _linje.Materiell = LesTall(e.Value) ?? _linje.Materiell)" /></label><label class="el-felt">Timer per stk<input class="el-inp" inputmode="decimal" value="@VisTall(_linje.Timer)" @onchange="@(e => _linje.Timer = LesTall(e.Value) ?? _linje.Timer)" /></label></div>
+                    @if (_i.Tillegg.SelectMany(AlleLinjer).Any(l => l.Id == _linje.Id) || (_nyLinje && _mal is not null && _i.Tillegg.Any(d => d == _mal || d.Rom.Contains(_mal)))) { <label class="el-valg"><input type="checkbox" @bind="_linje.VelgAntall" /><span>Kunden kan velge antall<small>For eksempel hvor mange downlights</small></span></label> }
                     <p>Pris til kunden: <b>@Kr(Pris(_i, _linje))</b> eks. mva for @VisTall(_linje.Antall) stk</p>
                     <p class="el-mut">Endringen gjelder bare dette tilbudet.</p>
                 </ChildContent>
@@ -222,7 +224,7 @@ else
                         @if (Tenant.Current is { } org)
                         {
                             @if (_visEpost) { <EpostForhandsvisning @key="@("epost")" Html="@ElektroService.EpostHtml(org, _t, MeldingEllerStandard, Nav.BaseUri, false)" /> }
-                            else { <EpostForhandsvisning @key="@("tilbud")" Tittel="Slik ser kunden tilbudet" Skript="true" Html="@PortalItlock.Web.Services.ElektroKundeSide.Side(org, _t, TilKunde(_t, _i) with { GyldigTil = NorskTid.Idag.AddDays(_t.GyldigDager), Dato = NorskTid.Idag, Bilder = Vis.Bilder ? _bilder : [] }, null, "", true, Logo).Replace("</head>", Minsket)" /> }
+                            else { <EpostForhandsvisning @key="@("tilbud")" Tittel="Slik ser kunden tilbudet" Skript="true" Html="@PortalItlock.Web.Services.ElektroKundeSide.Side(org, _t, TilKunde(_t, _i) with { GyldigTil = NorskTid.Idag.AddDays(_t.GyldigDager), Dato = NorskTid.Idag, Bilder = Vis.Bilder ? _bilder : [] }, null, "", true, Logo, _kontakt).Replace("</head>", Minsket)" /> }
                         }
                     </div></div>
                 </ChildContent>
@@ -267,6 +269,7 @@ else
     private string _navn = "", _sok = "";
     private ElektroDel? _mal;
     private ElektroLinje? _linje, _original;
+    private KundeKontakt? _kontakt;
     private bool _nyLinje, _opptatt, _nettopp;
     private Action? _angre;
     // Delen eller rommet produktene legges i. Finnes den ikke lenger, brukes den første.
@@ -366,6 +369,7 @@ else
     {
         _t = await Tjeneste.HentAsync(Id);
         _i = Les<ElektroInnhold>(_t?.Innhold);
+        _kontakt = _t is null ? null : await Profil.KontaktAsync(_t.KontaktId, _t.KontaktNavn, _t.KontaktEpost);
         _uleste = _t?.Meldinger.Count(m => m.FraKunde && !m.Lest) ?? 0;
         _tegninger = _t is null ? [] : await Tegninger.AlleAsync(_t.Id);
         if (_apne.Count == 0)
@@ -456,12 +460,12 @@ else
 
     private void VisLinje(ElektroLinje l) => (_vindu, _original, _linje) = ("linje", l, new ElektroLinje
     {
-        Id = l.Id, ProduktId = l.ProduktId, Navn = l.Navn, Beskrivelse = l.Beskrivelse, Antall = l.Antall, Materiell = l.Materiell, Timer = l.Timer
+        Id = l.Id, ProduktId = l.ProduktId, Navn = l.Navn, Beskrivelse = l.Beskrivelse, Antall = l.Antall, Materiell = l.Materiell, Timer = l.Timer, BildeId = l.BildeId, VelgAntall = l.VelgAntall
     });
 
     private Task LagreLinje()
     {
-        (_original!.Navn, _original.Beskrivelse, _original.Materiell, _original.Timer) = (_linje!.Navn.Trim(), _linje.Beskrivelse?.Trim(), _linje.Materiell, _linje.Timer);
+        (_original!.Navn, _original.Beskrivelse, _original.Materiell, _original.Timer, _original.VelgAntall) = (_linje!.Navn.Trim(), _linje.Beskrivelse?.Trim(), _linje.Materiell, _linje.Timer, _linje.VelgAntall);
         if (_nyLinje)
         {
             (_mal ?? ForsteDel()).Linjer.Add(_original);

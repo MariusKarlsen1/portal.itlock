@@ -139,6 +139,9 @@ public static class BrukerAdministrasjon
         beholdt.Epost = $"slettet-{brukerId}-{DateTime.Now:yyyyMMddHHmmss}@slettet.invalid";
         beholdt.PasswordHash = null;
         beholdt.Stilling = null;
+        beholdt.Telefon = null;
+        beholdt.BildeDato = null;
+        await db.BrukerBilder.Where(x => x.BrukerId == brukerId).ExecuteDeleteAsync();
         beholdt.Aktiv = false;
         beholdt.SlettetDato = DateTime.Now;
         await db.SaveChangesAsync();

@@ -40,6 +40,10 @@ public class ModulValg(TilleggsmodulService tilleggsmoduler, ApplicationDbContex
     public static string? Les(HttpContext http) =>
         http.Request.Cookies[Kapsel]?.Split(':')[0] is Las or Elektro ? http.Request.Cookies[Kapsel]!.Split(':')[0] : null;
 
+    /// På mobilen er forsiden en liste nedover, som i Lås og beslag.
+    public static string ElektroForside(HttpContext http) =>
+        MobilDeteksjon.GjettFraUserAgent(http.Request.Headers.UserAgent.ToString()) && http.Request.Cookies["itlock-fullversjon"] != "1" ? "/elektro/app" : "/elektro";
+
     public static bool ErHusket(HttpContext http) => http.Request.Cookies[Kapsel]?.EndsWith(":h") == true;
 
     public static void Sett(HttpContext http, string modul, bool husk) =>

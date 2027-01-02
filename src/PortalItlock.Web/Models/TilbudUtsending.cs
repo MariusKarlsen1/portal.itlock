@@ -33,4 +33,7 @@ public class TilbudUtsending
     public DateTime? SignertDato { get; set; }
     public string? SignertAv { get; set; }
     public string? Signatur { get; set; }
+    public string? Oppstart { get; set; }
+    /// Moderne side: det kunden ser (JSON, ElektroKundeTilbud). Null = klassisk, med PDF-en på siden.
+    public string? KundeVisning { get; set; }
 }

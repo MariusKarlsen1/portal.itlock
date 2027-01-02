@@ -98,6 +98,8 @@ public class ElektroProdukt
     public decimal Timer { get; set; }
     /// JSON: liste med ElektroMateriell.
     public string Materiell { get; set; } = "[]";
+    /// Bildet kunden ser (ElektroFil).
+    public int? BildeId { get; set; }
 }
 
 public class ElektroPakke
@@ -183,6 +185,9 @@ public class ElektroLinje
     public decimal Timer { get; set; }
     /// Bare på tillegg: valgt av kunden.
     public bool Valgt { get; set; }
+    /// Bare på tillegg: kunden kan selv velge hvor mange.
+    public bool VelgAntall { get; set; }
+    public int? BildeId { get; set; }
 }
 
 public class ElektroMateriell
@@ -195,7 +200,8 @@ public class ElektroMateriell
 
 // ---- Det kunden ser (JSON). Bare priser ut, ingen kost, timer eller påslag. ----
 
-public sealed record ElektroKundeLinje(string Id, string Navn, string? Beskrivelse, decimal Antall, decimal Pris);
+// Enhet er prisen per stk uten avrunding. Den er bare med når kunden kan velge antall.
+public sealed record ElektroKundeLinje(string Id, string Navn, string? Beskrivelse, decimal Antall, decimal Pris, int? BildeId = null, decimal? Enhet = null, string? AntallTekst = null);
 public sealed record ElektroKundeDel(string Id, string Navn, decimal Sum, List<ElektroKundeLinje> Linjer, List<ElektroKundeDel> Rom);
 public sealed record ElektroKundeTilbud(
     int Nummer, string Navn, string? Beskrivelse, string KundeNavn, string? KundeAdresse, bool ErPrivat,

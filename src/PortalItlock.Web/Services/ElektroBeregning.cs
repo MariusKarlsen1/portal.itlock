@@ -62,7 +62,7 @@ public static class ElektroBeregning
     public static ElektroKundeTilbud TilKunde(ElektroTilbud t, ElektroInnhold i)
     {
         ElektroKundeDel Del(ElektroDel d) => new(d.Id, d.Navn, Sum(i, d),
-            d.Linjer.Select(l => new ElektroKundeLinje(l.Id, l.Navn, l.Beskrivelse, l.Antall, Pris(i, l))).ToList(),
+            d.Linjer.Select(l => new ElektroKundeLinje(l.Id, l.Navn, l.Beskrivelse, l.Antall, Pris(i, l), l.BildeId, l.VelgAntall ? l.Materiell * (1 + i.Paslag / 100) + l.Timer * i.Timepris : null)).ToList(),
             d.Rom.Select(Del).ToList());
 
         return new ElektroKundeTilbud(t.Nummer, string.IsNullOrWhiteSpace(t.Navn) ? "Tilbud" : t.Navn.Trim(), t.Beskrivelse,
@@ -102,13 +102,13 @@ public static class ElektroBeregning
     public static ElektroDel Kopi(ElektroDel d) => new()
     {
         Navn = d.Navn,
-        Linjer = d.Linjer.Select(l => new ElektroLinje { ProduktId = l.ProduktId, Navn = l.Navn, Beskrivelse = l.Beskrivelse, Antall = l.Antall, Materiell = l.Materiell, Timer = l.Timer }).ToList(),
+        Linjer = d.Linjer.Select(l => new ElektroLinje { ProduktId = l.ProduktId, Navn = l.Navn, Beskrivelse = l.Beskrivelse, Antall = l.Antall, Materiell = l.Materiell, Timer = l.Timer, BildeId = l.BildeId, VelgAntall = l.VelgAntall }).ToList(),
         Rom = d.Rom.Select(Kopi).ToList()
     };
 
     public static ElektroLinje FraProdukt(ElektroProdukt p) => new()
     {
-        ProduktId = p.Id, Navn = p.Navn, Beskrivelse = p.Beskrivelse, Timer = p.Timer,
+        ProduktId = p.Id, Navn = p.Navn, Beskrivelse = p.Beskrivelse, Timer = p.Timer, BildeId = p.BildeId,
         Materiell = Les<List<ElektroMateriell>>(p.Materiell).Sum(m => m.Kost * m.Antall)
     };
 }

@@ -279,4 +279,33 @@ public sealed class LasTilbudSendTests : IDisposable
         Assert.Contains("id=\"godta\"", apen);
         Assert.DoesNotContain("id=\"godta\"", TilbudKundeSide.Lag(_org, new(u, "T-1", EndringsmeldingStatus.Avslatt, null), "/t/x", "/t/x/pdf", false));
     }
+
+    [Fact]
+    public async Task Moderne_side_har_samme_sum_som_tilbudet_og_krever_oppstart()
+    {
+        var t = await Nytt();
+        t.Forside = "<p>Gjelder ikke maling</p><p>Strøm er klar</p>";
+        t.Montasjekost = 250;
+        await _db.SaveChangesAsync();
+        var v = (await new TilbudPdfService(_db, null!, new FastTenantContext(_org)).KundeVisningAsync(t.Id))!;
+        Assert.Equal(TilbudBeregningHelper.BeregnTotaltUtenMva(t), v.Deler.Sum(d => d.Sum));
+        Assert.Equal(["Gjelder ikke maling", "Strøm er klar"], v.Forbehold);
+        Assert.Equal("2 stk", v.Deler[0].Linjer[0].AntallTekst);
+
+        Assert.False(await _s.SistModerneAsync());
+        var u = await Sendt(t, Utkast() with { Visning = v });
+        Assert.True(await _s.SistModerneAsync());
+        var side = (await _s.FinnAsync(u.Token))!;
+        var html = TilbudKundeSide.Lag(_org, side, "/t/x", "/t/x/pdf", false);
+        Assert.Contains("class=\"papir mod\"", html);
+        Assert.Contains("href=\"/t/x/pdf\"", html);
+        Assert.Equal("Velg når jobben skal gjøres.", await _s.SignerAsync(u.Token, new("Kari Kunde", Sig), Url));
+        Assert.Null(await _s.SignerAsync(u.Token, new("Kari Kunde", Sig, "Så snart som mulig"), Url));
+        side = (await _s.FinnAsync(u.Token))!;
+        Assert.Equal("Så snart som mulig", side.Utsending.Oppstart);
+        Assert.Contains("Signert", TilbudKundeSide.Lag(_org, side, "/t/x", "/t/x/pdf", false));
+        // En gammel lenke viser ikke innholdet.
+        side.Utsending.Aktiv = false;
+        Assert.DoesNotContain("Sylinder", TilbudKundeSide.Lag(_org, side, "/t/x", "/t/x/pdf", false));
+    }
 }

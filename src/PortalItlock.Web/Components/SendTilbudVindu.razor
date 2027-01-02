@@ -7,6 +7,7 @@
 @inject EmailService Epost
 @inject ApplicationDbContext Db
 @inject ITenantContext TenantCtx
+@using PortalItlock.Web.Components.Elektro
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
@@ -36,11 +37,15 @@
                         @if (Sum <= 0) { <p class="stv-tips gul"><Icon Name="alert-triangle" />Summen på tilbudet er 0 kr. Sjekk prisene før du sender.</p> }
                     </div></details>
                 }
+                @if (KanSendes)
+                {
+                    <details open><summary>Kundens side</summary><div class="el stv-oppsett"><ElektroOppsettValg Moderne="_moderne" ModerneChanged="@(m => (_moderne, _vis) = (m, "side"))" /></div></details>
+                }
                 <details open><summary>Innhold i PDF</summary><div>@ChildContent</div></details>
                 @if (KanSendes)
                 {
                     <details open><summary>Melding til kunden</summary><div>
-                        <textarea rows="9" aria-label="Melding til kunden" maxlength="@TilbudSendService.MaksTekst" @bind="_tekst" @bind:event="oninput" @onfocus="@(() => _visEpost = true)"></textarea>
+                        <textarea rows="9" aria-label="Melding til kunden" maxlength="@TilbudSendService.MaksTekst" @bind="_tekst" @bind:event="oninput" @onfocus="@(() => _vis = "epost")"></textarea>
                         <p class="stv-fra">Kunden får en e-post med teksten og en knapp som åpner tilbudet. Svarer kunden, kommer svaret i Meldinger. Signerer kunden, blir tilbudet godkjent av seg selv.</p>
                         <label class="stv-valg"><input type="checkbox" @bind="_medPdf" /><span>Legg ved tilbudet som PDF<small>Leser kunden bare PDF-en, vises tilbudet som ikke åpnet</small></span></label>
                     </div></details>
@@ -50,11 +55,15 @@
                 <div class="stv-rad">
                     @if (KanSendes)
                     {
-                        <div class="stv-fvalg" role="group" aria-label="Forhåndsvisning"><button type="button" class="@(_visEpost ? "" : "pa")" aria-pressed="@(_visEpost ? "false" : "true")" @onclick="@(() => _visEpost = false)">Tilbudet</button><button type="button" class="@(_visEpost ? "pa" : "")" aria-pressed="@(_visEpost ? "true" : "false")" @onclick="@(() => _visEpost = true)">E-posten</button></div>
+                        <div class="stv-fvalg" role="group" aria-label="Forhåndsvisning">@foreach (var (k, navn) in new[] { ("side", "Kundens side"), ("pdf", "PDF"), ("epost", "E-posten") }) { <button type="button" class="@(_vis == k ? "pa" : "")" aria-pressed="@(_vis == k ? "true" : "false")" @onclick="@(() => _vis = k)">@navn</button> }</div>
                     }
-                    @if (!_visEpost && _pdf is not null) { <a class="stv-kn" href="@_pdf" target="_blank" rel="noopener"><Icon Name="file-text" />Åpne PDF i egen fane</a> }
+                    @if (_vis == "pdf" && _pdf is not null) { <a class="stv-kn" href="@_pdf" target="_blank" rel="noopener"><Icon Name="file-text" />Åpne PDF i egen fane</a> }
                 </div>
-                @if (_visEpost) { <EpostForhandsvisning Html="@Html" /> }
+                @if (_vis == "epost") { <EpostForhandsvisning Html="@Html" /> }
+                else if (_vis == "side")
+                {
+                    <div class="stv-pdf">@if (_pdf is not null) { <iframe @key="@($"{_pdf}{_moderne}")" title="Slik ser kunden tilbudet" src="@($"/tilbud/{Tilbud.Id}/kundeside?moderne={(_moderne ? "true" : "false")}&v={_nr}")"></iframe> } else { <p role="status">Henter …</p> }</div>
+                }
                 else
                 {
                     <div class="stv-pdf">
@@ -69,7 +78,7 @@
             <b class="stv-sum">@ElektroService.Kr(Sum) <small>eks. mva</small></b>
             @if (KanSendes)
             {
-                <a class="stv-kn" href="@($"/tilbud/{Tilbud.Id}/kundeside")" target="_blank" rel="noopener"><Icon Name="eye" />Se kundens side</a>
+                <a class="stv-kn" href="@($"/tilbud/{Tilbud.Id}/kundeside?moderne={(_moderne ? "true" : "false")}")" target="_blank" rel="noopener"><Icon Name="eye" />Se kundens side</a>
                 <button type="button" class="stv-kn" disabled="@_opptatt" @onclick="@(() => Send(false))"><Icon Name="link" />Bare lag lenke</button>
             }
             <button type="button" class="stv-kn @(KanSendes ? "" : "p")" disabled="@_opptatt" @onclick="Lagre">Bare lagre</button>
@@ -102,9 +111,10 @@
     private string? _til, _feil, _lenke, _navn, _fra;
     private string _tekst = "";
     private DateTime? _gyldig;
-    private bool _medPdf, _opptatt, _kopiert, _visEpost, _datoSatt, _laster = true;
+    private bool _medPdf, _opptatt, _kopiert, _moderne, _datoSatt, _laster = true;
     private string? _pdf, _sistValg;
     private int _nr;
+    private string _vis = "pdf";
     private Task _lager = Task.CompletedTask;
 
     private string Html => TenantCtx.Current is { } org
@@ -112,6 +122,10 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (KanSendes)
+        {
+            (_moderne, _vis) = (await Sender.SistModerneAsync(), "side");
+        }
         _navn = await Db.Brukere.AsNoTracking().Where(b => b.Id == BrukerId).Select(b => b.Navn).FirstOrDefaultAsync();
         _fra = (await Epost.AvsenderAsync(person: _navn)).Fra.Replace("\"", "");
         _til = string.IsNullOrWhiteSpace(Tilbud.KontaktpersonEpost) ? Tilbud.ForKunde?.Epost : Tilbud.KontaktpersonEpost;
@@ -218,7 +232,7 @@
                 _feil = "PDF-en kunne ikke lages. Prøv igjen.";
                 return;
             }
-            _feil = await Sender.SendAsync(Tilbud.Id, new(_til, _tekst, _gyldig, Sum, _medPdf, BrukerId, _navn), pdf, epost, Nav.BaseUri);
+            _feil = await Sender.SendAsync(Tilbud.Id, new(_til, _tekst, _gyldig, Sum, _medPdf, BrukerId, _navn, _moderne ? await Pdf.KundeVisningAsync(Tilbud.Id) : null), pdf, epost, Nav.BaseUri);
             if (_feil is not null)
             {
                 return;

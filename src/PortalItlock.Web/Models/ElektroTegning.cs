@@ -29,6 +29,8 @@ public class ElektroFil
     public int? MeldingId { get; set; }
     /// Bilde på tilbudet, for eksempel fra befaringen.
     public int? TilbudId { get; set; }
+    /// Bilde av et produkt i biblioteket. Blir liggende når produktet slettes, fordi sendte tilbud viser det.
+    public bool Produktbilde { get; set; }
     public string Navn { get; set; } = "";
     public string ContentType { get; set; } = "";
     public byte[] Data { get; set; } = [];

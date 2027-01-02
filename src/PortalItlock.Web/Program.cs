@@ -130,6 +130,7 @@ builder.Services.AddScoped<LasplanPdfService>();
 builder.Services.AddScoped<LasplanGodkjenningService>();
 builder.Services.AddScoped<ElektroService>();
 builder.Services.AddScoped<TilbudSendService>();
+builder.Services.AddScoped<MinProfilService>();
 builder.Services.AddScoped<MeldingSvarService>();
 builder.Services.AddScoped<ElektroTegningService>();
 builder.Services.AddScoped<ModulValg>();
@@ -712,7 +713,7 @@ app.Use(async (context, next) =>
         && context.User.Identity?.IsAuthenticated == true && context.User.FindFirst(TofaktorInnlogging.KravClaim) is null
         && await context.RequestServices.GetRequiredService<ModulValg>().HarElektroAsync(context.User))
     {
-        context.Response.Redirect(ModulValg.Les(context) == ModulValg.Elektro ? "/elektro" : "/velg-modul");
+        context.Response.Redirect(ModulValg.Les(context) == ModulValg.Elektro ? ModulValg.ElektroForside(context) : "/velg-modul");
         return;
     }
     await next();
@@ -2017,6 +2018,17 @@ app.MapPost("/lasplan/g/{token}/godkjenn", async (string token, LasplanGodkjenni
     return Results.Json(new { ok = feil is null, melding = feil });
 }).AllowAnonymous().RequireRateLimiting("login");
 
+// Bildet av en bruker. Adressen har datoen bildet ble byttet, så nettleseren kan beholde det.
+app.MapGet("/bruker/{id:int}/bilde", async (int id, HttpContext http, MinProfilService profil) =>
+{
+    if (await profil.BildeAsync(id) is not { } bilde)
+    {
+        return Results.NotFound();
+    }
+    http.Response.Headers.CacheControl = "private, max-age=86400";
+    return Results.File(bilde, "image/jpeg");
+}).RequireAuthorization();
+
 // ---------- Elektro ----------
 // Valget mellom modulene. Bare en forside og en kapsel, så en vanlig lenke holder.
 app.MapGet("/modul/{modul}", async (string modul, string? husk, int? prosjekt, HttpContext http, ModulValg valg) =>
@@ -2027,7 +2039,7 @@ app.MapGet("/modul/{modul}", async (string modul, string? husk, int? prosjekt, H
     }
     var elektro = modul == ModulValg.Elektro;
     ModulValg.Sett(http, elektro ? ModulValg.Elektro : ModulValg.Las, husk is null ? ModulValg.ErHusket(http) : husk.EndsWith('1'));
-    return Results.Redirect(elektro ? "/elektro" : prosjekt is { } p ? $"/prosjekter/{p}" : "/");
+    return Results.Redirect(elektro ? ModulValg.ElektroForside(http) : prosjekt is { } p ? $"/prosjekter/{p}" : "/");
 }).RequireAuthorization();
 
 app.MapGet("/elektro/tilbud/{id:int}/forhandsvis", async (int id, HttpContext http, ModulValg valg, ElektroService tjeneste, ITenantContext tenant) =>
@@ -2040,7 +2052,7 @@ app.MapGet("/elektro/tilbud/{id:int}/forhandsvis", async (int id, HttpContext ht
     // Signerte tilbud vises slik kunden godtok dem, resten slik de blir hvis de sendes nå.
     var v = t.Status == ElektroStatus.Signert && ElektroBeregning.LesVisning(t.KundeVisning) is { } sendt ? sendt
         : ElektroBeregning.TilKunde(t, ElektroBeregning.Les<ElektroInnhold>(t.Innhold)) with { GyldigTil = NorskTid.Idag.AddDays(t.GyldigDager) };
-    return Results.Content(ElektroKundeSide.Side(tenant.Current, t, v, (await tjeneste.OppsettAsync()).Svartid, "", true, http.RequestServices.GetRequiredService<PdfLogo>()), "text/html; charset=utf-8");
+    return Results.Content(ElektroKundeSide.Side(tenant.Current, t, v, (await tjeneste.OppsettAsync()).Svartid, "", true, http.RequestServices.GetRequiredService<PdfLogo>(), await http.RequestServices.GetRequiredService<MinProfilService>().KontaktAsync(t.KontaktId, t.KontaktNavn, t.KontaktEpost)), "text/html; charset=utf-8");
 }).RequireAuthorization();
 
 app.MapGet("/elektro/tilbud/{id:int}/pdf", async (int id, HttpContext http, ModulValg valg, ElektroService tjeneste, ITenantContext tenant, PdfLogo logo) =>
@@ -2113,7 +2125,7 @@ const string ElektroBorte = "Lenken er ikke lenger i bruk.";
 
 app.MapGet("/e/{nokkel}", async (string nokkel, HttpContext http) =>
     Results.Content(await ElektroLenkeAsync(http, nokkel) is { } x
-        ? ElektroKundeSide.Side(x.Org, x.Tilbud, x.Visning, (await x.Tjeneste.OppsettAsync()).Svartid, $"/e/{nokkel}", false, http.RequestServices.GetRequiredService<PdfLogo>())
+        ? ElektroKundeSide.Side(x.Org, x.Tilbud, x.Visning, (await x.Tjeneste.OppsettAsync()).Svartid, $"/e/{nokkel}", false, http.RequestServices.GetRequiredService<PdfLogo>(), await http.RequestServices.GetRequiredService<MinProfilService>().KontaktAsync(x.Tilbud.KontaktId, x.Visning.Kontakt, x.Visning.KontaktEpost))
         : ElektroKundeSide.Melding("Full Kontroll", "Fant ikke tilbudet", "Lenken er ugyldig eller ikke lenger i bruk. Ta kontakt med den som sendte deg tilbudet."), "text/html; charset=utf-8"))
     .AllowAnonymous().RequireRateLimiting("kundelenke");
 
@@ -2210,7 +2222,7 @@ static async Task<(TilbudSendService Tjeneste, TilbudSendService.Side Side, Tena
 
 app.MapGet("/t/{nokkel}", async (string nokkel, HttpContext http) =>
     Results.Content(await TilbudLenkeAsync(http, nokkel) is { } x
-        ? TilbudKundeSide.Lag(x.Org, x.Side, $"/t/{nokkel}", $"/t/{nokkel}/pdf", false, http.RequestServices.GetRequiredService<PdfLogo>())
+        ? TilbudKundeSide.Lag(x.Org, x.Side, $"/t/{nokkel}", $"/t/{nokkel}/pdf", false, http.RequestServices.GetRequiredService<PdfLogo>(), await http.RequestServices.GetRequiredService<MinProfilService>().KontaktAsync(x.Side.Utsending.SendtAvBrukerId, x.Side.Utsending.SendtAvNavn, x.Side.KontaktEpost))
         : ElektroKundeSide.Melding("Full Kontroll", "Fant ikke tilbudet", "Lenken er ugyldig eller ikke lenger i bruk. Ta kontakt med den som sendte deg tilbudet."), "text/html; charset=utf-8"))
     .AllowAnonymous().RequireRateLimiting("kundelenke");
 
@@ -2255,7 +2267,7 @@ app.MapPost("/t/{nokkel}/signer", async (string nokkel, TilbudSendService.Signer
     .AllowAnonymous().RequireRateLimiting("login");
 
 // Slik kunden ser tilbudet hvis det sendes nå.
-app.MapGet("/tilbud/{id:int}/kundeside", async (int id, HttpContext http, ApplicationDbContext db, ITenantContext tenant) =>
+app.MapGet("/tilbud/{id:int}/kundeside", async (int id, bool? moderne, HttpContext http, ApplicationDbContext db, ITenantContext tenant) =>
 {
     if (await db.Tilbud.AsNoTracking().Include(t => t.Linjer).Include(t => t.KodeLinjer).Include(t => t.Kunde).Include(t => t.Prosjekt!.Kunde).AsSplitQuery().FirstOrDefaultAsync(t => t.Id == id) is not { } t)
     {
@@ -2265,7 +2277,11 @@ app.MapGet("/tilbud/{id:int}/kundeside", async (int id, HttpContext http, Applic
     var b = await db.Brukere.AsNoTracking().FirstOrDefaultAsync(x => x.Id == brukerId);
     http.Response.Headers.CacheControl = "no-store";
     var u = new TilbudUtsending { Tittel = t.Tittel, KundeNavn = t.ForKunde?.Navn ?? "", Sum = TilbudBeregningHelper.BeregnTotaltUtenMva(t), GyldigTil = t.GyldigTil, SendtDato = NorskTid.Na, SendtAvNavn = b?.Navn };
-    return Results.Content(TilbudKundeSide.Lag(tenant.Current, new TilbudSendService.Side(u, t.Nr, EndringsmeldingStatus.SendtTilKunde, b?.Epost), "", $"/tilbud/{id}/pdf", true, http.RequestServices.GetRequiredService<PdfLogo>()), "text/html; charset=utf-8");
+    if (moderne == true && await http.RequestServices.GetRequiredService<TilbudPdfService>().KundeVisningAsync(id) is { } v)
+    {
+        u.KundeVisning = ElektroBeregning.Skriv(v with { KundeNavn = u.KundeNavn, Kontakt = b?.Navn });
+    }
+    return Results.Content(TilbudKundeSide.Lag(tenant.Current, new TilbudSendService.Side(u, t.Nr, EndringsmeldingStatus.SendtTilKunde, b?.Epost), "", $"/tilbud/{id}/pdf", true, http.RequestServices.GetRequiredService<PdfLogo>(), await http.RequestServices.GetRequiredService<MinProfilService>().KontaktAsync(b?.Id, b?.Navn, b?.Epost)), "text/html; charset=utf-8");
 }).RequireAuthorization();
 
 // «Be om demo» på nettsiden (wwwroot/nettside/be-om-demo.html): sendes som

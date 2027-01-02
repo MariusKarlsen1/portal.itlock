@@ -152,6 +152,76 @@ public sealed class ElektroTests : IDisposable
     }
 
     [Fact]
+    public async Task Antallet_kunden_velger_regnes_paa_nytt_hos_oss()
+    {
+        var kunde = new Kunde { Navn = "Kari", Type = KundeType.Bedriftskunde };
+        _db.Kunder.Add(kunde);
+        await _db.SaveChangesAsync();
+        var t = (await _s.HentAsync(await _s.OpprettAsync(kunde, null)))!;
+        t.Navn = "Lys";
+        var i = Innhold();
+        i.Tillegg[0].Linjer[0].VelgAntall = true;
+        Assert.True(await _s.LagreAsync(t, i));
+        Assert.Null(await _s.SendAsync(t.Id));
+        t = (await _s.HentAsync(t.Id))!;
+        // b har ikke valg av antall, så antallet der overses.
+        Assert.Null(await _s.SignerAsync(t.Token!, Signatur(t, "a", "b") with { Antall = new() { ["a"] = 3, ["b"] = 9 } }, Url));
+        var s = (await _s.HentAsync(t.Id))!;
+        Assert.Equal(2600 + 3 * 1500 + 750, s.Sum);
+        var v = LesVisning(s.KundeVisning)!;
+        Assert.Equal((3m, 4500m), (v.Tillegg[0].Linjer[0].Antall, v.Tillegg[0].Linjer[0].Pris));
+        Assert.Equal(s.Sum, KundeSum(v, new HashSet<string> { "a", "b" }));
+        Assert.Equal(s.Sum, Total(Les<ElektroInnhold>(s.Innhold)));
+    }
+
+    [Fact]
+    public async Task Kunden_ser_bare_bilder_av_produkter_paa_sitt_eget_tilbud()
+    {
+        using var bmp = new SkiaSharp.SKBitmap(40, 30);
+        using var bilde = SkiaSharp.SKImage.FromBitmap(bmp);
+        var png = bilde.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90).ToArray();
+        var (en, _) = await _s.LagreProduktbildeAsync(new("a.png", "image/png", png));
+        var (to, _) = await _s.LagreProduktbildeAsync(new("b.png", "image/png", png));
+        var t = await Sendt();
+        var i = Innhold();
+        i.Deler[0].Linjer[0].BildeId = en;
+        await _s.LagreAsync(t, i);
+        await _s.SendAsync(t.Id);
+        t = (await _s.HentAsync(t.Id))!;
+        var v = LesVisning(t.KundeVisning)!;
+        Assert.NotNull(await _s.KundeFilAsync(t, v, en!.Value));
+        Assert.Null(await _s.KundeFilAsync(t, v, to!.Value));
+    }
+
+    [Fact]
+    public async Task Bilde_og_telefon_paa_brukeren_vises_paa_moderne_tilbud()
+    {
+        var b = new Bruker { Navn = "Ola Nes", Epost = "ola@firma.invalid" };
+        _db.Brukere.Add(b);
+        await _db.SaveChangesAsync();
+        var profil = new MinProfilService(_db);
+        Assert.NotNull(await profil.LagreBildeAsync(b.Id, "x.jpg", [1, 2, 3]));
+        using var bmp = new SkiaSharp.SKBitmap(600, 900);
+        using var bilde = SkiaSharp.SKImage.FromBitmap(bmp);
+        Assert.Null(await profil.LagreBildeAsync(b.Id, "x.png", bilde.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90).ToArray()));
+        await profil.LagreAsync(b.Id, " 99 88 77 66 ", "Prosjektleder");
+        var k = (await profil.KontaktAsync(b.Id, "Ola Nes", null))!;
+        Assert.Equal(("99 88 77 66", "Prosjektleder", "ola@firma.invalid"), (k.Telefon, k.Stilling, k.Epost));
+        Assert.StartsWith("data:image/jpeg;base64,", k.Bilde);
+        var t = await Sendt();
+        var v = TilKunde(t, Innhold()) with { Vis = new ElektroVis { Belop = true, Moderne = true } };
+        var html = ElektroKundeSide.Side(null, t, v, null, "/e/x", false, null, k);
+        Assert.Contains(k.Bilde!, html);
+        Assert.Contains("Prosjektleder", html);
+        Assert.Contains("href=\"/e/x/pdf\"", html);
+        // Klassisk side er som før.
+        Assert.DoesNotContain(k.Bilde!, ElektroKundeSide.Side(null, t, TilKunde(t, Innhold()), null, "/e/x", false, null, k));
+        await profil.FjernBildeAsync(b.Id);
+        Assert.Null((await profil.KontaktAsync(b.Id, null, null))!.Bilde);
+        Assert.Equal("Kari", (await profil.KontaktAsync(null, "Kari", null))!.Navn);
+    }
+
+    [Fact]
     public async Task Signering_laaser_tilbudet_med_valgte_tillegg()
     {
         var t = await Sendt();

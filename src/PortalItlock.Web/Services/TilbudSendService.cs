@@ -19,7 +19,7 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
     private const int MaksHenvendelser = 50;
     private const string IkkeSendt = "E-posten ble ikke sendt. Prøv igjen, eller lag en lenke og send den selv.";
 
-    public sealed record Utkast(string? TilEpost, string Tekst, DateTime? GyldigTil, decimal Sum, bool MedPdf, int? BrukerId, string? BrukerNavn);
+    public sealed record Utkast(string? TilEpost, string Tekst, DateTime? GyldigTil, decimal Sum, bool MedPdf, int? BrukerId, string? BrukerNavn, ElektroKundeTilbud? Visning = null);
 
     public async Task<TilbudUtsending?> SisteAsync(int tilbudId) =>
         await db.TilbudUtsendinger.AsNoTracking().Where(u => u.TilbudId == tilbudId && u.Aktiv).OrderByDescending(u => u.Id).FirstOrDefaultAsync();
@@ -52,7 +52,8 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         {
             TilbudId = tilbudId, Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant(), TilEpost = u.TilEpost?.Trim(), PaEpost = medEpost,
             Tekst = u.Tekst.Trim(), SendtDato = NorskTid.Na, SendtAvBrukerId = u.BrukerId, SendtAvNavn = u.BrukerNavn, Tittel = t.Tittel, KundeNavn = t.ForKunde?.Navn ?? "",
-            Sum = u.Sum, GyldigTil = u.GyldigTil?.Date, Avtrykk = Avtrykk(t)
+            Sum = u.Sum, GyldigTil = u.GyldigTil?.Date, Avtrykk = Avtrykk(t),
+            KundeVisning = u.Visning is null ? null : ElektroBeregning.Skriv(u.Visning with { KundeNavn = t.ForKunde?.Navn ?? "", Dato = NorskTid.Idag, GyldigTil = u.GyldigTil?.Date, Kontakt = u.BrukerNavn })
         };
         // Lenken må virke idet kunden får e-posten, så den lagres først. Går ikke e-posten, fjernes den igjen.
         var lagret = await lagretPdf.LagreAsync(PdfType, tilbudId, $"Tilbud {t.Nr}.pdf", pdf, mottaker: ny.KundeNavn);
@@ -167,7 +168,10 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         }
     }
 
-    public sealed record Signering(string? Navn, string? Signatur);
+    public sealed record Signering(string? Navn, string? Signatur, string? Oppstart = null);
+
+    /// Siste valg av side (moderne eller klassisk) brukes neste gang.
+    public async Task<bool> SistModerneAsync() => await db.TilbudUtsendinger.AsNoTracking().OrderByDescending(x => x.Id).Select(x => x.KundeVisning != null).FirstOrDefaultAsync();
 
     public async Task<string?> SignerAsync(string token, Signering s, string baseUrl)
     {
@@ -186,9 +190,14 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
             return "Signaturen mangler. Skriv under i feltet.";
         }
         var (u, na) = (side.Utsending, NorskTid.Na);
+        var oppstart = (s.Oppstart ?? "").Trim();
+        if (u.KundeVisning is not null && oppstart.Length is 0 or > 300)
+        {
+            return "Velg når jobben skal gjøres.";
+        }
         // Ett kall med vilkår, så to samtidige signeringer ikke begge lykkes.
         if (await db.TilbudUtsendinger.Where(x => x.Id == u.Id && x.Aktiv && x.SignertDato == null && x.Tilbud!.Status == EndringsmeldingStatus.SendtTilKunde).ExecuteUpdateAsync(x => x
-            .SetProperty(y => y.SignertDato, na).SetProperty(y => y.SignertAv, navn).SetProperty(y => y.Signatur, s.Signatur)) != 1)
+            .SetProperty(y => y.SignertDato, na).SetProperty(y => y.SignertAv, navn).SetProperty(y => y.Signatur, s.Signatur).SetProperty(y => y.Oppstart, oppstart == "" ? null : oppstart)) != 1)
         {
             return ugyldig;
         }
@@ -197,6 +206,10 @@ public class TilbudSendService(ApplicationDbContext db, EmailService epost, ITen
         var endret = await ErEndretAsync(u);
         (t.Status, t.GodkjentDato, t.AvslattDato, t.IkkeValgt, t.SendtSum) = (EndringsmeldingStatus.Godkjent, na.Date, null, false, u.Sum);
         db.TilbudHendelser.Add(new TilbudHendelse { TilbudId = t.Id, Tidspunkt = na, Beskrivelse = $"Status endret fra \"{EndringsmeldingStatus.SendtTilKunde.Visningsnavn()}\" til \"{EndringsmeldingStatus.Godkjent.Visningsnavn()}\". Signert av {navn} på tilbudssiden." });
+        if (oppstart != "")
+        {
+            db.TilbudHendelser.Add(new TilbudHendelse { TilbudId = t.Id, Tidspunkt = na, Beskrivelse = $"Kunden ønsker oppstart: {oppstart}" });
+        }
         if (endret)
         {
             db.TilbudHendelser.Add(new TilbudHendelse { TilbudId = t.Id, Tidspunkt = na, Beskrivelse = $"Tilbudet ble endret etter at det ble sendt. Kunden godtok det som ble sendt ({ElektroService.Kr(u.Sum)} eks. mva). Ordrebekreftelsen er derfor ikke laget." });

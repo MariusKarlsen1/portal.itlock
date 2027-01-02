@@ -227,7 +227,65 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         }
     }
 
-    public async Task<byte[]?> GenererAsync(int tilbudId, bool sikkerSideskift)
+    /// Det samme innholdet som på PDF-en, til den moderne siden kunden får.
+    public async Task<ElektroKundeTilbud?> KundeVisningAsync(int tilbudId)
+    {
+        ElektroKundeTilbud? v = null;
+        await GenererAsync(tilbudId, false, x => v = x);
+        return v;
+    }
+
+    // Forbeholdene skrives med formatering. På siden vises de som vanlig tekst.
+    public static List<string> TekstLinjer(string? html) => ElektroBeregning.Linjer(System.Net.WebUtility.HtmlDecode(
+        System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(html ?? "", @"(?i)<br\s*/?>|</(p|li|div|h\d|tr)>", "\n"), "<[^>]*>", "")).Replace('\u00a0', ' '));
+
+    private static ElektroKundeTilbud LagVisning(Tilbud t, List<TilbudLinje> linjer, List<(string Navn, decimal Belop)> montering, decimal totalt, bool visRabatt, Func<TilbudLinje, decimal> rabattFor, string tittel, string? kunde, string? adresse, string? kontakt, string? epost)
+    {
+        static string T(decimal d) => d.ToString("0.##", CultureInfo.GetCultureInfo("nb-NO"));
+        var deler = new List<ElektroKundeDel>();
+        ElektroKundeDel Del(string navn)
+        {
+            var d = new ElektroKundeDel($"d{deler.Count}", navn, 0, [], []);
+            deler.Add(d);
+            return d;
+        }
+        ElektroKundeDel? del = null;
+        var harVarenr = t.PdfEnkel ? t.EnkelVisVarenr : !t.SkjulVarenummerISammendrag;
+        foreach (var l in linjer)
+        {
+            if (l.ErGruppering)
+            {
+                del = Del(string.IsNullOrWhiteSpace(l.Navn) ? "Varer" : l.Navn.Trim());
+                continue;
+            }
+            if (l.LevertAv != LevertAv.F)
+            {
+                continue;
+            }
+            del ??= Del("Varer");
+            var rabatt = visRabatt ? rabattFor(l) : 0;
+            var under = string.Join(" · ", new[] { harVarenr ? l.Component?.Produktkode?.Trim() : null, rabatt > 0 ? $"{T(rabatt)} % rabatt" : null }.Where(x => !string.IsNullOrEmpty(x)));
+            del.Linjer.Add(new($"l{l.Id}", l.Navn, under == "" ? null : under, l.Antall, l.Utpris * l.Antall, AntallTekst: $"{l.Antall} {(string.IsNullOrWhiteSpace(l.Enhet) ? "stk" : l.Enhet)}"));
+        }
+        if (montering.Count > 0)
+        {
+            var m = Del(linjer.Count == 0 ? "Arbeid" : "Montering");
+            m.Linjer.AddRange(montering.Select((x, n) => new ElektroKundeLinje($"m{n}", x.Navn, null, 1, x.Belop, AntallTekst: "")));
+        }
+        deler = deler.Where(d => d.Linjer.Count > 0).Select(d => d with { Sum = d.Linjer.Sum(l => l.Pris) }).ToList();
+        // Summen på siden er alltid summen på PDF-en.
+        if (totalt - deler.Sum(d => d.Sum) is var rest && rest != 0)
+        {
+            deler.Add(new("rest", "Øvrig", rest, [new("rest1", "Øvrig", null, 1, rest, AntallTekst: "")], []));
+        }
+        var vis = t.PdfEnkel
+            ? new ElektroVis { Enhetspris = t.VisEnhetspris, Belop = t.EnkelVisBelop, Delsum = t.EnkelVisDelsum, Mva = t.EnkelVisMva, Rabatt = false, Moderne = true }
+            : new ElektroVis { Enhetspris = t.VisEnhetspris, Belop = t.VisEnhetspris, Delsum = t.VisEnhetspris, Rabatt = false, Moderne = true };
+        return new(t.Nummer ?? 0, string.IsNullOrWhiteSpace(t.Tittel) ? tittel : t.Tittel.Trim(), t.VisForesporselIPdf ? t.ForesporselBeskrivelse?.Trim() : null, kunde ?? "", adresse, false, kontakt, epost,
+            t.OpprettetDato, t.GyldigTil, vis.Belop, false, 0, TekstLinjer(t.Forside), deler, [], vis);
+    }
+
+    public async Task<byte[]?> GenererAsync(int tilbudId, bool sikkerSideskift, Action<ElektroKundeTilbud>? bareVisning = null)
     {
         var tilbud = await db.Tilbud
             .Include(t => t.Prosjekt).ThenInclude(p => p!.Kunde)
@@ -414,6 +472,17 @@ public class TilbudPdfService(ApplicationDbContext db, PdfLogo pdfLogo, ITenantC
         var kundeAdresse = tilbud.PdfMottaker == TilbudMottaker.Fritekst ? tilbud.PdfMottakerAdresse?.Trim() : kunde is null ? null : AdresseFor(kunde);
         var attNavn = tilbud.PdfMottaker is TilbudMottaker.Kunde or TilbudMottaker.Ingen ? tilbud.KontaktpersonNavn : null;
         var bunnLinje = string.Join(" · ", new[] { org.Navn, org.Adresse, org.OrgNr is null ? null : $"Org.nr {org.OrgNr}" }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+        if (bareVisning is not null)
+        {
+            var koder = montasjePerDor.Count > 0 ? [] : KodeRader(tilbud, montasjeAndel).Select(k => (k.Navn, k.Belop)).ToList();
+            if (koder.Sum(k => k.Belop) != montasjekost)
+            {
+                koder = montasjekost == 0 ? [] : [(tilbud.BrukerKodelinjer ? "Montering og tillegg" : "Montering og igangsetting", montasjekost)];
+            }
+            bareVisning(LagVisning(tilbud, linjer, koder, totaltUtenMva, visRabatt, RabattFor, dokumentTittel, mottakerNavn, kundeAdresse, kontaktNavn, kontaktEpost));
+            return null;
+        }
 
         if (tilbud.PdfEnkel)
         {

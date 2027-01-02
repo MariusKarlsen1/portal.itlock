@@ -1,0 +1,84 @@
+@using PortalItlock.Web.Models
+@using Microsoft.AspNetCore.Components.Forms
+@inject MinProfilService Profil
+
+@* Bilde, telefon og stilling på den innloggede. Kunden ser dette på tilbudene. *@
+<div class="ma-ark-bak mp-bak" @onclick="Lukk">
+    <div class="ma-ark mp-ark" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Min profil" @onkeydown="@(e => e.Key == "Escape" ? Lukk.InvokeAsync() : Task.CompletedTask)">
+        <div class="ma-ark-handtak"></div>
+        <div class="mp-hode"><b>Min profil</b><button type="button" aria-label="Lukk" @onclick="Lukk"><Icon Name="x" /></button></div>
+        @if (_b is not null)
+        {
+            <div class="mp-bilde">
+                <span class="mp-foto"><BrukerBilde Bruker="_b" /></span>
+                <div>
+                    <label class="ma-knapp"><Icon Name="camera" />@(_laster ? "Lagrer …" : _b.BildeDato is null ? "Legg til bilde" : "Bytt bilde")<InputFile accept="image/jpeg,image/png,image/webp" disabled="@_laster" OnChange="Velg" /></label>
+                    @if (_b.BildeDato is not null) { <button type="button" class="mp-fjern" @onclick="Fjern">Fjern bildet</button> }
+                </div>
+            </div>
+            <label class="mp-felt">Telefon<input type="tel" maxlength="30" autocomplete="tel" @bind="_telefon" /></label>
+            <label class="mp-felt">Stilling<input maxlength="80" placeholder="F.eks. Prosjektleder" @bind="_stilling" /></label>
+            <p class="mp-tips">Kunden ser dette øverst på tilbud med moderne oppsett.</p>
+            @if (_feil is not null) { <p class="ma-feil" role="alert">@_feil</p> }
+            <div class="ma-under"><button type="button" class="ma-knapp" @onclick="Lagre">Lagre</button></div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int BrukerId { get; set; }
+    [Parameter] public EventCallback Lukk { get; set; }
+    /// Bildet er byttet eller fjernet.
+    [Parameter] public EventCallback Endret { get; set; }
+
+    private Bruker? _b;
+    private string? _telefon, _stilling, _feil;
+    private bool _laster;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _b = await Profil.HentAsync(BrukerId);
+        (_telefon, _stilling) = (_b?.Telefon, _b?.Stilling);
+    }
+
+    private async Task Velg(InputFileChangeEventArgs e)
+    {
+        (_laster, _feil) = (true, null);
+        try
+        {
+            if (e.File.Size > ElektroVedlegg.MaksStorrelse)
+            {
+                _feil = "Bildet er for stort. Det kan være på 20 MB.";
+                return;
+            }
+            await using var inn = e.File.OpenReadStream(ElektroVedlegg.MaksStorrelse);
+            using var minne = new MemoryStream();
+            await inn.CopyToAsync(minne);
+            _feil = await Profil.LagreBildeAsync(BrukerId, e.File.Name, minne.ToArray());
+            _b = await Profil.HentAsync(BrukerId);
+            await Endret.InvokeAsync();
+        }
+        catch (Exception x) when (x is IOException or OperationCanceledException or JSException)
+        {
+            _feil = "Bildet kunne ikke leses. Prøv igjen.";
+        }
+        finally
+        {
+            _laster = false;
+        }
+    }
+
+    private async Task Fjern()
+    {
+        await Profil.FjernBildeAsync(BrukerId);
+        _b = await Profil.HentAsync(BrukerId);
+        await Endret.InvokeAsync();
+    }
+
+    private async Task Lagre()
+    {
+        await Profil.LagreAsync(BrukerId, _telefon, _stilling);
+        await Endret.InvokeAsync();
+        await Lukk.InvokeAsync();
+    }
+}

@@ -37,18 +37,18 @@ public static class ElektroKundeSide
 """;
     }
 
-    /// Toppen i det moderne oppsettet: farget felt med logo og navn, gjerne over det første bildet, og det viktigste i ruter under.
-    private static string Helt(RapportProfil org, PdfLogo? logo, ElektroKundeTilbud v, int? bilde, string sti)
+    /// Toppen i det moderne oppsettet: logoen, og den som har laget tilbudet, med bilde, stilling, telefon og e-post.
+    private static string Helt(RapportProfil org, PdfLogo? logo, KundeKontakt? k)
     {
         var l = logo is null ? null : org.LogoTilSkjerm(logo);
-        var tlf = string.IsNullOrWhiteSpace(org.Telefon) ? "" : $"<a href=\"tel:{E(org.Telefon.Replace(" ", ""))}\">{E(org.Telefon)}</a>";
-        var epost = (v.KontaktEpost ?? org.Epost)?.Trim();
+        k ??= new(org.Navn, null, org.Telefon, org.Epost, null);
+        var tlf = (string.IsNullOrWhiteSpace(k.Telefon) ? org.Telefon : k.Telefon)?.Trim();
+        var epost = (string.IsNullOrWhiteSpace(k.Epost) ? org.Epost : k.Epost)?.Trim();
+        var initialer = string.Concat(k.Navn.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => char.ToUpperInvariant(x[0])));
         return $"""
 <style>:root{"{"}--pri:{org.TemaHex};--navy:{org.TemaHex}{"}"}</style>
-<header class="helt{(bilde is null ? "" : " foto")}">{(bilde is { } b ? $"<img class=\"bak\" alt=\"\" src=\"{E(sti)}/fil/{b}\" onerror=\"this.remove()\">" : "")}
-<div class="firma">{(l is null ? $"<b>{E(org.Navn)}</b>" : $"<img alt=\"{E(org.Navn)}\" src=\"{E(l)}\">")}</div>
-<p>Tilbud {v.Nummer} til {E(v.KundeNavn)}</p><h1>{E(v.Navn)}</h1></header>
-<div class="ruter"><div id="mtot"></div>{(v.GyldigTil is { } g ? $"<div><small>Gyldig til</small><b>{g:dd.MM.yyyy}</b></div>" : "")}<div><small>Kontakt</small><b>{E(string.IsNullOrWhiteSpace(v.Kontakt) ? org.Navn : v.Kontakt)}</b>{tlf}{(string.IsNullOrWhiteSpace(epost) ? "" : $"<a href=\"mailto:{E(epost)}\">{E(epost)}</a>")}</div></div>
+<header class="helt"><div class="firma">{(l is null ? $"<b>{E(org.Navn)}</b>" : $"<img alt=\"{E(org.Navn)}\" src=\"{E(l)}\">")}</div>
+<div class="person">{(k.Bilde is null ? $"<span class=\"foto\" aria-hidden=\"true\">{E(initialer)}</span>" : $"<img class=\"foto\" alt=\"{E(k.Navn)}\" src=\"{E(k.Bilde)}\">")}<div><b>{E(k.Navn)}</b>{(string.IsNullOrWhiteSpace(k.Stilling) ? "" : $"<span>{E(k.Stilling)}</span>")}{(string.IsNullOrWhiteSpace(tlf) ? "" : $"<a href=\"tel:{E(tlf.Replace(" ", ""))}\">{E(tlf)}</a>")}{(string.IsNullOrWhiteSpace(epost) ? "" : $"<a href=\"mailto:{E(epost)}\">{E(epost)}</a>")}</div></div></header>
 """;
     }
 
@@ -57,36 +57,54 @@ public static class ElektroKundeSide
     public static object Meldinger(ElektroTilbud t) => t.Meldinger.Select(m => new { kunde = m.FraKunde, tekst = m.Tekst, tid = m.Tid.ToString("dd.MM.yyyy HH:mm"), ny = !m.FraKunde && !m.Lest,
         filer = m.Filer.Select(f => new { id = f.Id, navn = f.Navn, bilde = ElektroVedlegg.ErBilde(f.Navn) }) });
 
-    public static string Side(Tenant? tenant, ElektroTilbud t, ElektroKundeTilbud v, string? svartid, string sti, bool forhandsvis, PdfLogo? pdfLogo = null)
+    /// Signaturen på et tilbud som er godtatt.
+    public sealed record Godtatt(string? Av, DateTime? Dato, string? Oppstart, string? Signatur, IEnumerable<string> Valgte);
+
+    /// Alt siden trenger utenom innholdet. Brukes både av Elektro og av Lås og beslag.
+    public sealed record Oppsett(string Nr, string Versjon, Godtatt? Signert, object Meldinger, string? Svartid, bool Utlopt, KundeKontakt? Kontakt,
+        string? PdfUrl, bool Ore = false, bool Vedlegg = true, string? Stengt = null);
+
+    public static string Side(Tenant? tenant, ElektroTilbud t, ElektroKundeTilbud v, string? svartid, string sti, bool forhandsvis, PdfLogo? pdfLogo = null, KundeKontakt? kontakt = null)
+    {
+        var valgte = ElektroBeregning.Les<ElektroInnhold>(t.Innhold).Tillegg.SelectMany(ElektroBeregning.AlleLinjer).Where(l => l.Valgt).Select(l => l.Id);
+        return Vis(tenant, v, new(v.Nummer.ToString(), ElektroService.Versjon(t),
+            t.Status == ElektroStatus.Signert ? new(t.SignertAv, t.SignertDato, t.Oppstart, t.Signatur, valgte) : null,
+            Meldinger(t), svartid, ElektroBeregning.ErUtlopt(t.Status, v.GyldigTil, NorskTid.Idag), kontakt, forhandsvis ? null : $"{sti}/pdf"), sti, forhandsvis, pdfLogo);
+    }
+
+    public static string Vis(Tenant? tenant, ElektroKundeTilbud v, Oppsett o, string sti, bool forhandsvis, PdfLogo? pdfLogo = null)
     {
         var org = RapportProfil.Fra(tenant);
-        var utlopt = ElektroBeregning.ErUtlopt(t.Status, v.GyldigTil, NorskTid.Idag);
         // Når fristen er ute, er tilbudet stengt. Kunden kan fortsatt skrive, og fristen kan forlenges.
-        var stengt = utlopt && !forhandsvis;
+        var stengt = o.Utlopt && !forhandsvis;
         if (stengt)
         {
             v = v with { Deler = [], Tillegg = [], Forbehold = [], Bilder = null, Beskrivelse = null };
         }
         var moderne = v.Valg.Moderne;
-        var valgte = ElektroBeregning.Les<ElektroInnhold>(t.Innhold).Tillegg.SelectMany(ElektroBeregning.AlleLinjer).Where(l => l.Valgt).Select(l => l.Id);
+        var signert = o.Signert;
         var data = JsonSerializer.Serialize(new
         {
-            v, vis = v.Valg, sti, forhandsvis, utlopt, stengt, versjon = ElektroService.Versjon(t),
-            signert = t.Status == ElektroStatus.Signert ? new { av = t.SignertAv, dato = t.SignertDato?.ToString("dd.MM.yyyy"), oppstart = t.Oppstart, valgte } : null,
-            meldinger = Meldinger(t), svartid
+            v, vis = v.Valg, sti, forhandsvis, utlopt = o.Utlopt, stengt, laast = o.Stengt, versjon = o.Versjon, ore = o.Ore, vedlegg = o.Vedlegg,
+            signert = signert is null ? null : new { av = signert.Av, dato = signert.Dato?.ToString("dd.MM.yyyy"), oppstart = signert.Oppstart, valgte = signert.Valgte },
+            meldinger = o.Meldinger, svartid = o.Svartid
         }, Json);
-        var signert = t.Status == ElektroStatus.Signert;
-        var topp = moderne ? Helt(org, pdfLogo, v, stengt ? null : forhandsvis ? null : v.Bilder?.FirstOrDefault(), sti) : Topp(org, pdfLogo, signert ? "Tilbud · signert" : "Tilbud", KundeLinjer(v.KundeNavn, v.KundeAdresse), [("Tilbudsnummer", v.Nummer.ToString()), ("Gjelder", v.Navn), ("Vår kontakt", string.IsNullOrWhiteSpace(v.Kontakt) ? null : v.Kontakt), ("E-post", v.KontaktEpost)], [("Dato", (v.Dato ?? NorskTid.Idag).ToString("dd.MM.yyyy")), ("Gyldig til", v.GyldigTil?.ToString("dd.MM.yyyy"))]);
+        var topp = moderne ? Helt(org, pdfLogo, o.Kontakt ?? (string.IsNullOrWhiteSpace(v.Kontakt) ? null : new(v.Kontakt, null, null, v.KontaktEpost, null)))
+            : Topp(org, pdfLogo, signert is not null ? "Tilbud · signert" : "Tilbud", KundeLinjer(v.KundeNavn, v.KundeAdresse),
+                [("Tilbudsnummer", o.Nr), ("Gjelder", v.Navn), ("Vår kontakt", string.IsNullOrWhiteSpace(v.Kontakt) ? org.Navn : v.Kontakt), ("E-post", v.KontaktEpost)],
+                [("Dato", (v.Dato ?? NorskTid.Idag).ToString("dd.MM.yyyy")), ("Gyldig til", v.GyldigTil?.ToString("dd.MM.yyyy"))]);
+        var tittel = moderne ? $"<h1>{E(v.Navn)}</h1><p class=\"mut under\">{string.Join(" · ", new[] { $"Tilbud {E(o.Nr)}", string.IsNullOrWhiteSpace(v.KundeNavn) ? null : $"til {E(v.KundeNavn)}", v.GyldigTil is { } g ? $"gyldig til {g:dd.MM.yyyy}" : null }.Where(x => x is not null))}</p>" : "";
+        var ned = $"<a class=\"kn ned\" {(o.PdfUrl is null ? "" : $"href=\"{E(o.PdfUrl)}\" target=\"_blank\" rel=\"noopener\"")} aria-label=\"Last ned PDF\"><svg viewBox=\"0 0 24 24\"><path d=\"M12 4v11m0 0 4-4m-4 4-4-4M5 20h14\"/></svg><span>Last ned PDF</span></a>";
         var html = $"""
 <div id="status"></div>
-<main class="papir{(moderne ? " mod" : "")}">
-{topp}
+{(moderne ? topp : "")}<main class="papir{(moderne ? " mod" : "")}">
+{(moderne ? tittel : topp)}
   {(string.IsNullOrWhiteSpace(v.Beskrivelse) ? "" : $"<p class=\"tekst\">{E(v.Beskrivelse.Trim())}</p>")}
   <div id="deler"></div><div class="sum" id="sum"></div><div id="tillegg"></div><div id="bilder"></div><div id="forbehold"></div>
-  {(signert && !string.IsNullOrWhiteSpace(t.Signatur) ? $"<h3>Godtatt av kunden</h3><img class=\"signatur\" alt=\"Underskriften til {E(t.SignertAv)}\" src=\"{E(t.Signatur)}\"><p><b>{E(t.SignertAv)}, {t.SignertDato:dd.MM.yyyy}</b></p><p class=\"mut\">Ønsket oppstart: {E(t.Oppstart)}</p>" : "")}
+  {(signert is not null && !string.IsNullOrWhiteSpace(signert.Signatur) ? $"<h3>Godtatt av kunden</h3><img class=\"signatur\" alt=\"Underskriften til {E(signert.Av)}\" src=\"{E(signert.Signatur)}\"><p><b>{E(signert.Av)}, {signert.Dato:dd.MM.yyyy}</b></p>{(string.IsNullOrWhiteSpace(signert.Oppstart) ? "" : $"<p class=\"mut\">Ønsket oppstart: {E(signert.Oppstart)}</p>")}" : "")}
   <footer>{E(org.Bunntekst)}</footer>
 </main>
-<div class="bunn"><b id="total"></b><a class="kn ned" {(forhandsvis ? "" : $"href=\"{E(sti)}/pdf\"")} aria-label="Last ned PDF"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></svg><span>Last ned PDF</span></a><button type="button" class="kn" id="aapneChat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span id="chatTekst">Still spørsmål</span><i class="nytt" id="nytt" hidden></i></button><button type="button" class="kn p" id="godta">Godta</button></div>
+<div class="bunn"><b id="total"></b>{ned}<button type="button" class="kn" id="aapneChat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span id="chatTekst">Still spørsmål</span><i class="nytt" id="nytt" hidden></i></button><button type="button" class="kn p" id="godta">{(moderne ? "Godta tilbudet" : "Godta")}</button></div>
 <div id="lag"></div>
 <script type="application/json" id="data">{data}</script>
 """;
@@ -119,10 +137,17 @@ h3{font-size:16px;margin:28px 0 8px}.sum{margin-top:16px;border-top:1.5px solid 
 .ark header{background:var(--navy);color:#fff;padding:13px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px}.ark header b{display:block}.ark header small{color:#c5cee0}.ark header button{border:0;background:none;color:#fff;font-size:28px;line-height:1;width:40px;height:40px}
 .rull{flex:1;overflow:auto;padding:16px}.steg{display:flex;justify-content:center;gap:26px;margin-bottom:16px;font-size:14px;color:var(--mut);text-align:center}.steg i{display:grid;place-items:center;font-style:normal;width:29px;height:29px;border-radius:50%;border:1px solid var(--kant);margin:0 auto 3px;font-weight:700}.steg .na{color:var(--ink);font-weight:700}.steg .na i{background:var(--navy);color:#fff}
 .rull .sum{margin:0 0 14px}.ark .knapper{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--kant);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}.bo{max-width:82%;width:fit-content;padding:10px 14px;border-radius:14px;background:#eceff4;margin-bottom:10px;white-space:pre-line;overflow-wrap:anywhere}.bo.meg{background:var(--navy);color:#fff;margin-left:auto}.bo small{display:block;font-size:12px;margin-top:3px}.bo.meg small{color:#c5cee0}
-.mod{background:none;box-shadow:none;padding:0 16px}.helt{position:relative;overflow:hidden;background:var(--navy);color:#fff;border-radius:20px;padding:30px 30px 28px;min-height:210px;display:flex;flex-direction:column;justify-content:flex-end}.helt.foto{min-height:300px}.helt .bak{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.helt .bak+.firma:before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(10,16,30,.25),rgba(10,16,30,.82))}.helt>p,.helt>h1,.firma>*{position:relative}.firma{margin-bottom:auto;padding-bottom:26px;font-size:18px}.firma img{display:inline-block;background:#fff;border-radius:11px;padding:9px 13px;max-width:210px;max-height:62px}.papir .helt h1{margin:3px 0 0;font-size:34px}
-.ruter{display:flex;gap:10px;margin:12px 0 20px}.ruter>div{flex:1;min-width:0;background:#fff;border-radius:15px;padding:13px 16px;box-shadow:0 1px 3px rgba(30,36,48,.08)}.ruter>div:empty{display:none}.ruter small,.ruter b,.ruter a{display:block}.ruter b{font-size:18px}.ruter a{font-size:14px;text-decoration:none}
-.mod .tekst{margin:0 0 20px;font-size:16px}.del{background:#fff;border-radius:15px;margin-bottom:10px;box-shadow:0 1px 3px rgba(30,36,48,.08)}.del summary{display:flex;gap:12px;align-items:center;padding:15px 17px;cursor:pointer;font-weight:700;font-size:17px;list-style:none}.del summary::-webkit-details-marker{display:none}.del summary:before{content:"";width:8px;height:8px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;flex:none}.del[open] summary:before{transform:rotate(45deg)}.del summary span{flex:1;min-width:0}.del .rom{padding:10px 17px 0;color:var(--mut);font-weight:700;font-size:14px}.del .li{display:flex;gap:12px;padding:10px 17px;border-top:1px solid #eef0f3}.del .li div{flex:1;min-width:0}.del .li small{display:block}.del .li b{white-space:nowrap}.mod .sum,.mod #forbehold:not(:empty),.mod #bilder:not(:empty){background:#fff;border:0;border-radius:15px;padding:12px 17px;margin:10px 0;box-shadow:0 1px 3px rgba(30,36,48,.08)}.mod .medtab{display:block}.mod h3{margin:6px 0 8px}
-@media(max-width:640px){.papir.mod{padding:10px 12px 0;background:none}.helt{padding:20px;border-radius:17px;min-height:190px}.helt.foto{min-height:260px}.papir .helt h1{font-size:27px;margin-top:2px}.ruter{flex-wrap:wrap}.ruter>div{flex:1 1 40%}.ruter>div:last-child{flex-basis:100%} }
+.helt .firma img{width:190px;box-sizing:border-box;object-fit:contain}.helt{background:var(--navy);color:#fff;padding:22px max(20px,calc(50vw - 410px)) 64px;display:flex;justify-content:space-between;align-items:center;gap:20px}.firma{font-size:18px;min-width:0}.firma img{display:block;background:#fff;border-radius:12px;padding:10px 14px;max-width:220px;max-height:66px}
+.person{display:flex;gap:16px;align-items:center;min-width:0}.person b,.person span,.person a{display:block}.person b{font-size:18px;line-height:1.3}.person div>span{opacity:.85;font-size:14.5px;margin-bottom:3px}.person a{color:#fff;text-decoration:none;font-size:14.5px;overflow-wrap:anywhere}.person a:hover{text-decoration:underline}.person .foto{width:92px;height:92px;border-radius:50%;object-fit:cover;flex:none;border:3px solid rgba(255,255,255,.9);display:grid;place-items:center;font-size:30px;font-weight:700;background:rgba(255,255,255,.16)}
+.papir.mod{margin-top:-36px;border-radius:20px;padding:34px 38px 26px;position:relative}.papir.mod h1{font-size:30px;margin:0}.mod .under{margin-top:5px}.mod .tekst{margin:18px 0 0;font-size:16px}.mod #deler{margin-top:24px}.mod h3{margin:30px 0 8px;font-size:18px}
+.del{border:1px solid var(--kant);border-radius:14px;margin-bottom:9px;overflow:hidden;background:#fff}.del summary{display:flex;gap:12px;align-items:center;padding:15px 17px;cursor:pointer;font-weight:700;font-size:16.5px;list-style:none;background:var(--lys)}.del summary::-webkit-details-marker{display:none}.del summary:before{content:"";width:8px;height:8px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;flex:none}.del[open]>summary:before{transform:rotate(45deg)}.del summary span{flex:1;min-width:0}.del summary b{white-space:nowrap}
+.del .rom{padding:12px 17px 2px;color:var(--mut);font-weight:700;font-size:14px}.del .li{display:flex;gap:12px;align-items:center;padding:11px 17px;border-top:1px solid #eef0f3}.del .li>div{flex:1;min-width:0}.li small{display:block}.del .li>span{color:var(--mut);white-space:nowrap}.del .li>b{white-space:nowrap;min-width:92px;text-align:right}
+.li>img,.tv>img{width:46px;height:46px;border-radius:10px;object-fit:cover;flex:none;background:var(--lys)}.mod .sum{border-top:0;margin-top:18px}.mod .medtab{display:block}
+.tg summary>span:last-child{flex:none;text-align:right;font-weight:700}.tg summary small{display:block;font-weight:500}.tv{display:flex;gap:13px;align-items:center;padding:13px 15px;border:1.5px solid transparent;border-top-color:#eef0f3}.tv.pa{border-color:var(--pri);border-radius:12px;background:color-mix(in srgb,var(--pri) 5%,#fff);margin:5px}.tv>div{flex:1;min-width:0}.tv small{display:block}.tv .ps{white-space:nowrap;font-size:14.5px;margin-top:3px}
+.tv .h{flex:none;display:grid;gap:7px;justify-items:end}.ant{display:flex;align-items:center;border:1px solid #c3c8d1;border-radius:10px;height:40px;background:#fff;font-size:14.5px}.ant button{border:0;background:none;width:38px;height:38px;font-size:20px;line-height:1}.ant button:disabled{opacity:.35}.ant span{min-width:46px;text-align:center;white-space:nowrap}
+.lt{display:flex;gap:10px;align-items:center;min-width:138px;border:1.5px solid #c3c8d1;border-radius:11px;background:#fff;padding:7px 12px;cursor:pointer;line-height:1.25;font-size:14px;text-align:left}.lt b{display:block;font-size:15px;white-space:nowrap}.lt i{width:20px;height:20px;border:1.5px solid #9aa4b5;border-radius:5px;flex:none;display:grid;place-items:center}.lt[aria-pressed=true]{border-color:var(--pri)}.lt[aria-pressed=true] i{background:var(--pri);border-color:var(--pri)}.lt svg{width:14px;height:14px;fill:none;stroke:#fff;stroke-width:3}.lt:disabled{cursor:default}
+.ark .tit{text-align:center;font-size:21px;margin:4px 0 18px}.steg{gap:0!important}.steg span{position:relative;flex:0 1 130px}.steg span+span:before{content:"";position:absolute;right:calc(50% + 24px);left:calc(-50% + 24px);top:17px;height:2px;background:var(--kant)}.steg span.ok+span:before{background:var(--pri)}.steg i{width:34px!important;height:34px!important}.steg .na{color:var(--ink);font-weight:700}.steg .ok i{border-color:var(--pri);color:var(--pri)}.ark .del{margin-bottom:12px}
+@media(max-width:640px){.helt{flex-direction:column;align-items:flex-start;gap:18px;padding:18px 18px 52px}.firma img{max-width:170px;max-height:52px;padding:8px 11px}.person .foto{width:76px;height:76px;font-size:25px}.papir.mod{margin:-30px 0 0;border-radius:20px 20px 0 0;padding:24px 16px 24px}.papir.mod h1{font-size:25px;margin:0}.del summary,.del .li{padding-left:13px;padding-right:13px}.del .li>b{min-width:0}.tv{flex-wrap:wrap;padding:12px}.tv .h{flex:1 1 100%;display:flex;justify-content:flex-end;flex-wrap:wrap}.steg span{flex:1} }
 .nytt{font-style:normal;font-size:12.5px;min-width:21px;height:21px;border-radius:11px;background:#C0392B;color:#fff;display:grid;place-items:center;padding:0 6px}.nytt[hidden]{display:none}#aapneChat.ny{border-color:#C0392B}
 .bo .fil{display:flex;gap:7px;align-items:center;margin-top:7px;color:inherit;font-weight:600;font-size:14.5px}.bo .fil svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8}.bo .fil img{max-width:100%;max-height:220px;border-radius:9px;display:block;background:#dfe3ea}.valgte{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px}.valgte button{border:1px solid var(--kant);background:var(--lys);border-radius:9px;padding:5px 10px;font-size:14px;max-width:100%;overflow-wrap:anywhere}.vedlegg{position:relative;flex:none;overflow:hidden}.vedlegg input{position:absolute;inset:0;opacity:0;width:100%!important;height:100%!important;cursor:pointer}.vedlegg:focus-within{outline:2px solid #5B8DEF}
 .bilder{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:9px}.bilder a,.bilder span{display:grid;place-items:center;border-radius:10px;overflow:hidden;background:var(--lys);border:1px solid var(--kant);aspect-ratio:4/3;color:var(--mut);font-size:14px}.bilder img{width:100%;height:100%;object-fit:cover}
@@ -136,12 +161,15 @@ canvas{width:100%;height:150px;border:1px dashed #9aa4b5;border-radius:12px;touc
 (function(){
 var d=JSON.parse(document.getElementById('data').textContent),v=d.v,vis=d.vis,kol=vis.belop||vis.delsum,$=function(i){return document.getElementById(i)},valgt={},steg=0,oppstart='',datoer=['','',''],navn='',frist=false,tegnet=null,mf=v.erPrivat?1.25:1;
 var laast=!!d.signert||d.utlopt;
+if(d.laast)laast=true;
 if(d.signert)d.signert.valgte.forEach(function(i){valgt[i]=1});
 function e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function kr(n){return Math.round(n).toLocaleString('nb-NO')+' kr'}
 function ant(n){return n.toLocaleString('nb-NO')}
+function stk(y){return y.antallTekst==null?ant(y.antall)+' stk':e(y.antallTekst)}
+function bilde(y){return y.bildeId?'<img alt="" loading="lazy" src="'+(d.forhandsvis?'/elektro':d.sti)+'/fil/'+y.bildeId+'" onerror="this.remove()">':''}
 function linjer(x){return x.linjer.concat.apply(x.linjer,x.rom.map(linjer))}
-function runde(n){return Math.floor(n+.5)}
+function runde(n){return d.ore?Math.round(n*100+1e-6)/100:Math.floor(n+.5)}
 function total(){var s=0;v.deler.forEach(function(x){s+=x.sum});v.tillegg.forEach(function(x){linjer(x).forEach(function(l){if(valgt[l.id])s+=l.pris})});return runde(s*(1-v.rabatt/100))}
 function kr2(n){return n.toLocaleString('nb-NO',{minimumFractionDigits:2,maximumFractionDigits:2})}
 function r2(n){return Math.round(n*100+1e-6)/100}
@@ -158,54 +186,69 @@ function tabell(t){var bl=belop(t),k=function(a,b,c){return '<th class="'+(c||''
  return '<table class="tab"><thead><tr><th>Beskrivelse</th>'+k('Antall')+(vis.enhetspris?k('Enh.pris','eks. mva',kol?'pc':''):'')+(vis.rabatt?k('Rabatt','',kol?'pc':''):'')+(kol?k('Beløp','eks. mva',EKS):'')+(vis.mva?k('Mva','25 %','pc')+k('Beløp','inkl. mva',INK):'')+'</tr></thead><tbody>'
  +v.deler.map(function(x){return gruppe(x,'',function(){return 1},bl)}).join('')+v.tillegg.map(function(x){return gruppe(x,'Tillegg',function(l){return valgt[l.id]},bl)}).join('')
  +(vis.mva?'<tr class="luft pc"><td></td></tr>'+rad('tot pc','Sum','','','',t):'')+'</tbody></table>'}
-// Moderne oppsett: ett kort per del. Privatkunder ser pris inkl. mva.
-function kort(t){var bl=belop(t),p=function(b){return kr2(v.erPrivat?b+r2(b*.25):b)+' kr'};
- function li(x,med){return x.linjer.filter(med).map(function(y){var b=bl[y.id];return '<div class="li"><div>'+e(y.navn)+'<small>'+ant(y.antall)+' stk'+(vis.enhetspris&&y.antall?' à '+p(r2((vis.rabatt?y.pris:b)/y.antall)):'')+(y.beskrivelse&&vis.tekst?' · '+e(y.beskrivelse):'')+'</small></div>'+(vis.belop?'<b>'+p(b)+'</b>':'')+'</div>'}).join('')+x.rom.map(function(r){var h=li(r,med);return h?'<div class="rom">'+e(r.navn)+'</div>'+h:''}).join('')}
- function del(x,med,navn){var h=li(x,med),s=0;if(!h)return '';linjer(x).filter(med).forEach(function(y){s+=bl[y.id]});return '<details class="del" open><summary><span>'+e(navn)+'</span>'+(vis.belop||vis.delsum?p(s):'')+'</summary>'+h+'</details>'}
+// Moderne oppsett: én rute per del som kan åpnes og lukkes. Privatkunder ser pris inkl. mva.
+var lukket={};
+document.addEventListener('toggle',function(ev){var g=ev.target.dataset&&ev.target.dataset.g;if(g)lukket[g]=!ev.target.open},true);
+function rute(k,start){return 'data-g="'+k+'"'+((k in lukket?!lukket[k]:start)?' open':'')}
+function kort(t){var bl=belop(t),p=function(b){return (d.ore?kr2(v.erPrivat?b+r2(b*.25):b):Math.round(v.erPrivat?b*1.25:b).toLocaleString('nb-NO'))+' kr'};
+ function li(x,med){return x.linjer.filter(med).map(function(y){var b=bl[y.id],u=(vis.enhetspris&&y.antall&&y.antall!==1?p(r2((vis.rabatt?y.pris:b)/y.antall))+' per stk':''),t2=y.beskrivelse&&vis.tekst?e(y.beskrivelse):'';return '<div class="li">'+bilde(y)+'<div>'+e(y.navn)+(u||t2?'<small>'+[u,t2].filter(Boolean).join(' · ')+'</small>':'')+'</div><span>'+stk(y)+'</span>'+(vis.belop?'<b>'+p(b)+'</b>':'')+'</div>'}).join('')+x.rom.map(function(r){var h=li(r,med);return h?'<div class="rom">'+e(r.navn)+'</div>'+h:''}).join('')}
+ var nr=0;
+ function del(x,med,navn){var h=li(x,med),s=0;if(!h)return '';linjer(x).filter(med).forEach(function(y){s+=bl[y.id]});return '<details class="del" '+rute('d'+x.id,nr++===0||!(vis.belop||vis.delsum))+'><summary><span>'+e(navn)+'</span>'+(vis.belop||vis.delsum?'<b>'+p(s)+'</b>':'')+'</summary>'+h+'</details>'}
  return v.deler.map(function(x){return del(x,function(){return 1},x.navn)}).join('')+(d.signert?v.tillegg.map(function(x){return del(x,function(l){return valgt[l.id]},'Tillegg: '+x.navn)}).join(''):'')+(vis.belop||vis.delsum||vis.enhetspris?'<p class="mut">Prisene er '+(v.erPrivat?'inkl.':'eks.')+' mva.</p>':'')}
-function tillegg(){return v.tillegg.map(function(x){return '<p class="tgr"><b>'+e(x.navn)+'</b></p>'+linjer(x).map(function(l){return '<label class="valg '+(valgt[l.id]?'pa':'')+'"><input type="checkbox" data-valg="'+e(l.id)+'" '+(valgt[l.id]?'checked ':'')+(laast?'disabled':'')+'><div>'+e(l.navn)+'<small>'+ant(l.antall)+' stk'+(l.beskrivelse&&vis.tekst?' · '+e(l.beskrivelse):'')+'</small></div><b>'+kr(l.pris*mf*(1-v.rabatt/100))+'</b></label>'}).join('')}).join('')}
+function tp(l){return l.pris*mf*(1-v.rabatt/100)}
+function tillegg(hvor){return v.tillegg.map(function(x){var al=linjer(x),sa=0,sv=0;al.forEach(function(l){sa+=tp(l);if(valgt[l.id])sv+=tp(l)});
+ return '<details class="del tg" '+rute(hvor+x.id,true)+'><summary><span>'+e(x.navn)+'</span><span>'+kr(sv)+'<small>av '+kr(sa)+'</small></span></summary>'+al.map(function(l){var pa=!!valgt[l.id],i=e(l.id);
+  return '<div class="tv '+(pa?'pa':'')+'">'+bilde(l)+'<div><b>'+e(l.navn)+'</b>'+(l.beskrivelse?'<small>'+e(l.beskrivelse)+'</small>':'')+'<p class="ps">'+kr(tp(l)/(l.antall||1))+' per stk'+(l.enhet==null?' · '+ant(l.antall)+' stk':'')+'</p></div><div class="h">'
+  +(l.enhet==null?'':'<div class="ant"><button type="button" data-pm="-1" data-l="'+i+'" aria-label="Færre" '+(laast||l.antall<=1?'disabled':'')+'>−</button><span>'+ant(l.antall)+' stk</span><button type="button" data-pm="1" data-l="'+i+'" aria-label="Flere" '+(laast||l.antall>=999?'disabled':'')+'>+</button></div>')
+  +'<button type="button" class="lt" data-valg="'+i+'" aria-pressed="'+pa+'" '+(laast?'disabled':'')+'><i>'+(pa?'<svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>':'')+'</i><span>'+(pa?'Lagt til':'Legg til')+'<b>'+kr(tp(l))+'</b></span></button></div></div>'}).join('')+'</details>'}).join('')}
 function tegn(){
  if(d.stengt){$('status').innerHTML='<p class="stripe ut">Tilbudet gikk ut '+new Date(v.gyldigTil).toLocaleDateString('nb-NO')+'</p>';$('deler').innerHTML='<div class="boks" style="margin-top:22px"><h3 style="margin-top:0">Tilbudet er ikke lenger gyldig</h3><p>Er du fortsatt interessert? Skriv til oss, så kan vi åpne det igjen eller lage et nytt.</p></div>';$('sum').style.display='none';$('godta').style.display='none';document.querySelector('.ned').style.display='none';return}
  var t=total();
- $('deler').innerHTML=vis.moderne?kort(t):tabell(t);if($('mtot'))$('mtot').innerHTML='<small>Totalt inkl. mva</small><b>'+kr(t*1.25)+'</b>';
+ $('deler').innerHTML=vis.moderne?kort(t):tabell(t);
  $('sum').className='sum'+(vis.mva?' medtab':'');
  $('sum').innerHTML='<p><span>Sum eks. mva</span><span>'+kr2(t)+'</span></p><p><span>Mva 25 %</span><span>'+kr2(r2(t*.25))+'</span></p><p><span>Sum inkl. mva</span><span>'+kr2(t+r2(t*.25))+'</span></p>';
- $('tillegg').innerHTML=v.tillegg.length&&!d.signert?'<h3>Tillegg du kan velge</h3><p class="mut">Kryss av det du vil ha med, så endres summen. Prisene er '+(v.erPrivat?'inkl.':'eks.')+' mva.</p>'+tillegg():'';
+ $('tillegg').innerHTML=v.tillegg.length&&!d.signert?'<h3>Tillegg du kan velge</h3><p class="mut">Kryss av det du vil ha med, så endres summen. Prisene er '+(v.erPrivat?'inkl.':'eks.')+' mva.</p>'+tillegg('s'):'';
  var bi=vis.bilder===false?[]:(v.bilder||[]);$('bilder').innerHTML=bi.length?'<h3>Bilder</h3><div class="bilder">'+bi.map(function(x,n){return d.forhandsvis?'<span>Bilde '+(n+1)+'</span>':'<a href="'+d.sti+'/fil/'+x+'" target="_blank" rel="noopener"><img loading="lazy" alt="Bilde '+(n+1)+'" src="'+d.sti+'/fil/'+x+'" onerror="this.parentNode.remove()"></a>'}).join('')+'</div>':'';
- $('forbehold').innerHTML=v.forbehold.length?'<h3>Tilbudet forutsetter</h3><ul>'+v.forbehold.map(function(f){return '<li>'+e(f)+'</li>'}).join('')+'</ul>':'';
- $('total').innerHTML=kr(t*1.25)+'<small>inkl. mva</small>';
- $('status').innerHTML=d.forhandsvis?'<p class="stripe fv">Forhåndsvisning. Slik ser kunden tilbudet.</p>':d.signert?'<p class="stripe ok">Signert av '+e(d.signert.av)+' '+e(d.signert.dato)+'</p>':d.utlopt?'<p class="stripe ut">Tilbudet har gått ut. Skriv til oss hvis du vil ha det likevel.</p>':'';
+ $('forbehold').innerHTML=v.forbehold.length?(d.ore?'<h3>Forbehold og betingelser</h3>'+v.forbehold.map(function(f){return '<p>'+e(f)+'</p>'}).join(''):'<h3>Tilbudet forutsetter</h3><ul>'+v.forbehold.map(function(f){return '<li>'+e(f)+'</li>'}).join('')+'</ul>'):'';
+ var nt=Object.keys(valgt).length;$('total').innerHTML=kr(t*1.25)+'<small>inkl. mva'+(nt?' og '+nt+' tillegg':'')+'</small>';
+ $('status').innerHTML=d.forhandsvis?'<p class="stripe fv">Forhåndsvisning. Slik ser kunden tilbudet.</p>':d.signert?'<p class="stripe ok">Signert av '+e(d.signert.av)+' '+e(d.signert.dato)+'</p>':d.laast?'<p class="stripe ut">'+e(d.laast)+'</p>':d.utlopt?'<p class="stripe ut">Tilbudet har gått ut. Skriv til oss hvis du vil ha det likevel.</p>':'';
  $('godta').style.display=laast?'none':'';
 }
-document.addEventListener('change',function(ev){var i=ev.target.dataset;if(i&&i.valg){if(ev.target.checked)valgt[i.valg]=1;else delete valgt[i.valg];tegn();if(steg)godta()}});
+// Endrer tillegget, og tegner på nytt uten at siden hopper.
+function oppdater(){var r=document.querySelector('.ark .rull'),y=r&&r.scrollTop;tegn();if(steg){godta();document.querySelector('.ark .rull').scrollTop=y}}
+document.addEventListener('click',function(ev){var k=ev.target.closest&&ev.target.closest('[data-valg],[data-pm]');if(!k||laast)return;var i=k.dataset.valg||k.dataset.l;
+ if(k.dataset.pm)v.tillegg.forEach(function(x){linjer(x).forEach(function(l){if(l.id===i){l.antall=Math.min(999,Math.max(1,l.antall+ +k.dataset.pm));l.pris=Math.floor(l.antall*l.enhet+.5)}})});
+ else if(valgt[i])delete valgt[i];else valgt[i]=1;
+ var f=(k.dataset.pm?'[data-pm="'+k.dataset.pm+'"][data-l="':'[data-valg="')+i+'"]',ia=!!k.closest('.ark');oppdater();var n=document.querySelector((ia?'.ark ':'#tillegg ')+f);if(n)n.focus({preventScroll:true})});
 function lukk(){steg=0;chat=false;$('lag').innerHTML='';document.body.style.overflow=''}
 function ark(h,u,inn){document.body.style.overflow='hidden';$('lag').innerHTML='<div class="lag"><div class="ark" role="dialog" aria-modal="true" aria-label="'+e(h)+'"><header><div><b>'+e(h)+'</b>'+(u?'<small>'+e(u)+'</small>':'')+'</div><button type="button" id="lukk" aria-label="Lukk">×</button></header>'+inn+'</div></div>';$('lukk').onclick=lukk}
 document.addEventListener('keydown',function(ev){if(ev.key==='Escape')lukk()});
 function post(hva,data){return fetch(d.sti+'/'+hva+location.search,data instanceof FormData?{method:'POST',body:data}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){if(r.status===429)return{ok:false,melding:'Litt for mange forsøk. Vent et minutt og prøv igjen.'};if(!r.ok)throw 0;return r.json()}).catch(function(){return{ok:false,melding:'Fikk ikke kontakt. Sjekk nettet og prøv igjen.'}})}
 var chat=false,filer=[],runde30=0;
 function visChat(){chat=true;
- ark('Meldinger',d.svartid,'<div class="rull" id="bobler"></div><div class="valgte" id="valgte"></div><form class="skriv"><label class="kn ik vedlegg"><svg viewBox="0 0 24 24"><path d="m20.5 11.5-8.4 8.4a5.5 5.5 0 0 1-7.8-7.8l8.4-8.4a3.7 3.7 0 0 1 5.2 5.2l-8.4 8.4a1.8 1.8 0 0 1-2.6-2.6l7.7-7.7"/></svg><input type="file" id="fl" multiple accept="image/jpeg,image/png,image/webp,application/pdf" aria-label="Legg ved bilde eller PDF"></label><input id="ny" maxlength="2000" autocomplete="off" placeholder="Skriv en melding" aria-label="Skriv en melding"><button class="kn p">Send</button></form><p class="feil" id="cf" role="alert" style="padding:0 14px 8px"></p>');bobler();valgte();sett();
+ ark('Meldinger',d.svartid,'<div class="rull" id="bobler"></div><div class="valgte" id="valgte"></div><form class="skriv"><label class="kn ik vedlegg"'+(d.vedlegg?'':' hidden')+'><svg viewBox="0 0 24 24"><path d="m20.5 11.5-8.4 8.4a5.5 5.5 0 0 1-7.8-7.8l8.4-8.4a3.7 3.7 0 0 1 5.2 5.2l-8.4 8.4a1.8 1.8 0 0 1-2.6-2.6l7.7-7.7"/></svg><input type="file" id="fl" multiple accept="image/jpeg,image/png,image/webp,application/pdf" aria-label="Legg ved bilde eller PDF"></label><input id="ny" maxlength="2000" autocomplete="off" placeholder="Skriv en melding" aria-label="Skriv en melding"><button class="kn p">Send</button></form><p class="feil" id="cf" role="alert" style="padding:0 14px 8px"></p>');bobler();valgte();sett();
  $('fl').onchange=function(){var f=[].slice.call(this.files);this.value='';$('cf').textContent='';f.forEach(function(x){if(x.size>2e7)$('cf').textContent=x.name+' er for stor. Filen kan være på 20 MB.';else if(filer.length>=5)$('cf').textContent='Du kan sende 5 filer om gangen.';else filer.push(x)});valgte()};
  document.querySelector('.skriv').onsubmit=function(ev){ev.preventDefault();var t=$('ny').value.trim();if(!t&&!filer.length)return;if(d.forhandsvis){$('cf').textContent='Kan ikke sende fra forhåndsvisningen.';return}var k=ev.target.querySelector('button');k.disabled=true;k.textContent='Sender';
   var s;if(filer.length){s=new FormData;s.append('tekst',t);filer.forEach(function(x){s.append('filer',x,x.name)})}
   post(s?'vedlegg':'melding',s||{tekst:t}).then(function(r){k.disabled=false;k.textContent='Send';if(!r.ok){if($('cf'))$('cf').textContent=r.melding;return}filer=[];if(chat){$('cf').textContent='';$('ny').value='';valgte()}hent()})}}
 function valgte(){var b=$('valgte');if(!b)return;b.innerHTML=filer.map(function(x,n){return '<button type="button" data-n="'+n+'" aria-label="Fjern '+e(x.name)+'">'+e(x.name)+' ×</button>'}).join('');b.querySelectorAll('button').forEach(function(k){k.onclick=function(){filer.splice(+k.dataset.n,1);valgte()}})}
 function fil(f){var u=d.sti+'/fil/'+f.id;return '<a class="fil" target="_blank" rel="noopener" href="'+u+'">'+(f.bilde?'<img alt="'+e(f.navn)+'" src="'+u+'">':'<svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg>'+e(f.navn))+'</a>'}
-function bobler(){var b=$('bobler');if(!b)return;b.innerHTML=d.meldinger.map(function(m){return '<div class="bo '+(m.kunde?'meg':'')+'">'+e(m.tekst)+m.filer.map(fil).join('')+'<small>'+e(m.tid)+'</small></div>'}).join('')||'<p class="mut">Har du et spørsmål til tilbudet? Skriv det her. Du kan også sende bilder.</p>';b.scrollTop=1e6}
+function bobler(){var b=$('bobler');if(!b)return;b.innerHTML=d.meldinger.map(function(m){return '<div class="bo '+(m.kunde?'meg':'')+'">'+(m.fra?'<b>'+e(m.fra)+'</b><br>':'')+e(m.tekst)+m.filer.map(fil).join('')+'<small>'+e(m.tid)+'</small></div>'}).join('')||'<p class="mut">Har du et spørsmål til tilbudet? Skriv det her. '+(d.vedlegg?'Du kan også sende bilder.':'')+'</p>';b.scrollTop=1e6}
 function merke(){var n=d.forhandsvis?0:d.meldinger.filter(function(m){return m.ny}).length;$('nytt').hidden=!n;$('nytt').textContent=n;$('aapneChat').className='kn'+(n?' ny':'');$('chatTekst').textContent=n?'Nytt svar':d.meldinger.some(function(m){return m.kunde})?'Meldinger':'Still spørsmål'}
 // Kunden har sett svarene når samtalen står åpen.
 function sett(){if(!d.forhandsvis&&d.meldinger.some(function(m){return m.ny})){d.meldinger.forEach(function(m){m.ny=false});post('lest',{})}merke()}
 function hent(){if(d.forhandsvis)return;fetch(d.sti+'/meldinger').then(function(r){return r.ok?r.json():null}).then(function(m){if(m&&m.length!==d.meldinger.length){d.meldinger=m;bobler();chat?sett():merke()}}).catch(function(){})}
 setInterval(function(){if(!document.hidden&&(chat||++runde30%3===0))hent()},10000);
 var valg=['Så snart som mulig','Kontakt meg for å avtale','Jeg vil foreslå tre datoer'];
+function antall(){var a={};v.tillegg.forEach(function(x){linjer(x).forEach(function(l){if(valgt[l.id]&&l.enhet!=null)a[l.id]=l.antall})});return a}
 function trinn(){return v.tillegg.length?['Tidspunkt','Tillegg','Signer']:['Tidspunkt','Signer']}
 function naar(){if(oppstart!==valg[2])return oppstart;var x=datoer.filter(Boolean).map(function(s){return s.split('-').reverse().join('.')});return x.length?'Forslag: '+x.join(', '):''}
 function godta(){
  var s=trinn(),na=s[steg-1],inn='';
- if(na==='Tidspunkt')inn='<h3>Når skal jobben gjøres?</h3>'+valg.map(function(x){return '<label class="valg '+(oppstart===x?'pa':'')+'"><input type="radio" name="nar" value="'+e(x)+'" '+(oppstart===x?'checked':'')+'><div>'+e(x)+'</div></label>'}).join('')+(oppstart===valg[2]?datoer.map(function(x,i){return '<label class="felt">Dato '+(i+1)+'<input type="date" data-dato="'+i+'" value="'+e(x)+'"></label>'}).join(''):'');
- else if(na==='Tillegg')inn='<p class="mut">Velg det du vil ha med. Totalt nå: <b>'+kr(total()*1.25)+'</b> inkl. mva</p>'+tillegg();
+ if(na==='Tidspunkt')inn=valg.map(function(x){return '<label class="valg '+(oppstart===x?'pa':'')+'"><input type="radio" name="nar" value="'+e(x)+'" '+(oppstart===x?'checked':'')+'><div>'+e(x)+'</div></label>'}).join('')+(oppstart===valg[2]?datoer.map(function(x,i){return '<label class="felt">Dato '+(i+1)+'<input type="date" data-dato="'+i+'" value="'+e(x)+'"></label>'}).join(''):'');
+ else if(na==='Tillegg')inn='<p class="mut" style="text-align:center;margin-bottom:14px">Velg det du vil ha med. Summen endres med én gang.</p>'+tillegg('a')+'<div class="sum"><p><span>Totalt inkl. mva</span><span>'+kr(total()*1.25)+'</span></p></div>';
  else inn='<div class="sum" style="margin-top:0"><p><span>Ønsket oppstart</span><span>'+e(naar())+'</span></p><p><span>Totalt inkl. mva</span><span>'+kr(total()*1.25)+'</span></p></div>'+(v.angrerett?'<div class="boks"><b>Angrerett</b><p class="mut">Du kan angre avtalen innen 14 dager. Angreskjemaet ligger i PDF-en av tilbudet. Du kan også skrive til oss her på siden.</p><label class="kryss"><input type="checkbox" id="fr" '+(frist?'checked':'')+'> <span>Jeg ønsker at arbeidet starter før angrefristen er ute, og forstår at jeg må betale for det som er utført hvis jeg angrer. (Valgfritt)</span></label></div>':'')+'<b>Skriv under med fingeren eller musa</b><canvas id="sig" width="900" height="300" aria-label="Felt for underskrift"></canvas><button type="button" class="lenk" id="tomsig">Tøm feltet</button><label class="felt">Fullt navn<input id="fn" maxlength="120" autocomplete="name" value="'+e(navn)+'"></label><p class="feil" id="sf" role="alert"></p>';
- ark('Godta tilbudet','','<div class="rull"><div class="steg">'+s.map(function(x,i){return '<span class="'+(i+1===steg?'na':'')+'"><i>'+(i+1)+'</i>'+x+'</span>'}).join('')+'</div>'+inn+'</div><div class="knapper"><button type="button" class="kn" id="tb">Tilbake</button><button type="button" class="kn p" id="nx">'+(na==='Signer'?'Godta og signer':'Neste')+'</button></div>');
+ ark('Godta tilbudet','','<div class="rull"><h3 class="tit">'+(na==='Tidspunkt'?'Når skal jobben gjøres?':na==='Tillegg'?'Velg tillegg':'Signer tilbudet')+'</h3><div class="steg">'+s.map(function(x,i){return '<span class="'+(i+1===steg?'na':i+1<steg?'ok':'')+'"><i>'+(i+1<steg?'✓':i+1)+'</i>'+x+'</span>'}).join('')+'</div>'+inn+'</div><div class="knapper"><button type="button" class="kn" id="tb">Tilbake</button><button type="button" class="kn p" id="nx">'+(na==='Signer'?'Godta og signer':'Neste')+'</button></div>');
  $('tb').onclick=function(){steg--;steg?godta():lukk()};
  if(na==='Signer')sign();else{$('nx').disabled=na==='Tidspunkt'&&!naar();$('nx').onclick=function(){steg++;godta()};
   document.querySelectorAll('[name=nar]').forEach(function(r){r.onchange=function(){oppstart=r.value;godta()}});
@@ -218,10 +261,10 @@ function sign(){var c=$('sig'),x=c.getContext('2d'),p=false;x.lineWidth=5;x.line
  $('tomsig').onclick=function(){x.clearRect(0,0,c.width,c.height);tegnet=null;delete c.dataset.ja};
  $('fn').oninput=function(){navn=this.value};if($('fr'))$('fr').onchange=function(){frist=this.checked};
  $('nx').onclick=function(){var f=$('sf');if(!tegnet){f.textContent='Skriv under i feltet først.';return}if(navn.trim().length<3){f.textContent='Skriv inn fullt navn.';$('fn').focus();return}if(d.forhandsvis){f.textContent='Kan ikke signeres fra forhåndsvisningen.';return}
-  var k=this;k.disabled=true;f.textContent='';post('signer',{navn:navn,oppstart:naar(),signatur:tegnet,startForFrist:frist,tillegg:Object.keys(valgt),versjon:d.versjon}).then(function(r){if(r.ok)location.reload();else{k.disabled=false;f.textContent=r.melding}})}
+  var k=this;k.disabled=true;f.textContent='';post('signer',{navn:navn,oppstart:naar(),signatur:tegnet,startForFrist:frist,tillegg:Object.keys(valgt),antall:antall(),versjon:d.versjon}).then(function(r){if(r.ok)location.reload();else{k.disabled=false;f.textContent=r.melding}})}
 }
 $('aapneChat').onclick=visChat;$('godta').onclick=function(){steg=1;godta()};
-tegn();merke();if(!d.forhandsvis&&/[?&]chat=1/.test(location.search))visChat();if(!d.forhandsvis)post('apnet',{});else{scrollTo(0,+window.name||0);addEventListener('scroll',function(){window.name=String(scrollY)})}
+tegn();merke();if(!d.forhandsvis&&/[?&]chat=1/.test(location.search))visChat();if(!d.meldinger.length)hent();if(!d.forhandsvis)post('apnet',{});else{scrollTo(0,+window.name||0);addEventListener('scroll',function(){window.name=String(scrollY)})}
 })();
 </script>
 """;

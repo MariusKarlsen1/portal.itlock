@@ -9,6 +9,10 @@ public class Bruker
     public required string Epost { get; set; }
     public string? PasswordHash { get; set; }
     public string? Stilling { get; set; }
+    // Står på tilbudene kunden får, sammen med navnet og bildet.
+    public string? Telefon { get; set; }
+    // Når bildet sist ble byttet (null = ikke noe bilde). Selve bildet ligger i BrukerBilder.
+    public DateTime? BildeDato { get; set; }
     public BrukerRolle Rolle { get; set; } = BrukerRolle.Montor;
     public bool Aktiv { get; set; } = true;
     // Skjult eier-/supportbruker: vises ikke i organisasjonens portal (brukerlister,

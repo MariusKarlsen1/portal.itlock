@@ -177,6 +177,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<PlanlagtPrisendring> PlanlagtePrisendringer => Set<PlanlagtPrisendring>();
     public DbSet<Importhistorikk> Importhistorikk => Set<Importhistorikk>();
     public DbSet<Bruker> Brukere => Set<Bruker>();
+    public DbSet<BrukerBilde> BrukerBilder => Set<BrukerBilde>();
     public DbSet<Snarvei> Snarveier => Set<Snarvei>();
     public DbSet<BrukerPasswordResetToken> BrukerPasswordResetTokener => Set<BrukerPasswordResetToken>();
     public DbSet<Nummerserie> Nummerserier => Set<Nummerserie>();
@@ -1330,6 +1331,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
         modelBuilder.Entity<Bruker>()
             .HasQueryFilter(b => InnloggetBrukerId == null || !b.ErSkjult || b.Id == InnloggetBrukerId);
+
+        modelBuilder.Entity<BrukerBilde>(b =>
+        {
+            b.HasKey(x => x.BrukerId);
+            b.HasOne(x => x.Bruker).WithOne().HasForeignKey<BrukerBilde>(x => x.BrukerId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         modelBuilder.Entity<Bruker>()
             .HasOne(b => b.Kunde)

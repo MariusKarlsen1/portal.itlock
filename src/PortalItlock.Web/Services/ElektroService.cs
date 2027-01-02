@@ -379,7 +379,9 @@ public partial class ElektroService(ApplicationDbContext db, EmailService epost,
         return null;
     }
 
-    public sealed record Signering(string? Navn, string? Oppstart, string? Signatur, bool StartForFrist, List<string>? Tillegg, string? Versjon);
+    public const int MaksAntall = 999;
+
+    public sealed record Signering(string? Navn, string? Oppstart, string? Signatur, bool StartForFrist, List<string>? Tillegg, string? Versjon, Dictionary<string, int>? Antall = null);
 
     /// Hvilken utsending kunden ser på. Sendes tilbudet på nytt, må siden lastes på nytt før det kan signeres.
     public static string Versjon(ElektroTilbud t) => (t.SendtDato?.Ticks ?? 0).ToString();
@@ -417,7 +419,20 @@ public partial class ElektroService(ApplicationDbContext db, EmailService epost,
         foreach (var l in i.Tillegg.SelectMany(AlleLinjer))
         {
             l.Valgt = valgte.Contains(l.Id);
+            if (l.Valgt && l.VelgAntall && s.Antall?.TryGetValue(l.Id, out var n) == true && n is >= 1 and <= MaksAntall)
+            {
+                l.Antall = n;
+            }
         }
+        // Antallet kunden valgte, står også på PDF-en og på siden etterpå.
+        var nye = i.Tillegg.SelectMany(AlleLinjer).Where(l => l.VelgAntall).ToDictionary(l => l.Id);
+        ElektroKundeDel MedAntall(ElektroKundeDel del) => del with
+        {
+            Linjer = del.Linjer.Select(l => nye.TryGetValue(l.Id, out var ny) ? l with { Antall = ny.Antall, Pris = Pris(i, ny) } : l).ToList(),
+            Rom = del.Rom.Select(MedAntall).ToList()
+        };
+        v = v with { Tillegg = v.Tillegg.Select(MedAntall).ToList() };
+        var visning = Skriv(v);
         var (innhold, sum, na) = (Skriv(i), KundeSum(v, valgte), NorskTid.Na);
 
         await using var d = Ny();
@@ -425,7 +440,7 @@ public partial class ElektroService(ApplicationDbContext db, EmailService epost,
         var antall = await d.ElektroTilbud.Where(x => x.Id == t.Id && x.Status == ElektroStatus.Sendt && x.Token == token && x.KundeVisning == t.KundeVisning).ExecuteUpdateAsync(u => u
             .SetProperty(x => x.Status, ElektroStatus.Signert).SetProperty(x => x.SignertDato, na).SetProperty(x => x.SignertAv, navn)
             .SetProperty(x => x.Signatur, s.Signatur).SetProperty(x => x.Oppstart, oppstart).SetProperty(x => x.StartForFrist, v.Angrerett && s.StartForFrist)
-            .SetProperty(x => x.Innhold, innhold).SetProperty(x => x.Navn, v.Navn).SetProperty(x => x.Sum, sum).SetProperty(x => x.EndretDato, na));
+            .SetProperty(x => x.Innhold, innhold).SetProperty(x => x.KundeVisning, visning).SetProperty(x => x.Navn, v.Navn).SetProperty(x => x.Sum, sum).SetProperty(x => x.EndretDato, na));
         if (antall != 1)
         {
             return ugyldig;
@@ -621,7 +636,7 @@ public partial class ElektroService(ApplicationDbContext db, EmailService epost,
         {
             if (l.ProduktId is { } id && oppslag.TryGetValue(id, out var v))
             {
-                (l.Navn, l.Beskrivelse, l.Materiell, l.Timer) = (v.Navn, v.Beskrivelse, v.Materiell, v.Timer);
+                (l.Navn, l.Beskrivelse, l.Materiell, l.Timer, l.BildeId) = (v.Navn, v.Beskrivelse, v.Materiell, v.Timer, v.BildeId);
             }
         }
         return nye;

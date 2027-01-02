@@ -1,3 +1,4 @@
+@using PortalItlock.Web.Models
 @using Microsoft.EntityFrameworkCore
 @using PortalItlock.Web.Data
 @inject ApplicationDbContext Db
@@ -9,7 +10,8 @@
 @* Personknappen i montørappen. Åpner et ark med Synkroniser, Gå til
    fullversjon, Bytt passord og Logg ut. Toppfeltet i portalen er skjult i
    appen, så denne erstatter brukermenyen der. *@
-<button type="button" class="ma-person @Klasse" @onclick="@(() => _apen = true)" aria-label="Meny for @_navn" aria-haspopup="dialog">@_initialer</button>
+<button type="button" class="ma-person @Klasse" @onclick="@(() => _apen = true)" aria-label="Meny for @_bruker?.Navn" aria-haspopup="dialog"><BrukerBilde Bruker="_bruker" /></button>
+@if (VisNavn && _bruker is not null) { <button type="button" class="ma-person-navn" @onclick="@(() => _apen = true)">@_bruker.Navn<small>Min profil</small></button> }
 
 @if (_apen)
 {
@@ -17,17 +19,26 @@
         <div class="ma-ark" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Meny">
             <div class="ma-ark-handtak"></div>
             <div class="ma-rad" style="cursor:default;border:0;padding-left:0">
-                <span class="ma-person stor">@_initialer</span>
-                <span class="ma-rad-tekst"><b>@_navn</b><small>@_epost</small></span>
+                <button type="button" class="ma-person stor" aria-label="Bilde og profil" @onclick="VisProfil"><BrukerBilde Bruker="_bruker" /></button>
+                <span class="ma-rad-tekst"><b>@_bruker?.Navn</b><small>@_bruker?.Epost</small></span>
             </div>
             <div class="ma-liste" style="border:1px solid var(--itlock-border);border-radius:14px;overflow:hidden">
-                <button type="button" class="ma-rad" @onclick="Synkroniser">
+                <button type="button" class="ma-rad" @onclick="VisProfil">
+                    <Icon Name="camera" /><span class="ma-rad-tekst"><b>Min profil</b><small>Bilde, telefon og stilling</small></span>
+                </button>
+                <button type="button" class="ma-rad bare-app" @onclick="Synkroniser">
                     <Icon Name="refresh" /><span class="ma-rad-tekst"><b>Synkroniser</b><small>Hent siste endringer fra kontoret</small></span>
                 </button>
-                <button type="button" class="ma-rad" @onclick="Fullversjon">
+                <button type="button" class="ma-rad bare-app" @onclick="Fullversjon">
                     <Icon Name="grid" /><span class="ma-rad-tekst"><b>Gå til fullversjon</b><small>Hele portalen med alle valg, tilpasset mobilen</small></span>
                 </button>
-                @if (_harElektro)
+                @if (Elektro)
+                {
+                    <a class="ma-rad" href="/modul/las" data-enhance-nav="false">
+                        <Icon Name="lock" /><span class="ma-rad-tekst"><b>Bytt til Lås og beslag</b><small>Prosjekter, dører og service</small></span>
+                    </a>
+                }
+                else if (_harElektro)
                 {
                     <a class="ma-rad" href="/modul/elektro" data-enhance-nav="false">
                         <Icon Name="zap" /><span class="ma-rad-tekst"><b>Bytt til Elektro</b><small>Tilbud, signering og meldinger</small></span>
@@ -46,28 +57,41 @@
         </div>
     </div>
 }
+@if (_profil && _bruker is not null) { <MinProfil BrukerId="_bruker.Id" Endret="Hent" Lukk="@(() => _profil = false)" /> }
 
 @code {
     [Parameter] public string? Klasse { get; set; }
+    /// Menyen står i Elektro.
+    [Parameter] public bool Elektro { get; set; }
+    /// Navnet ved siden av bildet (menyen på PC).
+    [Parameter] public bool VisNavn { get; set; }
     [CascadingParameter] private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
 
     private bool _apen;
     private bool _harElektro;
-    private string _navn = "";
-    private string? _epost;
-    private string _initialer = "";
+    private bool _profil;
+    private Bruker? _bruker;
 
     protected override async Task OnInitializedAsync()
     {
         if (AuthStateTask is not null && int.TryParse((await AuthStateTask).User.FindFirst("BrukerId")?.Value, out var id))
         {
-            var b = await Db.Brukere.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
-            _navn = b?.Navn ?? "";
-            _epost = b?.Epost;
-            _initialer = b?.Initialer ?? "";
+            _id = id;
+            await Hent();
             _harElektro = await ModulValg.HarElektroAsync((await AuthStateTask).User);
         }
     }
+
+    private int _id;
+
+    // Egen kobling: menyen kan stå på samme side som noe annet som henter.
+    private async Task Hent()
+    {
+        await using var d = Db.UtenVersjon();
+        _bruker = await d.Brukere.AsNoTracking().FirstOrDefaultAsync(x => x.Id == _id);
+    }
+
+    private void VisProfil() => (_apen, _profil) = (false, true);
 
     private void Synkroniser() => Nav.NavigateTo(Nav.Uri, forceLoad: true);
 

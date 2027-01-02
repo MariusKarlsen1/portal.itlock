@@ -1158,6 +1158,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<bool>("Aktiv")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("BildeDato")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("EkstraNavLenker")
                         .HasColumnType("TEXT");
 
@@ -1205,6 +1208,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<string>("Stilling")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Telefon")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TildelteModuler")
                         .HasColumnType("TEXT");
 
@@ -1234,6 +1240,20 @@ namespace PortalItlock.Web.Migrations
                     b.HasIndex("KundeId");
 
                     b.ToTable("Brukere");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.BrukerBilde", b =>
+                {
+                    b.Property<int>("BrukerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("BrukerId");
+
+                    b.ToTable("BrukerBilder");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.BrukerPasswordResetToken", b =>
@@ -3030,6 +3050,9 @@ namespace PortalItlock.Web.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("Produktbilde")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("Storrelse")
                         .HasColumnType("INTEGER");
 
@@ -3159,6 +3182,9 @@ namespace PortalItlock.Web.Migrations
 
                     b.Property<string>("Beskrivelse")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("BildeId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Materiell")
                         .IsRequired()
@@ -9690,6 +9716,12 @@ namespace PortalItlock.Web.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("KundeVisning")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Oppstart")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("PaEpost")
                         .HasColumnType("INTEGER");
 
@@ -10645,6 +10677,17 @@ namespace PortalItlock.Web.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Kunde");
+                });
+
+            modelBuilder.Entity("PortalItlock.Web.Models.BrukerBilde", b =>
+                {
+                    b.HasOne("PortalItlock.Web.Models.Bruker", "Bruker")
+                        .WithOne()
+                        .HasForeignKey("PortalItlock.Web.Models.BrukerBilde", "BrukerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Bruker");
                 });
 
             modelBuilder.Entity("PortalItlock.Web.Models.BrukerPasswordResetToken", b =>

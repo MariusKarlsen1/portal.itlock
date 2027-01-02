@@ -12,9 +12,15 @@ public static class TilbudKundeSide
     private static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
     private static string Kr(decimal d) => d.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("nb-NO"));
 
-    public static string Lag(Tenant? tenant, TilbudSendService.Side s, string sti, string pdf, bool forhandsvis, PdfLogo? pdfLogo = null)
+    public static string Lag(Tenant? tenant, TilbudSendService.Side s, string sti, string pdf, bool forhandsvis, PdfLogo? pdfLogo = null, KundeKontakt? person = null)
     {
         var (org, u) = (RapportProfil.Fra(tenant), s.Utsending);
+        if (ElektroBeregning.LesVisning(u.KundeVisning) is { } v && (forhandsvis || u.Aktiv))
+        {
+            return ElektroKundeSide.Vis(tenant, v, new(s.Nr, "", u.SignertDato is null ? null : new(u.SignertAv, u.SignertDato, u.Oppstart, u.Signatur, []), Array.Empty<object>(), null,
+                s.Utlopt, person ?? new(u.SendtAvNavn ?? org.Navn, null, null, s.KontaktEpost, null), s.Utlopt && !forhandsvis ? null : pdf, Ore: true, Vedlegg: false,
+                Stengt: forhandsvis || u.SignertDato is not null || s.KanSigneres || s.Utlopt ? null : s.Status == EndringsmeldingStatus.Godkjent ? "Tilbudet er godkjent." : "Tilbudet kan ikke godtas lenger. Ta kontakt hvis du lurer på noe."), sti, forhandsvis, pdfLogo);
+        }
         var kontakt = string.IsNullOrWhiteSpace(u.SendtAvNavn) ? org.Navn : u.SendtAvNavn;
         var kan = forhandsvis || s.KanSigneres;
         var stripe = forhandsvis ? ("fv", "Forhåndsvisning. Slik ser kunden tilbudet.")

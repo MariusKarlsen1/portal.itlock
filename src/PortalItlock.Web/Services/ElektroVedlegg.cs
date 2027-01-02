@@ -70,14 +70,30 @@ public partial class ElektroService
     {
         await using var d = Ny();
         var bilde = v.Bilder?.Contains(id) == true && !ElektroBeregning.ErUtlopt(t.Status, v.GyldigTil, NorskTid.Idag);
+        var produkt = v.Deler.Concat(v.Tillegg).SelectMany(ElektroBeregning.AlleLinjer).Any(l => l.BildeId == id);
         return await d.ElektroFiler.AsNoTracking().FirstOrDefaultAsync(f => f.Id == id
-            && ((bilde && f.TilbudId == t.Id) || d.ElektroMeldinger.Any(m => m.Id == f.MeldingId && m.TilbudId == t.Id)));
+            && ((bilde && f.TilbudId == t.Id) || (produkt && f.Produktbilde) || d.ElektroMeldinger.Any(m => m.Id == f.MeldingId && m.TilbudId == t.Id)));
     }
 
     public async Task<List<(int Id, string Navn)>> BilderAsync(int tilbudId)
     {
         await using var d = Ny();
         return (await d.ElektroFiler.Where(f => f.TilbudId == tilbudId).OrderBy(f => f.Id).Select(f => new { f.Id, f.Navn }).ToListAsync()).Select(f => (f.Id, f.Navn)).ToList();
+    }
+
+    /// Bilde til et produkt i biblioteket. Gjøres lite, for det vises bare som en rute.
+    public async Task<(int? Id, string? Feil)> LagreProduktbildeAsync(Vedlegg bilde)
+    {
+        if (TilbudForsidebilde.Beskjaer(bilde.Data, 320, 320) is not { } data)
+        {
+            return (null, "Bildet kunne ikke leses. Bruk JPG eller PNG.");
+        }
+        await using var d = Ny();
+        var f = ElektroVedlegg.TilFil(new(bilde.Navn, "image/jpeg", data));
+        f.Produktbilde = true;
+        d.ElektroFiler.Add(f);
+        await d.SaveChangesAsync();
+        return (f.Id, null);
     }
 
     public const int MaksBilder = 30;
