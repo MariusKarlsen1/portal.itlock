@@ -48,6 +48,16 @@
                                 <option value="@l.Id">@l.Navn</option>
                             }
                         </select>
+                        @if (_avdelinger.Count > 1)
+                        {
+                            <span>Tas inn på</span>
+                            <select value="@r.LagerId" aria-label="Tas inn på" @onchange="@(e => r.LagerId = int.TryParse(e.Value?.ToString(), out var id) ? id : r.LagerId)">
+                                @foreach (var a in _avdelinger)
+                                {
+                                    <option value="@a.Id">@a.Navn</option>
+                                }
+                            </select>
+                        }
                     </label>
                     <div class="ib-tab">
                         @for (var i = 0; i < d.Linjer.Count; i++)
@@ -105,6 +115,7 @@
     private sealed record Treff(int Id, string Navn, string? Kode);
     private sealed class Rad
     {
+        public int LagerId { get; set; }
         public required InnkjopBilag Bilag { get; init; }
         public DokumentTolkService.TolketDokument? Lest { get; set; }
         public (int? Id, string Navn) Leverandor { get; set; }
@@ -121,6 +132,7 @@
     private List<Rad> _rader = [];
     private readonly Dictionary<int, string> _navn = [];
     private List<(int Id, string Navn)> _leverandorer = [];
+    private List<(int Id, string Navn)> _avdelinger = [];
     private string? _adresse;
     private bool _kopiert, _jobber;
     private int? _bekreft;
@@ -145,6 +157,7 @@
     private async Task Last()
     {
         _leverandorer = (await Db.Leverandorer.AsNoTracking().OrderBy(l => l.Navn).Select(l => new { l.Id, l.Navn }).ToListAsync()).Select(l => (l.Id, l.Navn)).ToList();
+        _avdelinger = (await Db.Lagre.AsNoTracking().Where(l => l.Aktiv && l.Type == LagerType.Hovedlager).OrderBy(l => l.Id).Select(l => new { l.Id, l.Navn }).ToListAsync()).Select(l => (l.Id, l.Navn)).ToList();
         var rader = new List<Rad>();
         foreach (var b in await Db.InnkjopBilag.Where(b => b.Status == InnkjopBilagStatus.Venter).OrderByDescending(b => b.Id).Take(30).ToListAsync())
         {
@@ -163,6 +176,7 @@
             return;
         }
         r.Leverandor = r.Gjettet = await Svc.LeverandorAsync(r.Bilag, d);
+        r.LagerId = await Svc.LagerIdAsync(d);
         await FyllVarer(r, d);
     }
 
@@ -231,7 +245,7 @@
             return;
         }
         _jobber = true;
-        var o = await Svc.OpprettAsync(r.Bilag, r.Varer.Select(v => v!.Value).ToList(), r.Leverandor.Id);
+        var o = await Svc.OpprettAsync(r.Bilag, r.Varer.Select(v => v!.Value).ToList(), r.Leverandor.Id, r.LagerId);
         _jobber = false;
         await Ferdig(o.Id);
     }

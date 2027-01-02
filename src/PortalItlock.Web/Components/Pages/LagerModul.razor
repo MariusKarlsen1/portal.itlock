@@ -19,6 +19,7 @@
 @inject TilleggsmodulService Tilleggsmoduler
 @inject VisningPreferanseService VisningPref
 @inject NavigationManager Nav
+@implements IDisposable
 
 <PageTitle>Lager</PageTitle>
 
@@ -43,18 +44,23 @@
        snarveier og utvid, grå infolinje, søk på egen linje og grå meny til venstre. *@
     <div class="lg-kk">
     <div class="lg-kk-topp">
-        <span class="lg-kk-ikon"><Icon Name="box" /></span>
         <div class="lg-kk-tittel">
             <div class="lg-kk-sti"><a href="/">Hjem</a> / Lager</div>
             <h1>Lager</h1>
         </div>
-        <div class="lg-kk-handl">
-            <a class="lg-knapp" href="/lager/mottak"><Icon Name="download" />Ta imot varer</a>
-            <a class="lg-knapp" href="/lager/ob"><Icon Name="file-text" />Les inn ordrebekreftelse</a>
-            <button type="button" class="lg-kk-utvid" title="@(_full ? "Vanlig bredde" : "Utvid til hele vinduet")" @onclick="VekslFull"><Icon Name="@(_full ? "minimize" : "maximize")" /></button>
-        </div>
-    </div>
-    <div class="lg-kk-sok">
+        @if (HarAvdelinger)
+        {
+            <label class="lg-avd">Avdeling
+                <select class="lg-velg" value="@_avd" @onchange="SettAvdeling">
+                    <option value="">Alle</option>
+                    @foreach (var a in Avdelinger)
+                    {
+                        <option value="@a.Id" selected="@(a.Id == _avd)">@a.Navn</option>
+                    }
+                </select>
+            </label>
+        }
+        <div class="lg-kk-sok">
         <label class="lg-toppsok">
             <Icon Name="search" />
             <input value="@_sok" @oninput="SokFraToppen" @onkeydown="SokTast" placeholder="Søk etter vare, varenummer, leverandør eller EAN …" aria-label="Søk etter vare" />
@@ -64,7 +70,7 @@
                 <span class="lg-sokliste">
                     @foreach (var c in treff)
                     {
-                        <a href="@($"/lager/varer?vare={c.Id}")">@VareBilde(c.Id)<span><b>@c.Navn</b><small>@c.Produktkode · @Totalt(c.Id) @(c.Enhet ?? "stk") på lager</small></span></a>
+                        <a href="@($"/lager/varer?vare={c.Id}")">@VareBilde(c.Id)<span><b>@c.Navn</b><small>@c.Produktkode · @LedigIAvd(c.Id) @(c.Enhet ?? "stk") ledig</small></span></a>
                     }
                     @if (treff.Count == 0)
                     {
@@ -77,6 +83,11 @@
                 </span>
             }
         </label>
+        </div>
+        <div class="lg-kk-handl">
+            <a class="lg-knapp" href="/lager/mottak"><Icon Name="download" />Ta imot varer</a>
+            <button type="button" class="lg-kk-utvid" title="@(_full ? "Vanlig bredde" : "Utvid til hele vinduet")" @onclick="VekslFull"><Icon Name="@(_full ? "minimize" : "maximize")" /></button>
+        </div>
     </div>
     @if (!_klar)
     {
@@ -84,36 +95,28 @@
     }
     else
     {
-        <div class="lg-kort lg-kropp">
-            <nav class="lg-meny" aria-label="Lager">
-                @{
-                    string? gruppe = null;
-                }
-                @foreach (var (nokkel, navn, ikon, grp) in Faner)
-                {
-                    if (grp != gruppe)
+        var meny = Meny;
+        <nav class="lg-tm" aria-label="Lager">
+            @foreach (var (nokkel, navn, ikon, href) in Toppmeny)
+            {
+                var tall = TopTall(nokkel);
+                <a class="@(Topp == nokkel ? "aktiv" : "")" href="@href" aria-current="@(Topp == nokkel ? "page" : null)" @onclick="LukkAlt"><Icon Name="@ikon" />@navn@if (tall > 0) { <small>@tall</small> }</a>
+            }
+        </nav>
+        <div class="lg-kort lg-kropp @(meny.Count == 0 ? "lg-hel" : "")">
+            @if (meny.Count > 0)
+            {
+                <nav class="lg-meny" aria-label="@Toppmeny.First(t => t.Nokkel == Topp).Navn">
+                    @foreach (var m in meny)
                     {
-                        gruppe = grp;
-                        if (!string.IsNullOrEmpty(grp))
+                        @if (m.Skille)
                         {
-                            <span class="lg-meny-skille"></span>
-                            @if (grp != "-")
-                            {
-                                <span class="lg-meny-grp">@grp</span>
-                            }
+                            <hr />
                         }
+                        <a class="lg-meny-rad @(m.Aktiv ? "aktiv" : "")" href="@m.Href" aria-current="@(m.Aktiv ? "page" : null)" @onclick="LukkAlt"><span>@m.Navn</span>@if (m.Tall > 0) { <em>@m.Tall</em> }</a>
                     }
-                    var fane = nokkel;
-                    var (tall, tallKlasse) = MenyTall(nokkel);
-                    <a class="lg-meny-rad @(grp == "-" ? "lg-meny-liten" : "") @(MenyFane == nokkel ? "aktiv" : "")" href="@(nokkel == "oversikt" ? "/lager" : $"/lager/{nokkel}")" @onclick="@(() => { if (fane == AktivFane) { Lukk(); _aktivTellingId = null; } })">
-                        <Icon Name="@ikon" />@navn
-                        @if (tall > 0)
-                        {
-                            <small class="lg-meny-tall @tallKlasse">@tall</small>
-                        }
-                    </a>
-                }
-            </nav>
+                </nav>
+            }
 
             <div class="lg-innhold">
                 @if (!string.IsNullOrEmpty(_melding))
@@ -127,10 +130,10 @@
                 @switch (AktivFane)
                 {
                     case "varer":
-                        @Varer()
+                        @(_del == "ny" ? LagerforNy() : Varer())
                         break;
                     case "behov":
-                        @Behov()
+                        @(_del == "reservert" ? ReservertVisning() : Behov())
                         break;
                     case "innkjop":
                         @Innkjop()
@@ -142,13 +145,16 @@
                         @Varemottak()
                         break;
                     case "lagre":
-                        @Lagre()
+                        @(_del switch { "hyller" => HylleSide(), "flytt" => FlyttSide(), _ => Lagre() })
                         break;
                     case "telling":
                         @Telling()
                         break;
                     case "bevegelser":
                         @Bevegelser()
+                        break;
+                    case "rapport":
+                        @Rapport()
                         break;
                     default:
                         @Oversikt()
@@ -166,34 +172,132 @@
 
     private static readonly CultureInfo Kultur = CultureInfo.GetCultureInfo("nb-NO");
 
-    private static readonly (string Nokkel, string Navn, string Ikon, string Gruppe)[] Faner =
+    // ---------- Faner øverst, og menyen til venstre i hver fane ----------
+    private static readonly (string Nokkel, string Navn, string Ikon, string Href)[] Toppmeny =
     [
-        ("oversikt", "Hjem", "home", ""),
-        ("varer", "Varer", "box", ""),
-        ("behov", "Jobber", "folder", ""),
-        ("innkjop", "Bestilling", "receipt", ""),
-        ("lagre", "Biler og lagre", "map-pin", "-"),
-        ("telling", "Varetelling", "clipboard", "-"),
-        ("bevegelser", "Historikk", "list", "-"),
+        ("oversikt", "Oversikt", "home", "/lager"),
+        ("varer", "Varer", "box", "/lager/varer"),
+        ("innkjop", "Innkjøp", "download", "/lager/innkjop"),
+        ("behov", "Jobber", "folder", "/lager/behov"),
+        ("lagre", "Lagre og biler", "map-pin", "/lager/lagre"),
+        ("rapport", "Rapporter", "bar-chart", "/lager/rapport")
     ];
 
-    // Ordrebekreftelser er en del av «Bestilling» (steg 2 og 3 i flyten), men
-    // beholder sin egen adresse så gamle lenker til /lager/ob fortsatt virker.
-    // Varemottaket hører også til «Bestilling», men beholder /lager/mottak.
-    private static readonly string[] SkjulteFaner = ["ob", "mottak"];
-    private string MenyFane => AktivFane is "ob" or "mottak" ? "innkjop" : AktivFane;
+    private static readonly string[] Sider = ["oversikt", "varer", "innkjop", "ob", "mottak", "behov", "lagre", "telling", "rapport", "bevegelser"];
+    private string AktivFane => Sider.Contains(Fane) ? Fane! : "oversikt";
 
-    // Tallet på menyen: rødt krever handling, gult/blått er til orientering.
-    private (int Tall, string Klasse) MenyTall(string fane) => fane switch
+    // Undersiden i fanen (?del=).
+    private string? _del;
+
+    private string Topp => AktivFane switch
     {
-        "oversikt" => (Gjoremal.Count, ""),
-        "behov" => (JobberSomMangler.Count, ""),
-        "innkjop" => (ForsinkedeOrdrer.Count + MedAvvik.Count + UbekreftedeOrdrer.Count + KjopTilGodkjenning.Count + _bilagVenter, ""),
-        "telling" => (_tellinger.Count(t => t.Status == VaretellingStatus.Pagar), "lg-meny-tall-n"),
-        _ => (0, "")
+        "ob" or "mottak" => "innkjop",
+        "telling" => "lagre",
+        "bevegelser" => "rapport",
+        var f => f
     };
 
-    private string AktivFane => Faner.Any(f => f.Nokkel == Fane) || SkjulteFaner.Contains(Fane) ? Fane! : "oversikt";
+    private sealed record Menyvalg(string Href, string Navn, bool Aktiv, int Tall = 0, bool Skille = false);
+
+    private Menyvalg Valg(string fane, string? del, string navn, int tall = 0, bool skille = false) =>
+        new($"/lager/{fane}{(del is null ? "" : $"?del={del}")}", navn, AktivFane == fane && _del == del, tall, skille);
+
+    private List<Menyvalg> Meny => Topp switch
+    {
+        "varer" =>
+        [
+            Valg("varer", null, "Alle varer", _varer.Count),
+            Valg("varer", "min", "Under minimum", UnderMinimum.Count),
+            Valg("varer", "rydd", "Må ryddes opp i", _varer.Count(c => Rydd(c) != "")),
+            Valg("varer", "ny", "Lagerfør ny vare", skille: true)
+        ],
+        "innkjop" =>
+        [
+            Valg("innkjop", null, "Bestillingsforslag", ForslagGrupper.Count),
+            Valg("innkjop", "bestillinger", "Bestillinger", AapneOgUtkast.Count),
+            Valg("ob", null, "Ordrebekreftelser", _bilagVenter + MedAvvik.Count + VenterPaOb.Count),
+            Valg("mottak", null, "Ta imot varer", TilMottak.Count),
+            Valg("ob", "pdf", "Les inn PDF selv", skille: true),
+            Valg("innkjop", "kjop", "Kjøpt selv av montører", KjopTilGodkjenning.Count)
+        ],
+        "behov" =>
+        [
+            Valg("behov", null, "Alle jobber", _behov.Count),
+            Valg("behov", "mangler", "Mangler varer", JobberSomMangler.Count),
+            Valg("behov", "reservert", "Reserverte varer", _reservasjoner.Count(r => r.Antall > 0))
+        ],
+        "lagre" =>
+        [
+            .. LagreIAvd.Select(l => new Menyvalg($"/lager/lagre?lager={l.Id}", l.Navn, AktivFane == "lagre" && _del is null && l.Id == ValgtLagerId, _pafyllTall.GetValueOrDefault(l.Id))),
+            Valg("lagre", "hyller", "Hyller", skille: true),
+            Valg("lagre", "flytt", "Flytt varer"),
+            Valg("telling", null, "Varetelling", _tellinger.Count(t => t.Status == VaretellingStatus.Pagar))
+        ],
+        "rapport" =>
+        [
+            Valg("rapport", null, "Lagerverdi"),
+            Valg("rapport", "stille", "Varer som står stille"),
+            Valg("rapport", "mest", "Mest brukt"),
+            Valg("bevegelser", null, "Historikk")
+        ],
+        _ => []
+    };
+
+    // Rødt tall øverst: noe må gjøres.
+    private int TopTall(string topp) => topp switch
+    {
+        "behov" => JobberSomMangler.Count,
+        "innkjop" => ForsinkedeOrdrer.Count + MedAvvik.Count + UbekreftedeOrdrer.Count + KjopTilGodkjenning.Count + _bilagVenter,
+        _ => 0
+    };
+
+    private void LukkAlt()
+    {
+        Lukk();
+        LukkVare();
+        _aktivTellingId = null;
+        _visTellingId = null;
+        _pafyllLagerId = null;
+        _overforTil = null;
+        _visNyttLager = false;
+        _melding = null;
+    }
+
+    // ---------- Avdelinger: hvert hovedlager, med bilene som hører til ----------
+    private int? _avd;
+    private Dictionary<int, int> _avdFor = [];
+    private List<Lager> Avdelinger => AktiveLagre.Where(l => l.Type == LagerType.Hovedlager).OrderBy(l => l.Id).ToList();
+    private bool HarAvdelinger => AktiveLagre.Count(l => l.Type == LagerType.Hovedlager) > 1;
+    private bool IAvd(int lagerId) => _avd is null || _avdFor.GetValueOrDefault(lagerId) == _avd;
+    private IEnumerable<Lager> LagreIAvd => AktiveLagre.Where(l => IAvd(l.Id));
+
+    private async Task SettAvdeling(ChangeEventArgs e)
+    {
+        _avd = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        _filterLager = null;
+        _filterHylle = "";
+        _fastListe = null;
+        await VisningPref.SettAsync("lager-avdeling", _avd?.ToString() ?? "");
+    }
+
+    private int FysiskIAvd(int vare) => _avd is null ? FysiskTotalt(vare) : LagreIAvd.Sum(l => Fysisk(vare, l.Id));
+    private int ReservertIAvd(int vare) => _avd is null ? IReservert(vare) : LagreIAvd.Sum(l => _reservertPaa.GetValueOrDefault((vare, l.Id)));
+    private int LedigIAvd(int vare) => FysiskIAvd(vare) - ReservertIAvd(vare);
+    private int PaVeiInn(int vare) => _avd is null ? Bestilt(vare) : ApneOrdrer.Where(o => IAvd(o.LagerId)).Sum(o => o.Linjer.Where(l => l.ComponentId == vare).Sum(l => l.Rest));
+    private VareLagerplass? Plass(int vare, int lager) => _plasser.GetValueOrDefault((vare, lager));
+
+    // Avdelingene har hvert sitt minimum når det er satt på minst én av dem.
+    private bool EgetMinimum(Component c) => HarAvdelinger && Avdelinger.Any(a => Plass(c.Id, a.Id)?.Minimum is not null);
+    private int? MinimumFor(Component c, int avd) => EgetMinimum(c) ? Plass(c.Id, avd)?.Minimum : avd == Avdelinger.FirstOrDefault()?.Id ? c.Minimumsbeholdning : null;
+    private int? MinimumVist(Component c) => _avd is { } a ? MinimumFor(c, a) : c.Minimumsbeholdning;
+    private bool ErUnder(Component c) => _avd is null && EgetMinimum(c)
+        ? Avdelinger.Any(a => MinimumFor(c, a.Id) is { } m && AktiveLagre.Where(l => _avdFor.GetValueOrDefault(l.Id) == a.Id).Sum(l => Antall(c.Id, l.Id)) <= m)
+        : MinimumVist(c) is { } min && LedigIAvd(c.Id) <= min;
+
+    private string Rydd(Component c) =>
+        LagreIAvd.Any(l => Antall(c.Id, l.Id) < 0) ? "Minus på lager"
+        : !LagreIAvd.Any(l => !string.IsNullOrWhiteSpace(Hylle(c.Id, l.Id))) ? "Mangler hylle"
+        : MinimumVist(c) is null ? "Mangler minimum" : "";
 
     private bool _klar;
     private bool _full;
@@ -211,8 +315,24 @@
     private List<Bruker> _montorer = [];
     private List<Prosjekt> _prosjekter = [];
 
+    // Menyen til venstre endrer bare det bak spørsmålstegnet i adressen, og da sier ikke Blazor fra selv.
+    private void AdresseEndret(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        if (new Uri(e.Location).AbsolutePath.TrimEnd('/') == (Fane is null ? "/lager" : $"/lager/{Fane}"))
+        {
+            _ = InvokeAsync(() =>
+            {
+                OnParametersSet();
+                StateHasChanged();
+            });
+        }
+    }
+
+    public void Dispose() => Nav.LocationChanged -= AdresseEndret;
+
     protected override async Task OnInitializedAsync()
     {
+        Nav.LocationChanged += AdresseEndret;
         if (!await Tilleggsmoduler.HarAsync(TilleggsModuler.Lager))
         {
             Nav.NavigateTo("/", replace: true);
@@ -234,6 +354,7 @@
         }
 
         _full = await VisningPref.HentAsync("lager-bredde", "normal") == "full";
+        _avd = int.TryParse(await VisningPref.HentAsync("lager-avdeling", ""), out var avd) ? avd : null;
         await LagerSvc.HovedlagerAsync();
         await PlukkSvc.SynkForbrukAsync();
         await ResSvc.SikreAlleAsync(_brukerNavn);
@@ -245,6 +366,12 @@
     private async Task LastAsync()
     {
         _lagre = await Db.Lagre.OrderBy(l => l.Type).ThenBy(l => l.Navn).ToListAsync();
+        _avdFor = LagerService.Avdelinger(_lagre);
+        if (!HarAvdelinger || !_avdFor.ContainsValue(_avd ?? 0))
+        {
+            _avd = null;
+        }
+        _bruk = await LagerSvc.BrukAsync();
         _varer = await Db.Components.Include(c => c.Type).Where(c => c.ILagerstyring && c.Aktiv).OrderBy(c => c.Navn).ToListAsync();
         _fastListe = null;
         _medBilde = await Db.KomponenterMedFilAsync("BildeData", _varer.Select(v => v.Id).ToList());
@@ -308,14 +435,14 @@
     private Dictionary<(int Vare, int Lager), int> _reservertPaa = [];
     private int Fysisk(int vare, int lager) => _beholdning.GetValueOrDefault((vare, lager));
     private int Antall(int vare, int lager) => Fysisk(vare, lager) - _reservertPaa.GetValueOrDefault((vare, lager));
-    private int FysiskTotalt(int vare) => _beholdning.Where(b => b.Key.Vare == vare).Sum(b => b.Value);
-    private int IReservert(int vare) => _reservertPaa.Where(r => r.Key.Vare == vare).Sum(r => r.Value);
+    private int FysiskTotalt(int vare) => _lagre.Sum(l => Fysisk(vare, l.Id));
+    private int IReservert(int vare) => _lagre.Sum(l => _reservertPaa.GetValueOrDefault((vare, l.Id)));
     private int Totalt(int vare) => FysiskTotalt(vare) - IReservert(vare);
     private static decimal Kost(Component c) => LagerService.KostFor(c);
-    private decimal Lagerverdi => _varer.Sum(c => FysiskTotalt(c.Id) * Kost(c));
-    private decimal VerdiReservert => _varer.Sum(c => IReservert(c.Id) * Kost(c));
+    private decimal Lagerverdi => _varer.Sum(c => FysiskIAvd(c.Id) * Kost(c));
+    private decimal VerdiReservert => _varer.Sum(c => ReservertIAvd(c.Id) * Kost(c));
     private decimal LagerverdiFor(int lager) => _varer.Sum(c => Antall(c.Id, lager) * Kost(c));
-    private List<Component> UnderMinimum => _varer.Where(c => c.Minimumsbeholdning is { } min && Totalt(c.Id) <= min).ToList();
+    private List<Component> UnderMinimum => _varer.Where(ErUnder).ToList();
     private string? Hylle(int vare, int lager) => _plasser.GetValueOrDefault((vare, lager))?.Hylle;
     private static string Kr(decimal v) => v.ToString("#,##0", Kultur) + " kr";
     private static string Kr2(decimal v) => v.ToString("#,##0.00", Kultur) + " kr";
@@ -355,46 +482,65 @@
     // Forsiden: fire store snarveier, «Trenger handling» med én knapp per
     // rad, og lagerverdien per lager/bil. Tom liste betyr at lageret er i orden.
     private RenderFragment Oversikt() => @<div class="lg-fane">
-        @* Hjem (lager-enkel-prototype.html, E): tre tall og en nummerert liste over det som trenger deg. *@
         @{
             var oppg = Gjoremal;
-            var paVei = ApneOrdrer.Count(o => o.Linjer.Any(l => l.Rest > 0));
+            var under = UnderMinimum.Count;
+            var paVei = ApneOrdrer.Count(o => IAvd(o.LagerId) && o.Linjer.Any(l => l.Rest > 0));
             var forsinket = ForsinkedeOrdrer.Count;
-            var mangler = JobberSomMangler.Count;
         }
         <div class="lg-sum3">
-            <a href="/lager/lagre"><small>Verdi på lager</small><b>@Kr(Lagerverdi)</b><span>@(AktiveLagre.Count() == 1 ? "1 lager" : $"hovedlager og {AktiveLagre.Count() - 1} biler/lagre")@(VerdiReservert > 0 ? $" · {Kr(VerdiReservert)} er reservert" : "")</span></a>
-            <a href="/lager/varer?min=1"><small>Under minimum</small><b class="@(UnderMinimum.Count > 0 ? "lg-rod" : "")">@UnderMinimum.Count @(UnderMinimum.Count == 1 ? "vare" : "varer")</b><span>@(UnderMinimum.Count > 0 ? "bør bestilles" : "alt er over minimum")</span></a>
-            <a href="/lager/innkjop"><small>På vei inn</small><b>@paVei @(paVei == 1 ? "bestilling" : "bestillinger")</b><span class="@(forsinket > 0 ? "lg-rod" : "")">@(forsinket > 0 ? $"{forsinket} er forsinket" : "ingen er forsinket")</span></a>
+            <a href="/lager/rapport"><small>Verdi på lager</small><b>@Kr(Lagerverdi)</b><span>@Kr(VerdiReservert) er reservert</span></a>
+            <a href="/lager/varer?del=min"><small>Under minimum</small><b class="@(under > 0 ? "lg-rod" : "")">@under @(under == 1 ? "vare" : "varer")</b><span>@(under == 0 ? "ingenting å bestille" : "bør bestilles")</span></a>
+            <a href="/lager/innkjop?del=bestillinger"><small>På vei inn</small><b>@paVei @(paVei == 1 ? "bestilling" : "bestillinger")</b><span class="@(forsinket > 0 ? "lg-rod" : "")">@(forsinket > 0 ? $"{forsinket} er forsinket" : "ingen er forsinket")</span></a>
         </div>
-        @if (oppg.Count == 0)
-        {
-            <div class="lg-statuslinje"><span class="lg-chip lg-chip-gronn">✓ Alt er i orden</span><span>Ingenting trenger deg akkurat nå.</span></div>
-        }
-        else
-        {
-            <div class="lg-statuslinje"><span class="lg-chip lg-chip-rod">@oppg.Count @(oppg.Count == 1 ? "ting" : "ting")</span><b>trenger deg.</b>@if (mangler > 0) { <span>@mangler @(mangler == 1 ? "jobb mangler" : "jobber mangler") varer.</span> }</div>
-            <ol class="lg-gjoremal">
-                @for (var i = 0; i < oppg.Count; i++)
+        <div class="lg-to">
+            <section class="lg-bx">
+                <div class="lg-bx-hd">Dette trenger deg @if (oppg.Count > 0) { <em class="lg-ant">@oppg.Count</em> }</div>
+                @if (oppg.Count == 0)
                 {
-                    var g = oppg[i];
-                    <li class="lg-klikkrad" @onclick="g.Klikk">
-                        <span class="lg-gj-nr">@(i + 1)</span>
-                        <span class="lg-gj-tekst"><b>@g.Tittel</b><small>@g.Tekst</small></span>
-                        <button type="button" class="lg-knapp @(g.Hoved ? "lg-knapp-p" : "")" @onclick="g.Klikk" @onclick:stopPropagation="true">@g.Knapp</button>
-                    </li>
+                    <p class="lg-alt-ok"><b>✓ Alt er i orden</b>Ingenting trenger deg akkurat nå.</p>
                 }
-            </ol>
-        }
+                else
+                {
+                    <ol class="lg-gjoremal lg-gjoremal-inni">
+                        @foreach (var x in oppg)
+                        {
+                            var g = x;
+                            <li class="lg-klikkrad" @onclick="g.Klikk">
+                                <span class="lg-gj-prikk lg-gj-prikk-@(g.Rod ? "rod" : "gul")"></span>
+                                <span class="lg-gj-tekst"><b>@g.Tittel</b><small>@g.Tekst</small></span>
+                                <button type="button" class="lg-knapp lg-knapp-s" @onclick="g.Klikk" @onclick:stopPropagation="true">@g.Knapp</button>
+                            </li>
+                        }
+                    </ol>
+                }
+            </section>
+            <section class="lg-bx">
+                <div class="lg-bx-hd">Sist endret<a class="lg-hoyre" href="/lager/bevegelser">Se alt</a></div>
+                @{ var siste = _sisteBevegelser.Where(b => IAvd(b.LagerId)).Take(8).ToList(); }
+                @if (siste.Count == 0)
+                {
+                    <p class="lg-tom">Ingen endringer ennå.</p>
+                }
+                @foreach (var x in siste)
+                {
+                    var bev = x;
+                    <button type="button" class="lg-sistrad" @onclick="@(() => ApneBevegelse(bev))">
+                        <span><b>@bev.Component?.Navn</b><small>@bev.Tidspunkt.ToString("dd.MM") · @BevegelseInfo(bev.Type).Navn · @bev.Lager?.Navn</small></span>
+                        <b class="@(bev.Antall > 0 ? "lg-gronn" : "")">@(bev.Antall > 0 ? "+" : "")@bev.Antall</b>
+                    </button>
+                }
+            </section>
+        </div>
     </div>;
 
     // Det som trenger handling, i den rekkefølgen det bør tas.
-    private sealed record Gjore(string Tittel, string Tekst, string Knapp, Func<Task> Klikk, bool Hoved = false);
+    private sealed record Gjore(string Tittel, string Tekst, string Knapp, Func<Task> Klikk, bool Rod = false);
 
     private static DateTime? Levering(Innkjopsordre o) => o.Linjer.Max(l => l.BekreftetLevering) ?? o.OnsketLevering;
-    private List<Innkjopsordre> ForsinkedeOrdrer => KlareForMottak.Where(o => o.Linjer.Any(l => l.Rest > 0) && Levering(o) is { } d && d.Date < DateTime.Today).ToList();
-    private List<Innkjopsordre> KommerIDag => KlareForMottak.Where(o => o.Linjer.Any(l => l.Rest > 0) && Levering(o) is { } d && d.Date == DateTime.Today).ToList();
-    private List<Innkjopsordre> UbekreftedeOrdrer => _ordrer.Where(o => o.Status == InnkjopStatus.Sendt && o.Sendt is { } s && s.Date <= DateTime.Today.AddDays(-3)
+    private List<Innkjopsordre> ForsinkedeOrdrer => KlareForMottak.Where(o => IAvd(o.LagerId) && o.Linjer.Any(l => l.Rest > 0) && Levering(o) is { } d && d.Date < DateTime.Today).ToList();
+    private List<Innkjopsordre> KommerIDag => KlareForMottak.Where(o => IAvd(o.LagerId) && o.Linjer.Any(l => l.Rest > 0) && Levering(o) is { } d && d.Date == DateTime.Today).ToList();
+    private List<Innkjopsordre> UbekreftedeOrdrer => _ordrer.Where(o => IAvd(o.LagerId) && o.Status == InnkjopStatus.Sendt && o.Sendt is { } s && s.Date <= DateTime.Today.AddDays(-3)
         && !(Levering(o) is { } d && d.Date < DateTime.Today)).ToList();
     private List<ReservasjonService.Behovskilde> JobberSomMangler => _behov.Where(b => b.Aktiv && ReservasjonerFor(b.Kilde).Any(r => r.Venter > 0)).ToList();
     private List<ReservasjonService.Behovskilde> IkkeSjekket => _behov.Where(b => b.Aktiv && b.Behov.Count > 0 && !ReservasjonerFor(b.Kilde).Any()).ToList();
@@ -433,13 +579,13 @@
                 var ordre = o;
                 var til = TilFor(o);
                 liste.Add(new($"Følg opp {o.Visningsnummer} fra {o.LeverandorNavn}", $"Skulle kommet {Levering(o):dd.MM}{(til == "Lager" ? "" : $" · {til} venter")}. Ta imot hvis den er kommet.",
-                    "Følg opp", Gaa(() => ApneOrdre(ordre.Id, "mottak"))));
+                    "Følg opp", Gaa(() => ApneOrdre(ordre.Id, "mottak")), true));
             }
 
             foreach (var o in MedAvvik)
             {
                 var ordre = o;
-                liste.Add(new($"Godkjenn avvik på {o.Visningsnummer}", $"Ordrebekreftelsen fra {o.LeverandorNavn} stemmer ikke med bestillingen", "Se avvik", Gaa(() => ApneOrdre(ordre.Id, "ob"))));
+                liste.Add(new($"Godkjenn avvik på {o.Visningsnummer}", $"Ordrebekreftelsen fra {o.LeverandorNavn} stemmer ikke med bestillingen", "Se avvik", Gaa(() => ApneOrdre(ordre.Id, "ob")), true));
             }
 
             foreach (var o in KommerIDag)
@@ -454,23 +600,36 @@
                 var mangler = Mangler(b);
                 liste.Add(new($"{b.Navn} er godkjent{(mangler > 0 ? $": {mangler} {(mangler == 1 ? "vare mangler" : "varer mangler")}" : "")}",
                     mangler > 0 ? "Velg om varene skal tas fra lageret eller bestilles" : "Alt er på lager og kan reserveres til jobben",
-                    "Se varene", Gaa(() => ApneKilde(kilde.Kilde.Nokkel)), true));
+                    "Se varene", Gaa(() => ApneKilde(kilde.Kilde.Nokkel))));
             }
 
             foreach (var b in Forsinkede)
             {
                 var kilde = b;
                 liste.Add(new($"{b.Navn} kan bli forsinket", b.Montasje is { } m ? $"Starter {m:dd.MM} · varer mangler eller kommer for sent" : "Varer mangler", "Se jobben",
-                    Gaa(() => ApneKilde(kilde.Kilde.Nokkel)), true));
+                    Gaa(() => ApneKilde(kilde.Kilde.Nokkel))));
             }
 
             if (KjopTilGodkjenning.Count is var kjop and > 0)
             {
                 liste.Add(new($"Godkjenn {kjop} {(kjop == 1 ? "kjøp" : "kjøp")} fra montører", $"{Kr(KjopTilGodkjenning.Sum(k => k.Antall * k.Pris))} · føres på jobben når du godkjenner", "Se kjøp",
-                    Gaa(() => Nav.NavigateTo("/lager/innkjop#kjopt-selv"))));
+                    Gaa(() => Nav.NavigateTo("/lager/innkjop?del=kjop"))));
             }
 
-            var maaBestilles = _forslag.Where(f => f.Minimum is not null).ToList();
+            if (_bilagVenter > 0)
+            {
+                liste.Add(new($"{_bilagVenter} {(_bilagVenter == 1 ? "ordrebekreftelse" : "ordrebekreftelser")} å se over", "Lest inn og klare til å bli bestillinger", "Se over",
+                    Gaa(() => Nav.NavigateTo("/lager/ob"))));
+            }
+
+            var iMinus = _varer.Where(c => LagreIAvd.Any(l => Antall(c.Id, l.Id) < 0)).ToList();
+            if (iMinus.Count > 0)
+            {
+                liste.Add(new($"{iMinus.Count} {(iMinus.Count == 1 ? "vare" : "varer")} står i minus", string.Join(", ", iMinus.Take(3).Select(c => c.Navn)), "Rydd opp",
+                    Gaa(() => Nav.NavigateTo("/lager/varer?del=rydd")), true));
+            }
+
+            var maaBestilles = ForslagVist.Where(f => f.Minimum is not null).DistinctBy(f => f.Vare.Id).ToList();
             if (maaBestilles.Count > 0)
             {
                 liste.Add(new($"{maaBestilles.Count} {(maaBestilles.Count == 1 ? "vare er" : "varer er")} under minimum",
@@ -478,15 +637,15 @@
                     Gaa(() => Nav.NavigateTo("/lager/innkjop"))));
             }
 
-            foreach (var bil in AktiveLagre.Where(l => l.Type == LagerType.Bil && _pafyllTall.GetValueOrDefault(l.Id) > 0))
+            foreach (var bil in LagreIAvd.Where(l => l.Type == LagerType.Bil && _pafyllTall.GetValueOrDefault(l.Id) > 0))
             {
                 var id = bil.Id;
                 var n = _pafyllTall[bil.Id];
                 liste.Add(new($"Fyll på {bil.Navn}", $"{n} {(n == 1 ? "vare" : "varer")} under fast beholdning", "Fyll på", async () =>
                 {
                     _valgtLager = id;
+                    Nav.NavigateTo($"/lager/lagre?lager={id}");
                     await ApnePafyll(id);
-                    Nav.NavigateTo("/lager/lagre");
                 }));
             }
 
@@ -531,14 +690,6 @@
         || (c.Produktkode?.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)
         || (c.Gtin?.Contains(_sok.Trim(), StringComparison.OrdinalIgnoreCase) ?? false));
 
-    // Steg-linjen øverst i Bestilling: fra forslag til varene kan tas imot.
-    private RenderFragment BestillingFlyt() => @<nav class="lg-flyt" aria-label="Bestilling">
-        <a class="@(AktivFane == "innkjop" ? "aktiv" : "")" href="/lager/innkjop"><small>1 · Forslag</small><b>@_forslag.Count</b><span>bør bestilles</span></a>
-        <a class="@(AktivFane == "ob" ? "aktiv" : "")" href="/lager/ob"><small>2 · Bestilt</small><b>@VenterPaOb.Count</b><span>venter på bekreftelse</span></a>
-        <a class="@(AktivFane == "ob" ? "aktiv" : "") @(MedAvvik.Count > 0 ? "lg-flyt-rod" : "")" href="/lager/ob"><small>3 · Avvik</small><b>@MedAvvik.Count</b><span>må godkjennes</span></a>
-        <a href="/lager/mottak"><small>4 · Klar til mottak</small><b>@KlareForMottak.Count</b><span>på vei inn</span></a>
-    </nav>;
-
     // ======================================================================
     // Varer og beholdning
     // ======================================================================
@@ -548,27 +699,22 @@
 
     // V5 (Prototype lager varer.html): status regnes ut fra på lager mot minimum.
     private static readonly (string Kode, string Navn)[] VareFiltre =
-        [("alle", "Alle varer"), ("har", "Har på lager"), ("r", "Må bestilles / tomt"), ("y", "Snart under min"), ("b", "Bestilt"), ("g", "OK")];
+        [("alle", "Alle varer"), ("har", "Har på lager"), ("y", "Snart under min"), ("b", "Bestilt"), ("g", "OK")];
 
     private bool IFilter(Component c, string filter) => filter == "alle" || (filter == "har" ? AntallVist(c) > 0 : LagerStatus(c).Kode == filter);
 
     private (string Tekst, string Farge, string Kode) LagerStatus(Component c)
     {
-        var totalt = Totalt(c.Id);
-        var bestilt = Bestilt(c.Id) > 0;
-        if (c.Minimumsbeholdning is { } min)
+        var totalt = LedigIAvd(c.Id);
+        var bestilt = PaVeiInn(c.Id) > 0;
+        if (ErUnder(c))
         {
-            if (totalt <= min)
-            {
-                return bestilt ? ("Bestilt", "bla", "b") : totalt <= 0 ? ("Tomt", "rod", "r") : ("Må bestilles", "rod", "r");
-            }
+            return bestilt ? ("Bestilt", "bla", "b") : totalt <= 0 ? ("Tomt", "rod", "r") : ("Må bestilles", "rod", "r");
+        }
 
-            if (totalt <= min * 1.5m)
-            {
-                return ("Snart under min", "gul", "y");
-            }
-
-            return ("OK", "gronn", "g");
+        if (MinimumVist(c) is { } min)
+        {
+            return totalt <= min * 1.5m ? ("Snart under min", "gul", "y") : ("OK", "gronn", "g");
         }
 
         if (totalt <= 0)
@@ -581,7 +727,6 @@
 
     private int AntallIFilter(string filter) => _varer.Count(c => IFilter(c, filter));
     private int? _valgtVareId;
-    private bool _visLeggTil;
     private string _leggTilSok = "";
     private List<Component> _leggTilTreff = [];
 
@@ -599,15 +744,21 @@
 
         _sisteUri = Nav.Uri;
 
-        if (_forrigeFane != AktivFane)
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(Nav.Uri).Query);
+        _del = query.TryGetValue("del", out var del) ? del.ToString() : query.ContainsKey("min") ? "min" : null;
+        if (AktivFane == "innkjop" && _del is null && query.ContainsKey("ordre"))
         {
-            _forrigeFane = AktivFane;
+            _del = "bestillinger";
+        }
+
+        if (_forrigeFane != $"{AktivFane}/{_del}")
+        {
+            _forrigeFane = $"{AktivFane}/{_del}";
             _apenOrdreId = null;
             _apenKilde = null;
             _bekreft = null;
         }
 
-        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(Nav.Uri).Query);
         if (query.TryGetValue("ordre", out var ordre) && int.TryParse(ordre, out var ordreId))
         {
             _apenOrdreId = ordreId;
@@ -622,11 +773,6 @@
             _apenKilde = kilde.ToString();
         }
 
-        if (query.TryGetValue("min", out var min) && min == "1")
-        {
-            _varefilter = "r";
-        }
-
         if (query.TryGetValue("vis", out var vis))
         {
             _histFane = vis == "bestillinger" ? "bestillinger" : vis == "mottak" ? "mottak" : vis == "tellinger" ? "tellinger" : "bev";
@@ -639,7 +785,18 @@
 
         if (query.TryGetValue("lager", out var lagerParam) && int.TryParse(lagerParam, out var lagerId))
         {
-            _filterLager = lagerId;
+            if (AktivFane == "lagre")
+            {
+                if (lagerId != ValgtLagerId)
+                {
+                    VelgLager(lagerId.ToString());
+                }
+                _valgtLager = lagerId;
+            }
+            else
+            {
+                _filterLager = lagerId;
+            }
         }
 
         if (query.TryGetValue("vare", out var v) && int.TryParse(v, out var vareId))
@@ -658,7 +815,7 @@
     private bool _synkende;
     private (string Valg, List<int> Varer)? _fastListe;
 
-    private string ListeValg => string.Join('\u001f', _sok, _varefilter, _filterLager, _filterType, _filterLeverandor, _filterHylle, _sortering, _synkende);
+    private string ListeValg => string.Join('\u001f', _sok, _del, _avd, _varefilter, _filterLager, _filterType, _filterLeverandor, _filterHylle, _sortering, _synkende);
 
     private List<Component> FiltrerteVarer
     {
@@ -678,7 +835,9 @@
                 "lev" => (a, b) => Tekst(a.Leverandor, b.Leverandor),
                 "hylle" => (a, b) => Tekst(HylleVist(a.Id), HylleVist(b.Id)),
                 "antall" => (a, b) => snu * AntallVist(a).CompareTo(AntallVist(b)),
-                "reservert" => (a, b) => snu * IReservert(a.Id).CompareTo(IReservert(b.Id)),
+                "reservert" => (a, b) => snu * ReservertVist(a).CompareTo(ReservertVist(b)),
+                "ledig" => (a, b) => snu * (AntallVist(a) - ReservertVist(a)).CompareTo(AntallVist(b) - ReservertVist(b)),
+                "inn" => (a, b) => snu * PaVeiInn(a.Id).CompareTo(PaVeiInn(b.Id)),
                 "status" => (a, b) => snu * "rybg".IndexOf(LagerStatus(a).Kode).CompareTo("rybg".IndexOf(LagerStatus(b).Kode)),
                 "verdi" => (a, b) => snu * (AntallVist(a) * Kost(a)).CompareTo(AntallVist(b) * Kost(b)),
                 _ => (a, b) => Tekst(a.Navn, b.Navn)
@@ -711,13 +870,13 @@
     }
 
     // Lagrene som har hyller. Bilene har ikke det.
-    private IEnumerable<Lager> HylleLagre => AktiveLagre.Where(l => l.Type != LagerType.Bil);
+    private IEnumerable<Lager> HylleLagre => LagreIAvd.Where(l => l.Type != LagerType.Bil);
     private bool BilValgt => _filterLager is { } id && _lagre.Any(l => l.Id == id && l.Type == LagerType.Bil);
 
     // Lageret hylla skrives rett inn på: det valgte, eller hovedlageret når det bare er ett.
     private int? HylleLager => _filterLager is { } id
         ? HylleLagre.FirstOrDefault(l => l.Id == id)?.Id
-        : AktiveLagre.Where(l => l.Type == LagerType.Hovedlager).ToList() is [var ett] ? ett.Id : null;
+        : LagreIAvd.Where(l => l.Type == LagerType.Hovedlager).ToList() is [var ett] ? ett.Id : null;
 
     private IEnumerable<string> HyllerVist(int vare) => (HylleLager is { } id ? HylleLagre.Where(l => l.Id == id) : BilValgt ? [] : HylleLagre)
         .Select(l => Hylle(vare, l.Id)).Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h!);
@@ -730,30 +889,22 @@
             || (c.Produktkode?.Contains(_sok, StringComparison.OrdinalIgnoreCase) ?? false)
             || (c.Leverandor?.Contains(_sok, StringComparison.OrdinalIgnoreCase) ?? false)
             || (c.Gtin?.Contains(_sok, StringComparison.OrdinalIgnoreCase) ?? false))
+        .Where(c => _del switch { "min" => ErUnder(c), "rydd" => Rydd(c) != "", _ => true })
         .Where(c => IFilter(c, _varefilter))
         .Where(c => _filterType == "" || (c.Type?.Navn ?? "") == _filterType)
         .Where(c => _filterLeverandor == "" || (c.Leverandor ?? "").Trim() == _filterLeverandor)
         .Where(c => _filterHylle == "" || (_filterHylle == UtenHylle ? !HyllerVist(c.Id).Any() : HyllerVist(c.Id).Contains(_filterHylle)))
         // På en bil vises det som ligger der. På et lager med hyller vises alle varene, så tomme også kan få plass.
-        .Where(c => !BilValgt || Antall(c.Id, _filterLager!.Value) != 0);
+        .Where(c => !BilValgt || Fysisk(c.Id, _filterLager!.Value) != 0);
 
-    private int AntallVist(Component c) => _filterLager is { } l ? Antall(c.Id, l) : Totalt(c.Id);
+    private int AntallVist(Component c) => _filterLager is { } l ? Fysisk(c.Id, l) : FysiskIAvd(c.Id);
+    private int ReservertVist(Component c) => _filterLager is { } l ? _reservertPaa.GetValueOrDefault((c.Id, l)) : ReservertIAvd(c.Id);
 
     private Component? ValgtVare => _varer.FirstOrDefault(c => c.Id == _valgtVareId);
 
-    private RenderFragment Varer() => @<div class="lg-fane">
-        <div class="lg-fane-topp">
-            <span><h2>Varer</h2><p>Trykk på en vare for å fylle på, ta ut eller rette antallet. @(BilValgt || !_redigerHyller ? "" : HylleLager is { } hid ? $"Skriv hylla rett i listen, den gjelder {LagerNavn(hid)}." : "Trykk på hylla for å sette plass på hvert lager.")</p></span>
-            <button type="button" class="lg-knapp" @onclick="@(() => _visLagerliste = true)" disabled="@(_varer.Count == 0)"><Icon Name="file-text" />Lagerliste</button>
-            @if (!BilValgt)
-            {
-                <button type="button" class="lg-knapp @(_redigerHyller ? "lg-knapp-p" : "")" aria-pressed="@(_redigerHyller ? "true" : "false")" disabled="@(_varer.Count == 0)" @onclick="@(() => { _redigerHyller = !_redigerHyller; _hyllerApen = null; })"><Icon Name="@(_redigerHyller ? "check" : "edit")" />@(_redigerHyller ? "Ferdig" : "Rediger hyller")</button>
-            }
-            <button type="button" class="lg-knapp" @onclick="@(() => { _visLeggTil = !_visLeggTil; _leggTilSok = ""; _leggTilTreff = []; })"><Icon Name="plus" />Lagerfør vare</button>
-        </div>
-
-        @if (_visLeggTil)
-        {
+    // Søk i vareregisteret og ta varen inn i lageret.
+    private RenderFragment LagerforNy() => @<div class="lg-fane">
+        <div class="lg-fane-topp"><span><h2>Lagerfør ny vare</h2></span></div>
             <div class="lg-boks lg-leggtil">
                 <label class="lg-felt lg-felt-bred">Søk i vareregisteret
                     <input @bind="_leggTilSok" @bind:event="oninput" @bind:after="SokLeggTil" placeholder="Navn, varenummer, leverandør eller EAN …" />
@@ -771,7 +922,22 @@
                     <p class="lg-tom">Ingen varer som ikke allerede er lagerført.</p>
                 }
             </div>
+        @if (ValgtVare is { } vare)
+        {
+            @Varekort(vare)
         }
+    </div>;
+
+    private RenderFragment Varer() => @<div class="lg-fane">
+        <div class="lg-fane-topp">
+            <span><h2>@(_del switch { "min" => "Under minimum", "rydd" => "Må ryddes opp i", _ => "Alle varer" })</h2></span>
+            <button type="button" class="lg-knapp" @onclick="@(() => _visLagerliste = true)" disabled="@(_varer.Count == 0)"><Icon Name="file-text" />Lagerliste</button>
+            @if (!BilValgt)
+            {
+                <button type="button" class="lg-knapp @(_redigerHyller ? "lg-knapp-p" : "")" aria-pressed="@(_redigerHyller ? "true" : "false")" disabled="@(_varer.Count == 0)" @onclick="@(() => { _redigerHyller = !_redigerHyller; _hyllerApen = null; })"><Icon Name="@(_redigerHyller ? "check" : "edit")" />@(_redigerHyller ? "Ferdig" : "Rediger hyller")</button>
+            }
+            <a class="lg-knapp" href="/lager/varer?del=ny" @onclick="LukkAlt"><Icon Name="plus" />Lagerfør vare</a>
+        </div>
 
         @{
             var vises = FiltrerteVarer;
@@ -824,7 +990,7 @@
             <label class="lg-filtre-lager">Lager
                 <select class="lg-velg" @bind="_filterLager" @bind:after="@(() => { if (BilValgt) _filterHylle = ""; })">
                     <option value="">Alle lagre</option>
-                    @foreach (var l in AktiveLagre)
+                    @foreach (var l in LagreIAvd)
                     {
                         <option value="@l.Id">@l.Navn</option>
                     }
@@ -881,12 +1047,12 @@
                     <table class="lg-tabell lg-varetabell">
                         <thead>
                             <tr><th class="lg-velgkol"><input type="checkbox" title="Velg alle varene i listen" aria-label="Velg alle varene i listen"
-                                       checked="@(vises.Count > 0 && vises.All(v => _etikettValgt.Contains(v.Id)))" @onchange="VelgAlleForEtikett" /></th>@Kolonne("navn", "Vare")@Kolonne("type", "Komponenttype", "lg-kol-type")@Kolonne("lev", "Leverandør", "lg-kol-lev")@Kolonne("hylle", "Hylle")@Kolonne("antall", "På lager", "n")@Kolonne("reservert", "Reservert", "n", "Flyttet til ordre som ikke er fakturert")@Kolonne("status", "Status")@Kolonne("verdi", "Verdi", "n")</tr>
+                                       checked="@(vises.Count > 0 && vises.All(v => _etikettValgt.Contains(v.Id)))" @onchange="VelgAlleForEtikett" /></th>@Kolonne("navn", "Vare")@Kolonne("type", "Komponenttype", "lg-kol-type")@Kolonne("lev", "Leverandør", "lg-kol-lev")@Kolonne("hylle", "Hylle")@Kolonne("antall", "På lager", "n")@Kolonne("reservert", "Reservert", "n", "Holdt av til jobber som ikke er fakturert")@Kolonne("ledig", "Ledig", "n")@Kolonne("inn", "På vei inn", "n")@Kolonne("status", "Status")@Kolonne("verdi", "Verdi", "n")</tr>
                         </thead>
                         <tbody>
                             @if (vises.Count == 0)
                             {
-                                <tr><td colspan="9" class="lg-svak">Ingen varer passer med valgene.</td></tr>
+                                <tr><td colspan="11" class="lg-svak">@(_del == "min" ? "Ingen varer er under minimum." : _del == "rydd" ? "Alt er i orden." : "Ingen varer passer med valgene.")</td></tr>
                             }
                             @foreach (var c in vises)
                             {
@@ -896,7 +1062,7 @@
                                 <tr @key="vareId" class="lg-klikkrad @(c.Id == _valgtVareId ? "valgt" : "")" @onclick="@(() => VelgVare(vareId))">
                                     <td class="lg-velgkol" @onclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Velg {c.Navn}")" checked="@_etikettValgt.Contains(vareId)"
                                                @onchange="@(() => { if (!_etikettValgt.Remove(vareId)) _etikettValgt.Add(vareId); })" /></td>
-                                    <td><div class="lg-vare">@VareBilde(c.Id)<span><b>@c.Navn</b><small>@c.Produktkode@if (!string.IsNullOrWhiteSpace(c.Leverandor)) {<span class="lg-lev-liten"> · @c.Leverandor</span>}</small></span></div></td>
+                                    <td><div class="lg-vare">@VareBilde(c.Id)<span><b>@c.Navn</b><small>@c.Produktkode@if (!string.IsNullOrWhiteSpace(c.Leverandor)) {<span class="lg-lev-liten">@(string.IsNullOrWhiteSpace(c.Produktkode) ? "" : " · ")@c.Leverandor</span>}</small></span></div></td>
                                     <td class="lg-kol-type">@(c.Type?.Navn ?? "–")</td>
                                     <td class="lg-kol-lev">@(string.IsNullOrWhiteSpace(c.Leverandor) ? "–" : c.Leverandor)</td>
                                     <td class="lg-hyllecelle" @onclick:stopPropagation="_redigerHyller">
@@ -930,8 +1096,10 @@
                                         }
                                     </td>
                                     <td class="n"><b class="@(status.Kode == "r" ? "lg-rod" : "")">@antall</b> <span class="lg-svak">@(c.Enhet ?? "stk")</span></td>
-                                    <td class="n">@if (IReservert(c.Id) is var rs && rs > 0) { <b class="lg-lilla">@rs</b> } else { <span class="lg-svak">–</span> }</td>
-                                    <td><span class="lg-chip lg-chip-@status.Farge">@status.Tekst</span></td>
+                                    <td class="n">@if (ReservertVist(c) is var rs && rs > 0) { <b class="lg-lilla">@rs</b> } else { <span class="lg-svak">–</span> }</td>
+                                    <td class="n"><b class="@(antall - rs < 0 ? "lg-rod" : "")">@(antall - rs)</b></td>
+                                    <td class="n">@if (PaVeiInn(c.Id) is var inn && inn > 0) { <b class="lg-bla">@inn</b> } else { <span class="lg-svak">–</span> }</td>
+                                    <td>@if (_del == "rydd") { <span class="lg-chip lg-chip-gul">@Rydd(c)</span> } else { <span class="lg-chip lg-chip-@status.Farge">@status.Tekst</span> }</td>
                                     <td class="n">@Kr(antall * Kost(c))</td>
                                 </tr>
                             }
@@ -951,7 +1119,7 @@
         @if (_visLagerliste)
         {
             <LagerlisteDialog Lagre="@AktiveLagre.ToList()" ValgtLager="_filterLager" OnLukk="@(() => _visLagerliste = false)"
-                              Utvalg="@((!string.IsNullOrWhiteSpace(_sok) || HarListefilter) && vises.Count is > 0 and <= 1000 ? vises.Select(v => v.Id).ToList() : null)" />
+                              Utvalg="@((!string.IsNullOrWhiteSpace(_sok) || HarListefilter || _del is not null) && vises.Count is > 0 and <= 1000 ? vises.Select(v => v.Id).ToList() : null)" />
         }
 
         @if (_visEtikett)
@@ -1125,7 +1293,7 @@
     {
         _valgtVareId = id;
         _handling = null;
-        _visMer = false;
+        _vkFane = "";
         _melding = null;
     }
 
@@ -1153,11 +1321,11 @@
     {
         _valgtVareId = null;
         _handling = null;
-        _visMer = false;
+        _vkFane = "";
     }
 
     // ---------- Varevinduet: antall på alle lagre, lagres med en gang ----------
-    private bool _visMer;
+    private string _vkFane = "";
     private bool _lagrerAntall;
     private int _feltNokkel;
 
@@ -1239,7 +1407,7 @@
     private void StartHandling(string handling, Component c)
     {
         _handling = _handling == handling ? null : handling;
-        _hLager = AktiveLagre.FirstOrDefault(l => l.Type == LagerType.Hovedlager)?.Id ?? AktiveLagre.First().Id;
+        _hLager = LagreIAvd.FirstOrDefault(l => l.Type == LagerType.Hovedlager)?.Id ?? AktiveLagre.First().Id;
         _hTilLager = AktiveLagre.FirstOrDefault(l => l.Id != _hLager)?.Id ?? _hLager;
         _hAntall = 1;
         _hKost = handling == "inn" ? c.PrisNetto : null;
@@ -1278,14 +1446,19 @@
         await LastAsync();
     }
 
-    private async Task LagreMinimum(Component c)
+    private async Task LagreMinimum(Component c, int lagerId, string? verdi, bool fyllOpp)
     {
-        if (c.Minimumsbeholdning < 0)
+        int? tall = int.TryParse(verdi, out var n) && n > 0 ? n : null;
+        await _hylleLaas.WaitAsync();
+        try
         {
-            c.Minimumsbeholdning = 0;
+            await LagerSvc.SettMinimumAsync(c.Id, lagerId, fyllOpp ? MinimumFor(c, lagerId) : tall, fyllOpp ? tall : Plass(c.Id, lagerId)?.Maksimum);
+            await LastAsync();
         }
-
-        await Db.SaveChangesAsync();
+        finally
+        {
+            _hylleLaas.Release();
+        }
     }
 
     private async Task LagreHylle(int vare, int lager, string? hylle)
@@ -1313,7 +1486,7 @@
     <div class="lg-vindu lg-varevindu" @ref="_vareVindu" tabindex="-1" role="dialog" aria-modal="true" aria-label="@c.Navn" @onclick:stopPropagation="true">
         <div class="lg-varekort-topp">
             @VareBilde(c.Id, true)
-            <span><b>@c.Navn</b><small>@c.Produktkode@(string.IsNullOrWhiteSpace(c.Leverandor) ? "" : $" · {c.Leverandor}")@(string.IsNullOrWhiteSpace(c.Gtin) ? "" : $" · EAN {c.Gtin}")</small></span>
+            <span><b>@c.Navn</b><span class="lg-chip lg-chip-@LagerStatus(c).Farge">@LagerStatus(c).Tekst</span><small>@string.Join(" · ", new[] { c.Produktkode, c.Leverandor, string.IsNullOrWhiteSpace(c.Gtin) ? null : $"EAN {c.Gtin}" }.Where(t => !string.IsNullOrWhiteSpace(t)))</small></span>
             <button type="button" class="lg-lukk" title="Lukk" aria-label="Lukk" @onclick="LukkVare"><Icon Name="x" /></button>
         </div>
 
@@ -1325,13 +1498,107 @@
                 }</p>
         }
 
+        @{
+            var jobber = _reservasjoner.Where(r => r.ComponentId == c.Id && (r.Antall > 0 || r.Venter > 0)).ToList();
+            var paVei = AapneOgUtkast.SelectMany(o => o.Linjer.Where(l => l.ComponentId == c.Id && l.Rest > 0).Select(l => (Ordre: o, Linje: l))).ToList();
+        }
+        <nav class="lg-vkfaner" aria-label="Varekort">
+            @foreach (var (nokkel, navn) in new[] { ("", "Oversikt"), ("lagre", "Lagre og hyller"), ("jobber", $"Jobber ({jobber.Count})"), ("inn", $"På vei inn ({paVei.Count})"), ("hist", "Historikk") })
+            {
+                <button type="button" class="@(_vkFane == nokkel ? "pa" : "")" aria-pressed="@(_vkFane == nokkel ? "true" : "false")" @onclick="@(() => { _vkFane = nokkel; _handling = null; })">@navn</button>
+            }
+        </nav>
+
+        @switch (_vkFane)
+        {
+            case "lagre":
+                <div class="lg-tabellwrap">
+                    <table class="lg-tabell lg-tabell-smal">
+                        <thead><tr><th>Lager</th><th class="n">På lager</th><th>Hylle</th><th class="n">Minimum</th><th class="n">Fyll opp til</th></tr></thead>
+                        <tbody>
+                            @foreach (var l in LagreIAvd)
+                            {
+                                var lagerId = l.Id;
+                                <tr @key="lagerId">
+                                    <td>@l.Navn</td>
+                                    <td class="n"><b>@Fysisk(c.Id, lagerId)</b></td>
+                                    <td>@if (l.Type != LagerType.Bil)
+                                        {
+                                            <input class="lg-hylle" value="@Hylle(c.Id, lagerId)" placeholder="–" @onchange="@(e => LagreHylle(c.Id, lagerId, e.Value?.ToString()))" aria-label="Hylle på @l.Navn" />
+                                        }</td>
+                                    @if (l.Type == LagerType.Hovedlager)
+                                    {
+                                        <td class="n"><input class="lg-hylle lg-standard" type="number" min="0" value="@MinimumFor(c, lagerId)" placeholder="–" @onchange="@(e => LagreMinimum(c, lagerId, e.Value?.ToString(), false))" aria-label="Minimum på @l.Navn" /></td>
+                                        <td class="n"><input class="lg-hylle lg-standard" type="number" min="0" value="@Plass(c.Id, lagerId)?.Maksimum" placeholder="@(MinimumFor(c, lagerId) is { } m ? $"{Math.Max(m * 2, m + 1)}" : "–")" @onchange="@(e => LagreMinimum(c, lagerId, e.Value?.ToString(), true))" aria-label="Fyll opp til på @l.Navn" /></td>
+                                    }
+                                    else
+                                    {
+                                        <td class="n"><input class="lg-hylle lg-standard" type="number" min="0" value="@Plass(c.Id, lagerId)?.Minimum" placeholder="–" @onchange="@(e => LagreStandard(c.Id, lagerId, e.Value?.ToString()))" aria-label="Fast beholdning på @l.Navn" /></td>
+                                        <td class="n lg-svak">–</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <button type="button" class="lg-lenkeknapp" @onclick="@(() => Avlagerfor(c))">Ta varen ut av lagerstyring</button>
+                break;
+            case "jobber":
+                @if (jobber.Count == 0)
+                {
+                    <p class="lg-tom">Ingen jobber trenger denne varen nå.</p>
+                }
+                <div class="lg-antall-liste">
+                    @foreach (var x in jobber)
+                    {
+                        var r = x;
+                        <button type="button" class="lg-lagerrad lg-klikk lg-radknapp" @onclick="@(() => ApneKilde(r.ProsjektId is { } p ? $"p{p}" : $"a{r.ArbeidsordreId}"))">
+                            <span class="lg-lagerrad-tekst"><b>@ReservertNavn(r)</b><small>@ReservertUnder(r)</small></span>
+                            @if (r.Antall > 0)
+                            {
+                                <span class="lg-chip lg-chip-lilla">@r.Antall reservert</span>
+                            }
+                            @if (r.Venter > 0)
+                            {
+                                <span class="lg-chip lg-chip-gul">@r.Venter mangler</span>
+                            }
+                        </button>
+                    }
+                </div>
+                break;
+            case "inn":
+                @if (paVei.Count == 0)
+                {
+                    <p class="lg-tom">Ingen bestillinger på denne varen.</p>
+                }
+                <div class="lg-antall-liste">
+                    @foreach (var (ordre, linje) in paVei)
+                    {
+                        var ordreId = ordre.Id;
+                    <button type="button" class="lg-lagerrad lg-klikk lg-radknapp" @onclick="@(() => ApneOrdre(ordreId, "innkjop"))">
+                        <span class="lg-lagerrad-tekst"><b>@ordre.Visningsnummer · @linje.Rest stk</b><small>@ordre.LeverandorNavn@((linje.BekreftetLevering ?? ordre.OnsketLevering) is { } d ? $" · levering {d:dd.MM}" : "")</small></span>
+                        @StatusChip(ordre.Status)
+                    </button>
+                    }
+                </div>
+                break;
+            case "hist":
+                @BevegelseTabell(_sisteBevegelser.Where(b => b.ComponentId == c.Id && IAvd(b.LagerId)).Take(25), visVare: false)
+                break;
+            default:
+                <div class="lg-beh lg-beh4">
+                    <div><b>@FysiskIAvd(c.Id)</b><span>På lager</span></div>
+                    <div><b class="@(ReservertIAvd(c.Id) > 0 ? "lg-lilla" : "")">@ReservertIAvd(c.Id)</b><span>Reservert</span></div>
+                    <div><b class="@(LedigIAvd(c.Id) <= 0 ? "lg-rod" : "lg-gronn")">@LedigIAvd(c.Id)</b><span>Ledig</span></div>
+                    <div><b class="@(PaVeiInn(c.Id) > 0 ? "lg-bla" : "")">@PaVeiInn(c.Id)</b><span>På vei inn</span></div>
+                </div>
         <div class="lg-antall-liste">
-            @foreach (var l in AktiveLagre)
+            @foreach (var l in LagreIAvd)
             {
                 var lagerId = l.Id;
                 var naa = AntallNaa(c.Id, lagerId);
                 <div class="lg-antall-rad" @key="@((c.Id, lagerId))">
-                    <span><b>@l.Navn</b><small>@(Hylle(c.Id, lagerId) is { } hylle ? $"Hylle {hylle}" : l.Type == LagerType.Hovedlager ? "Ingen hylle" : TypeNavn(l.Type))</small></span>
+                    <span><b>@l.Navn</b><small>@(Hylle(c.Id, lagerId) is { } hylle ? $"Hylle {hylle}" : l.Type == LagerType.Hovedlager ? "Ingen hylle" : TypeNavn(l.Type))@(_reservertPaa.GetValueOrDefault((c.Id, lagerId)) is var rp && rp > 0 ? $" · {rp} reservert i tillegg" : "")</small></span>
                     <span class="lg-antall">
                         <button type="button" aria-label="Ta ut én fra @l.Navn" disabled="@(naa <= 0)" @onclick="@(() => EndreAntall(c.Id, lagerId, -1))">−</button>
                         <input @key="_feltNokkel" type="number" inputmode="numeric" min="0" value="@naa" class="@(naa < 0 ? "lg-rod" : "")" aria-label="Antall på @l.Navn"
@@ -1341,32 +1608,14 @@
                 </div>
             }
         </div>
-        @if (_reservasjoner.Where(r => r.ComponentId == c.Id && r.Antall > 0).ToList() is { Count: > 0 } reservertTil)
-        {
-            <div class="lg-antall-liste">
-                @foreach (var x in reservertTil)
-                {
-                    var r = x;
-                    <button type="button" class="lg-lagerrad lg-klikk lg-radknapp" @onclick="@(() => Nav.NavigateTo(ReservertLenke(r)))">
-                        <span class="lg-lagerrad-tekst"><b>@ReservertNavn(r)</b><small>@ReservertUnder(r)</small></span>
-                        <span class="lg-chip lg-chip-lilla">@r.Antall reservert</span>
-                    </button>
-                }
-            </div>
+                <dl class="lg-fakta">
+                    <div><dt>Minimum</dt><dd>@(MinimumVist(c)?.ToString() ?? "–")</dd></div>
+                    <div><dt>Hylle</dt><dd>@(HyllerVist(c.Id).Distinct().ToList() is { Count: > 0 } h ? string.Join(", ", h) : "–")</dd></div>
+                    <div><dt>Netto</dt><dd>@Kr2(Kost(c))</dd></div>
+                    <div><dt>Lagerverdi</dt><dd>@Kr(FysiskIAvd(c.Id) * Kost(c))</dd></div>
+                </dl>
+                break;
         }
-        <div class="lg-antall-sum">
-            <span>Totalt på lager<small role="status">@(_lagrerAntall ? "Lagrer …" : "Lagres med en gang")</small></span>
-            <b>@(Totalt(c.Id) + AktiveLagre.Sum(l => AntallNaa(c.Id, l.Id) - Antall(c.Id, l.Id))) @(c.Enhet ?? "stk")</b>
-        </div>
-
-        <div class="lg-handlinger lg-handlinger-store">
-            @if (AktiveLagre.Count() > 1)
-            {
-                <button type="button" disabled="@_lagrerAntall" class="lg-knapp lg-knapp-s @(_handling == "flytt" ? "aktiv" : "")" @onclick="@(() => StartHandling("flytt", c))"><Icon Name="arrow-right" />Flytt</button>
-            }
-            <button type="button" disabled="@_lagrerAntall" class="lg-knapp lg-knapp-s" title="Legg varen i en bestilling til leverandøren" @onclick="@(() => BestillVare(c))"><Icon Name="receipt" />Bestill</button>
-            <button type="button" class="lg-knapp lg-knapp-s @(_visMer ? "aktiv" : "")" aria-expanded="@_visMer" @onclick="@(() => _visMer = !_visMer)">@(_visMer ? "Vis mindre" : "Mer om varen")</button>
-        </div>
 
         @if (_handling is not null)
         {
@@ -1403,81 +1652,15 @@
             </div>
         }
 
-        @if (_visMer)
-        {
-            <div class="lg-handlinger">
-                <button type="button" class="lg-knapp lg-knapp-s @(_handling == "inn" ? "aktiv" : "")" @onclick="@(() => StartHandling("inn", c))"><Icon Name="plus" />Ta inn med innpris</button>
-                <button type="button" class="lg-knapp lg-knapp-s @(_handling == "ut" ? "aktiv" : "")" @onclick="@(() => StartHandling("ut", c))"><Icon Name="minus" />Ta ut med notat</button>
-            </div>
-        <div class="lg-beh">
-            <div><b>@Totalt(c.Id)</b><span>På lager</span></div>
-            <div><b class="@(Reservert(c.Id) > 0 ? "lg-lilla" : "")">@Reservert(c.Id)</b><span>Reservert</span></div>
-            <div><b class="@(Ledig(c.Id) <= 0 ? "lg-rod" : "lg-gronn")">@Ledig(c.Id)</b><span>Ledig (hovedlager)</span></div>
-            <div><b class="@(Bestilt(c.Id) > 0 ? "lg-bla" : "")">@Bestilt(c.Id)</b><span>Bestilt</span></div>
-            <div><b>@Kr(Kost(c))</b><span>Snittkost</span></div>
-            <div><b>@Kr(FysiskTotalt(c.Id) * Kost(c))</b><span>Lagerverdi</span></div>
+        <div class="lg-handlinger lg-handlinger-store lg-vkfot">
+            <button type="button" disabled="@_lagrerAntall" class="lg-knapp @(_handling == "inn" ? "aktiv" : "")" @onclick="@(() => StartHandling("inn", c))"><Icon Name="plus" />Fyll på</button>
+            <button type="button" disabled="@_lagrerAntall" class="lg-knapp @(_handling == "ut" ? "aktiv" : "")" @onclick="@(() => StartHandling("ut", c))"><Icon Name="minus" />Ta ut</button>
+            @if (AktiveLagre.Count() > 1)
+            {
+                <button type="button" disabled="@_lagrerAntall" class="lg-knapp @(_handling == "flytt" ? "aktiv" : "")" @onclick="@(() => StartHandling("flytt", c))"><Icon Name="arrow-right" />Flytt</button>
+            }
+            <button type="button" disabled="@_lagrerAntall" class="lg-knapp lg-knapp-p" @onclick="@(() => BestillVare(c))"><Icon Name="receipt" />Legg i bestilling</button>
         </div>
-
-            var vareReservasjoner = _reservasjoner.Where(r => r.ComponentId == c.Id && r.Venter > 0).ToList();
-        if (vareReservasjoner.Count > 0)
-        {
-            <div class="lg-bestillinger">
-                @foreach (var x in vareReservasjoner)
-                {
-                    var r = x;
-                    var nokkel = r.ProsjektId is { } p ? $"p{p}" : $"a{r.ArbeidsordreId}";
-                    <button type="button" class="lg-lagerrad lg-klikk lg-radknapp" @onclick="@(() => ApneKilde(nokkel))">
-                        <span class="lg-lagerrad-tekst"><b>@KildeNavn(r)</b><small>@(r.Antall > 0 ? $"{r.Antall} reservert" : "")@(r.Antall > 0 && r.Venter > 0 ? " · " : "")@(r.Venter > 0 ? $"{r.Venter} venter på innkjøp" : "")</small></span>
-                        <span class="lg-chip @(r.Venter > 0 ? "lg-chip-gul" : "lg-chip-lilla")">@(r.Venter > 0 ? "Venter" : "Reservert")</span>
-                    </button>
-                }
-            </div>
-        }
-
-            var aapneLinjer = ApneOrdrer.Concat(_ordrer.Where(o => o.Status == InnkjopStatus.Utkast))
-                .SelectMany(o => o.Linjer.Where(l => l.ComponentId == c.Id && l.Rest > 0).Select(l => (Ordre: o, Linje: l))).ToList();
-        if (aapneLinjer.Count > 0)
-        {
-            <div class="lg-bestillinger">
-                @foreach (var (ordre, linje) in aapneLinjer)
-                {
-                    var ordreId = ordre.Id;
-                    <button type="button" class="lg-lagerrad lg-klikk lg-radknapp" @onclick="@(() => ApneOrdre(ordreId, "innkjop"))">
-                        <span class="lg-lagerrad-tekst"><b>@ordre.Visningsnummer · @linje.Rest stk</b><small>@ordre.LeverandorNavn@((linje.BekreftetLevering ?? ordre.OnsketLevering) is { } d ? $" · levering {d:dd.MM}" : "")</small></span>
-                        @StatusChip(ordre.Status)
-                    </button>
-                }
-            </div>
-        }
-
-        <div class="lg-boks-topp lg-boks-topp-smal"><h3>Hylle og standard</h3></div>
-        <table class="lg-tabell lg-tabell-smal">
-            <thead><tr><th>Lager</th><th>Hylle</th><th class="n" title="Standardbeholdning (påfyll foreslås under dette)">Standard</th></tr></thead>
-            <tbody>
-                @foreach (var l in AktiveLagre)
-                {
-                    var lagerId = l.Id;
-                    <tr>
-                        <td>@l.Navn</td>
-                        <td><input class="lg-hylle" value="@Hylle(c.Id, lagerId)" placeholder="–" @onchange="@(e => LagreHylle(c.Id, lagerId, e.Value?.ToString()))" aria-label="Hylle på @l.Navn" /></td>
-                        <td class="n">@if (l.Type != LagerType.Hovedlager)
-                            {
-                                <input class="lg-hylle lg-standard" type="number" min="0" value="@_plasser.GetValueOrDefault((c.Id, lagerId))?.Minimum" placeholder="–" @onchange="@(e => LagreStandard(c.Id, lagerId, e.Value?.ToString()))" aria-label="Standardbeholdning på @l.Navn" />
-                            }</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-
-        <label class="lg-felt lg-felt-smal">Minimumsbeholdning
-            <input type="number" min="0" @bind="c.Minimumsbeholdning" @bind:after="@(() => LagreMinimum(c))" placeholder="Ingen" />
-        </label>
-
-        <div class="lg-boks-topp lg-boks-topp-smal"><h3>Historikk</h3></div>
-        @BevegelseTabell(_sisteBevegelser.Where(b => b.ComponentId == c.Id).Take(15), visVare: false)
-
-        <button type="button" class="lg-lenkeknapp" @onclick="@(() => Avlagerfor(c))">Ta varen ut av lagerstyring</button>
-        }
     </div>
     </div>;
 
@@ -1488,6 +1671,7 @@
     private string _nyttNavn = "";
     private LagerType _nyType = LagerType.Bil;
     private int? _nyAnsvarlig;
+    private int? _nyAvdeling;
     private int? _nyttProsjekt;
 
     private async Task OpprettLager()
@@ -1503,7 +1687,7 @@
             };
         }
 
-        Db.Lagre.Add(new Lager { Navn = navn, Type = _nyType, AnsvarligBrukerId = _nyType == LagerType.Bil ? _nyAnsvarlig : null, ProsjektId = _nyType == LagerType.Prosjektlager ? _nyttProsjekt : null });
+        Db.Lagre.Add(new Lager { Navn = navn, Type = _nyType, AnsvarligBrukerId = _nyType == LagerType.Bil ? _nyAnsvarlig : null, ProsjektId = _nyType == LagerType.Prosjektlager ? _nyttProsjekt : null, AvdelingId = HarAvdelinger && _nyType != LagerType.Hovedlager ? _nyAvdeling : null });
         await Db.SaveChangesAsync();
         _visNyttLager = false;
         _nyttNavn = "";
@@ -1544,6 +1728,17 @@
         await Db.SaveChangesAsync();
     }
 
+    private async Task FlyttTilAvdeling(Lager l, string? verdi)
+    {
+        if (int.TryParse(verdi, out var id) && Avdelinger.Any(a => a.Id == id))
+        {
+            l.AvdelingId = id;
+            await Db.SaveChangesAsync();
+            await LastAsync();
+            _melding = $"{l.Navn} hører nå til {LagerNavn(id)}.";
+        }
+    }
+
     private void VisVarerPa(int lagerId)
     {
         _filterLager = lagerId;
@@ -1552,8 +1747,7 @@
 
     // Biler og lagre (lager-enkel-prototype.html): ett lager om gangen, valgt i «Vis lager».
     private int? _valgtLager;
-    private const int ReservertPlass = -1; // «Reservert til ordre» i «Vis lager»
-    private int ValgtLagerId => _valgtLager == ReservertPlass ? ReservertPlass : _valgtLager is { } v && AktiveLagre.Any(l => l.Id == v) ? v : AktiveLagre.FirstOrDefault()?.Id ?? 0;
+    private int ValgtLagerId => LagreIAvd.FirstOrDefault(l => l.Id == _valgtLager)?.Id ?? LagreIAvd.FirstOrDefault()?.Id ?? 0;
 
     // «Reservert»: varer som er flyttet fra lageret til en ordre. De ligger her til
     // ordren er fakturert.
@@ -1621,6 +1815,80 @@
         _overforLinjer[vare] = Math.Max(1, Math.Min(1, Antall(vare, fra)));
     }
 
+    // ---------- Hyller: reolene på hvert lager ----------
+    private void VisHylle(int lagerId, string hylle)
+    {
+        LukkAlt();
+        NullstillListe();
+        _sok = "";
+        _filterLager = lagerId;
+        _filterHylle = hylle;
+        Nav.NavigateTo("/lager/varer");
+    }
+
+    private static string Reol(string hylle)
+    {
+        var i = hylle.IndexOfAny(['-', '.', ' ', '/']);
+        return i > 0 ? hylle[..i].ToUpperInvariant() : new string(hylle.TakeWhile(char.IsLetter).ToArray()) is { Length: > 0 } b ? b.ToUpperInvariant() : hylle;
+    }
+
+    private RenderFragment HylleSide() => @<div class="lg-fane">
+        <div class="lg-fane-topp"><span><h2>Hyller</h2></span></div>
+        @foreach (var l in HylleLagre)
+        {
+            var lagerId = l.Id;
+            var hyller = _varer.Select(c => Hylle(c.Id, lagerId)?.Trim()).Where(h => !string.IsNullOrEmpty(h)).GroupBy(h => h!, StringComparer.OrdinalIgnoreCase).ToList();
+            var uten = _varer.Count(c => Fysisk(c.Id, lagerId) != 0 && string.IsNullOrWhiteSpace(Hylle(c.Id, lagerId)));
+            <section class="lg-bx" @key="lagerId">
+                <div class="lg-bx-hd">@l.Navn
+                    @if (uten > 0)
+                    {
+                        <button type="button" class="lg-lenkeknapp lg-hoyre" @onclick="@(() => VisHylle(lagerId, UtenHylle))">@uten @(uten == 1 ? "vare" : "varer") uten hylle</button>
+                    }
+                </div>
+                @if (hyller.Count == 0)
+                {
+                    <p class="lg-tom">Ingen hyller er satt her ennå. Sett dem med «Rediger hyller» i varelisten.</p>
+                }
+                else
+                {
+                    <div class="lg-reoler">
+                        @foreach (var reol in hyller.GroupBy(h => Reol(h.Key)).OrderBy(g => g.Key, NaturligSammenligner.Instans))
+                        {
+                            <div class="lg-reol">
+                                <b>Reol @reol.Key</b>
+                                <div>
+                                    @foreach (var h in reol.OrderBy(h => h.Key, NaturligSammenligner.Instans))
+                                    {
+                                        var navn = h.Key;
+                                        <button type="button" @onclick="@(() => VisHylle(lagerId, navn))"><b>@navn</b><small>@h.Count() @(h.Count() == 1 ? "vare" : "varer")</small></button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+        }
+    </div>;
+
+    private RenderFragment FlyttSide() => @<div class="lg-fane">
+        @if (AktiveLagre.Skip(1).Any())
+        {
+            if (_overforTil is null)
+            {
+                ApneOverfor(null, _avd);
+            }
+
+            @OverforVisning()
+        }
+        else
+        {
+            <div class="lg-fane-topp"><span><h2>Flytt varer</h2></span></div>
+            <p class="lg-tom">Det er bare ett lager. Lag et lager til for å flytte varer.</p>
+        }
+    </div>;
+
     private RenderFragment Lagre() => @<div class="lg-fane">
         @{
             var lager = AktiveLagre.FirstOrDefault(l => l.Id == ValgtLagerId);
@@ -1628,19 +1896,8 @@
                 .OrderBy(c => lager.Type == LagerType.Hovedlager ? Hylle(c.Id, lager.Id) ?? "~" : "").ThenBy(c => c.Navn).ToList();
         }
         <div class="lg-fane-topp">
-            <span><h2>Biler og lagre</h2><p>Velg lager for å se varene. Flytt varer mellom lagrene, eller fyll på en bil fra hovedlageret.</p></span>
-            <span class="lg-knapper">
-                <label class="lg-vis">Vis lager
-                    <select class="lg-velg" value="@ValgtLagerId" @onchange="@(e => VelgLager(e.Value?.ToString()))" aria-label="Vis lager">
-                        @foreach (var l in AktiveLagre)
-                        {
-                            <option value="@l.Id" selected="@(l.Id == ValgtLagerId)">@l.Navn@(l.Type == LagerType.Bil && _pafyllTall.GetValueOrDefault(l.Id) > 0 ? " · trenger påfyll" : "")</option>
-                        }
-                        <option value="@ReservertPlass" selected="@(ValgtLagerId == ReservertPlass)">Reservert til ordre@(_reservasjoner.Sum(r => r.Antall) is var ra && ra > 0 ? $" ({ra} stk)" : "")</option>
-                    </select>
-                </label>
-                <button type="button" class="lg-knapp" @onclick="@(() => _visNyttLager = !_visNyttLager)"><Icon Name="plus" />Nytt lager</button>
-            </span>
+            <span><h2>@(lager?.Navn ?? "Lagre og biler")</h2></span>
+            <button type="button" class="lg-knapp" @onclick="@(() => { _visNyttLager = !_visNyttLager; _nyAvdeling = _avd ?? Avdelinger.FirstOrDefault()?.Id; })"><Icon Name="plus" />Nytt lager</button>
         </div>
 
         @if (_visNyttLager)
@@ -1677,17 +1934,23 @@
                         </select>
                     </label>
                 }
+                @if (HarAvdelinger && _nyType != LagerType.Hovedlager)
+                {
+                    <label class="lg-felt">Avdeling
+                        <select @bind="_nyAvdeling">
+                            @foreach (var a in Avdelinger)
+                            {
+                                <option value="@a.Id">@a.Navn</option>
+                            }
+                        </select>
+                    </label>
+                }
                 <label class="lg-felt lg-felt-bred">Navn<input @bind="_nyttNavn" placeholder="Fylles ut automatisk hvis tomt" /></label>
                 <div class="lg-handling-knapper">
                     <button type="button" class="lg-knapp" @onclick="@(() => _visNyttLager = false)">Avbryt</button>
                     <button type="button" class="lg-knapp lg-knapp-p" @onclick="OpprettLager">Opprett</button>
                 </div>
             </div>
-        }
-
-        @if (ValgtLagerId == ReservertPlass)
-        {
-            @ReservertVisning()
         }
 
         @if (lager is not null)
@@ -1701,6 +1964,18 @@
                         <small>@TypeNavn(lager.Type)@(lager.AnsvarligBrukerId is { } a ? " · " + (_montorer.FirstOrDefault(m => m.Id == a)?.Navn ?? "") : "")@(lager.ProsjektId is { } pr ? " · " + (_prosjekter.FirstOrDefault(x => x.Id == pr)?.Navn ?? "") : "") · @varer.Count(c => Antall(c.Id, lager.Id) > 0) varer · @Kr(LagerverdiFor(lager.Id))</small>
                     </span>
                     <span class="lg-hoyre lg-knapper">
+                        @if (HarAvdelinger && lager.Type != LagerType.Hovedlager)
+                        {
+                            <label class="lg-vis">Avdeling
+                                <select class="lg-velg" value="@_avdFor.GetValueOrDefault(lager.Id)" @onchange="@(e => FlyttTilAvdeling(lager, e.Value?.ToString()))">
+                                    @foreach (var avd in Avdelinger)
+                                    {
+                                        <option value="@avd.Id" selected="@(avd.Id == _avdFor.GetValueOrDefault(lager.Id))">@avd.Navn</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                        <button type="button" class="lg-knapp" @onclick="@(() => StartTelling(lager.Id))"><Icon Name="check" />Tell lageret</button>
                         @if (lager.Type == LagerType.Bil && pafyll > 0)
                         {
                             <button type="button" class="lg-knapp lg-knapp-p" @onclick="@(() => ApnePafyll(lager.Id))"><Icon Name="arrow-right" />Fyll på fra hovedlager (@pafyll)</button>
@@ -1771,7 +2046,6 @@
                         }
                     </span>
                     <span class="lg-knapper">
-                        <button type="button" class="lg-lenkeknapp" @onclick="@(() => StartTelling(lager.Id))">Tell dette lageret</button>
                         <button type="button" class="lg-lenkeknapp lg-lenkeknapp-fare" @onclick="@(() => DeaktiverLager(lager))">Legg bort lager</button>
                     </span>
                 </div>
@@ -2032,7 +2306,7 @@
     private List<Innkjopsordre> _ordrer = [];
     private Dictionary<int, int> _bestilt = [];
     private List<InnkjopService.Forslag> _forslag = [];
-    private Dictionary<int, int> _forslagAntall = [];
+    private Dictionary<(int Vare, int Lager), int> _forslagAntall = [];
     private List<Leverandor> _leverandorer = [];
     private int? _apenOrdreId;
     private string? _forrigeFane;
@@ -2088,7 +2362,7 @@
         await BilagEndret(b.InnkjopsordreId);
         if (b.InnkjopsordreId is null)
         {
-            Nav.NavigateTo("/lager/innkjop");
+            Nav.NavigateTo("/lager/ob");
             _melding = "Velg varene som ikke ble funnet, så opprettes bestillingen.";
         }
     }
@@ -2098,8 +2372,10 @@
     private IEnumerable<Innkjopsordre> ApneOrdrer => _ordrer.Where(o => InnkjopService.Apne.Contains(o.Status));
     private decimal BestiltVerdi => ApneOrdrer.SelectMany(o => o.Linjer).Sum(l => l.Rest * l.Pris);
     private static decimal OrdreSum(Innkjopsordre o) => o.Linjer.Sum(l => l.Antall * l.Pris);
-    private List<Innkjopsordre> VenterPaOb => _ordrer.Where(o => o.Status == InnkjopStatus.Sendt).ToList();
-    private List<Innkjopsordre> MedAvvik => _ordrer.Where(o => o.Status == InnkjopStatus.Avvik).ToList();
+    private List<Innkjopsordre> VenterPaOb => _ordrer.Where(o => IAvd(o.LagerId) && o.Status == InnkjopStatus.Sendt).ToList();
+    private List<Innkjopsordre> AapneOgUtkast => _ordrer.Where(o => IAvd(o.LagerId) && (o.Status == InnkjopStatus.Utkast || InnkjopService.Apne.Contains(o.Status))).ToList();
+    private List<Innkjopsordre> TilMottak => KlareForMottak.Where(o => IAvd(o.LagerId) && o.Linjer.Any(l => l.Rest > 0)).ToList();
+    private List<Innkjopsordre> MedAvvik => _ordrer.Where(o => IAvd(o.LagerId) && o.Status == InnkjopStatus.Avvik).ToList();
     private List<Innkjopsordre> KlareForMottak => _ordrer.Where(o => InnkjopService.KanMottas.Contains(o.Status)).ToList();
     private string LagerNavn(int id) => _lagre.FirstOrDefault(l => l.Id == id)?.Navn ?? "";
 
@@ -2132,7 +2408,7 @@
             HukAlle(id);
         }
 
-        if (AktivFane != fane)
+        if (AktivFane != fane || (fane == "innkjop" && _del != "bestillinger"))
         {
             Nav.NavigateTo($"/lager/{fane}?ordre={id}");
         }
@@ -2163,26 +2439,66 @@
     private async Task LagreOrdre() => await Db.SaveChangesAsync();
 
     // ---------- Innkjøpsforslag ----------
-    private IEnumerable<IGrouping<string, InnkjopService.Forslag>> ForslagGrupper => _forslag.GroupBy(f => f.Kilde.LeverandorNavn);
-    private int ForslagAntall(InnkjopService.Forslag f) => _forslagAntall.TryGetValue(f.Vare.Id, out var a) ? a : f.Antall;
+    private IEnumerable<InnkjopService.Forslag> ForslagVist => _forslag.Where(f => IAvd(ForslagLager(f)));
+    private int ForslagLager(InnkjopService.Forslag f) => f.LagerId ?? Avdelinger.FirstOrDefault()?.Id ?? 0;
+    private List<IGrouping<(string Leverandor, int Lager), InnkjopService.Forslag>> ForslagGrupper => ForslagVist.GroupBy(f => (f.Kilde.LeverandorNavn, ForslagLager(f))).ToList();
+    private int ForslagAntall(InnkjopService.Forslag f) => _forslagAntall.TryGetValue((f.Vare.Id, ForslagLager(f)), out var a) ? a : f.Antall;
 
-    private async Task BestillForslag(IGrouping<string, InnkjopService.Forslag> gruppe)
+    private async Task<Innkjopsordre?> LagBestilling(IGrouping<(string Leverandor, int Lager), InnkjopService.Forslag> gruppe)
     {
         var linjer = gruppe.Select(f => (f.Vare.Id, ForslagAntall(f))).Where(l => l.Item2 > 0).ToList();
         if (linjer.Count == 0)
         {
+            return null;
+        }
+
+        var ordre = await InnkjopSvc.OpprettAsync(gruppe.First().Kilde.LeverandorId, gruppe.Key.Leverandor, _brukerNavn, linjer, lagerId: gruppe.Key.Lager);
+        foreach (var f in gruppe)
+        {
+            _forslagAntall.Remove((f.Vare.Id, gruppe.Key.Lager));
+        }
+
+        return ordre;
+    }
+
+    private async Task BestillForslag(IGrouping<(string Leverandor, int Lager), InnkjopService.Forslag> gruppe)
+    {
+        if (_jobber)
+        {
             return;
         }
 
-        var ordre = await InnkjopSvc.OpprettAsync(gruppe.First().Kilde.LeverandorId, gruppe.Key, _brukerNavn, linjer);
-        foreach (var f in gruppe)
+        _jobber = true;
+        var ordre = await LagBestilling(gruppe);
+        _jobber = false;
+        if (ordre is null)
         {
-            _forslagAntall.Remove(f.Vare.Id);
+            return;
         }
 
         await LastAsync();
         ApneOrdre(ordre.Id, "innkjop");
-        _melding = $"{ordre.Visningsnummer} er laget med {linjer.Count} varer. Se over og send den til {ordre.LeverandorNavn}.";
+        _melding = $"{ordre.Visningsnummer} er laget med {ordre.Linjer.Count} varer. Se over og send den til {ordre.LeverandorNavn}.";
+    }
+
+    private async Task BestillAlleForslag()
+    {
+        if (_jobber)
+        {
+            return;
+        }
+
+        _jobber = true;
+        var laget = 0;
+        foreach (var g in ForslagGrupper)
+        {
+            laget += await LagBestilling(g) is null ? 0 : 1;
+        }
+
+        _jobber = false;
+        await LastAsync();
+        Nav.NavigateTo("/lager/innkjop?del=bestillinger");
+        _melding = $"{laget} bestillinger er laget. Åpne dem for å se over og sende.";
     }
 
     private async Task OpprettTomOrdre()
@@ -2195,7 +2511,7 @@
             return;
         }
 
-        var ordre = await InnkjopSvc.OpprettAsync(lev?.Id, navn, _brukerNavn, []);
+        var ordre = await InnkjopSvc.OpprettAsync(lev?.Id, navn, _brukerNavn, [], lagerId: _avd);
         _visNyOrdre = false;
         _nyLeverandorId = 0;
         _nyLeverandorNavn = "";
@@ -2208,15 +2524,21 @@
     private async Task BestillVare(Component c)
     {
         var kilde = (await InnkjopSvc.KilderAsync([c]))[c.Id];
-        var antall = c.Minimumsbeholdning is { } min
-            ? Math.Max(1, Math.Max(min * 2, min + 1) - Math.Max(0, Totalt(c.Id)) - Bestilt(c.Id))
+        // Med flere avdelinger bestilles det til den valgte, ellers til den som er under minimum.
+        int? lagerId = !HarAvdelinger ? null : _avd
+            ?? Avdelinger.FirstOrDefault(a => MinimumFor(c, a.Id) is { } m && Antall(c.Id, a.Id) <= m)?.Id ?? Avdelinger[0].Id;
+        var iAvd = lagerId is { } a2 ? AktiveLagre.Where(l => _avdFor.GetValueOrDefault(l.Id) == a2).ToList() : AktiveLagre.ToList();
+        var paVei = ApneOrdrer.Where(o => lagerId is null || o.LagerId == lagerId).Sum(o => o.Linjer.Where(l => l.ComponentId == c.Id).Sum(l => l.Rest));
+        var hoved = lagerId ?? Avdelinger.FirstOrDefault()?.Id ?? 0;
+        var antall = MinimumFor(c, hoved) is { } min
+            ? Math.Max(1, (Plass(c.Id, hoved)?.Maksimum is { } til && til > min ? til : Math.Max(min * 2, min + 1)) - Math.Max(0, iAvd.Sum(l => Antall(c.Id, l.Id))) - paVei)
             : 1;
-        var utkast = _ordrer.FirstOrDefault(o => o.Status == InnkjopStatus.Utkast
+        var utkast = _ordrer.FirstOrDefault(o => o.Status == InnkjopStatus.Utkast && (lagerId is null || o.LagerId == lagerId)
             && (kilde.LeverandorId is { } id ? o.LeverandorId == id : o.LeverandorId == null && o.LeverandorNavn == kilde.LeverandorNavn));
 
         if (utkast is null)
         {
-            utkast = await InnkjopSvc.OpprettAsync(kilde.LeverandorId, kilde.LeverandorNavn, _brukerNavn, [(c.Id, antall)]);
+            utkast = await InnkjopSvc.OpprettAsync(kilde.LeverandorId, kilde.LeverandorNavn, _brukerNavn, [(c.Id, antall)], lagerId: lagerId);
         }
         else
         {
@@ -2439,15 +2761,16 @@
         }
         else
         {
-            @* F1 (Prototype lager bestilling 2.html): én handlekurv per leverandør, og bestillingene som venter på varer under. *@
-            <div class="lg-intro">
-                <span><b>Handlekurver</b>Portalen legger varer som bør bestilles i en kurv per leverandør. Juster antall og trykk «Lag bestilling».</span>
-                <span class="lg-knapper">
-                    <a class="lg-knapp" href="/lager/ob"><Icon Name="file-text" />Les inn ordrebekreftelse</a>
-                    <button type="button" class="lg-knapp" @onclick="@(() => _visNyOrdre = !_visNyOrdre)"><Icon Name="plus" />Ny bestilling</button>
-                </span>
+            switch (_del)
+            {
+                case "kjop":
+                    @KjoptSelvSeksjon()
+                    break;
+                case "bestillinger":
+            <div class="lg-fane-topp">
+                <span><h2>Bestillinger</h2></span>
+                <button type="button" class="lg-knapp" @onclick="@(() => _visNyOrdre = !_visNyOrdre)"><Icon Name="plus" />Ny bestilling</button>
             </div>
-            <InnkjopBilagListe OnEndret="BilagEndret" />
             @if (_visNyOrdre)
             {
                 <div class="lg-handling">
@@ -2472,7 +2795,6 @@
             }
 
             var folg = ForsinkedeOrdrer.Concat(MedAvvik).Concat(UbekreftedeOrdrer).ToList();
-            var klare = KlareForMottak.Where(o => o.Linjer.Any(l => l.Rest > 0) && !folg.Contains(o)).OrderBy(o => Levering(o) ?? DateTime.MaxValue).ToList();
             @if (folg.Count > 0)
             {
                 <section class="lg-bx">
@@ -2491,33 +2813,67 @@
                     </ol>
                 </section>
             }
-            @if (klare.Count > 0)
+            <section class="lg-bx">
+                @{
+                    var liste = AapneOgUtkast;
+                }
+                <div class="lg-bx-hd">Åpne bestillinger @if (liste.Count > 0) { <em class="lg-ant">@liste.Count</em> }<a class="lg-hoyre" href="/lager/bevegelser?vis=bestillinger">Alle bestillinger ›</a></div>
+                @if (liste.Count == 0)
+                {
+                    <p class="lg-tom">Ingen åpne bestillinger. Trykk «Ny bestilling» eller lag en fra forslagene.</p>
+                }
+                else
+                {
+                    <div class="lg-tabellwrap">
+                        <table class="lg-tabell">
+                            <thead><tr><th>Ordre</th><th>Leverandør</th>@if (HarAvdelinger) { <th>Tas inn på</th> }<th>Til</th><th>Levering</th><th class="n">Verdi</th><th class="n">Mottatt</th><th>Status</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var x in liste)
+                                {
+                                    var ordre = x;
+                                    var bestiltStk = ordre.Linjer.Sum(l => l.Antall);
+                                    var til = TilFor(ordre);
+                                    var lev = Levering(ordre);
+                                    var sen = lev is { } ld && ld.Date < DateTime.Today && ordre.Linjer.Any(l => l.Rest > 0) && ordre.Status != InnkjopStatus.Utkast;
+                                    <tr class="lg-klikkrad" @onclick="@(() => ApneOrdre(ordre.Id, "innkjop"))">
+                                        <td class="mono">@ordre.Visningsnummer</td>
+                                        <td><b>@ordre.LeverandorNavn</b><small>@ordre.Linjer.Count varelinjer · @((ordre.Sendt ?? ordre.Opprettet).ToString("dd.MM.yyyy"))</small></td>
+                                        @if (HarAvdelinger) { <td>@LagerNavn(ordre.LagerId)</td> }
+                                        <td><span class="lg-til @(til == "Lager" ? "" : "lg-til-jobb")">@til</span></td>
+                                        <td class="@(sen ? "lg-rod" : "")">@(lev?.ToString("dd.MM") ?? "–")@(sen ? " · forsinket" : "")</td>
+                                        <td class="n">@Kr(OrdreSum(ordre))</td>
+                                        <td class="n">@ordre.Linjer.Sum(l => l.Mottatt) / @bestiltStk</td>
+                                        <td>@StatusChip(ordre.Status)</td>
+                                        <td class="n">@if (InnkjopService.KanMottas.Contains(ordre.Status) && ordre.Linjer.Any(l => l.Rest > 0))
+                                            {
+                                                <button type="button" class="lg-knapp lg-knapp-s" @onclick="@(() => ApneOrdre(ordre.Id, "mottak"))" @onclick:stopPropagation="true">Ta imot</button>
+                                            }</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+                    break;
+                default:
+                    var grupper = ForslagGrupper;
+            <div class="lg-fane-topp">
+                <span><h2>Bestillingsforslag</h2></span>
+                @if (grupper.Count > 1)
+                {
+                    <button type="button" class="lg-knapp lg-knapp-p" disabled="@_jobber" @onclick="BestillAlleForslag"><Icon Name="receipt" />Lag @grupper.Count bestillinger</button>
+                }
+            </div>
+            @if (grupper.Count == 0)
             {
-                <section class="lg-bx">
-                    <div class="lg-bx-hd">På vei inn <em class="lg-ant">@klare.Count</em><small>trykk «Ta imot» når varene er kommet</small></div>
-                    <ol class="lg-gjoremal lg-gjoremal-inni">
-                        @foreach (var x in klare)
-                        {
-                            var ordre = x;
-                            <li class="lg-klikkrad" @onclick="@(() => ApneOrdre(ordre.Id, "innkjop"))">
-                                <span class="lg-gj-prikk lg-gj-prikk-bla"></span>
-                                <span class="lg-gj-tekst"><b>@ordre.Visningsnummer · @ordre.LeverandorNavn</b><small>@ordre.Linjer.Sum(l => l.Rest) stk · til @TilFor(ordre)@(Levering(ordre) is { } d ? $" · levering {d:dd.MM}" : "")</small></span>
-                                <button type="button" class="lg-knapp lg-knapp-p" @onclick="@(() => ApneOrdre(ordre.Id, "mottak"))" @onclick:stopPropagation="true">Ta imot</button>
-                            </li>
-                        }
-                    </ol>
-                </section>
+                <section class="lg-bx"><p class="lg-alt-ok"><b>✓ Ingenting må bestilles</b>Ingen varer er under minimum, og ingen jobber venter på varer.</p></section>
             }
-            @KjoptSelvSeksjon()
-            @if (_forslag.Count == 0)
-            {
-                <section class="lg-bx"><p class="lg-alt-ok"><b>✓ Ingenting må bestilles</b>Ingen varer er under minimum, og ingen prosjekter venter på varer.</p></section>
-            }
-            @foreach (var gruppe in ForslagGrupper)
+            @foreach (var gruppe in grupper)
             {
                 var g = gruppe;
                 <section class="lg-bx">
-                    <div class="lg-bx-hd">@g.Key<small>@g.Count() @(g.Count() == 1 ? "vare" : "varer")</small><span class="lg-hoyre">@Kr(g.Sum(f => ForslagAntall(f) * f.Kilde.Pris))</span></div>
+                    <div class="lg-bx-hd">@g.Key.Leverandor@if (HarAvdelinger) { <span class="lg-til">@LagerNavn(g.Key.Lager)</span> }<small>@g.Count() @(g.Count() == 1 ? "vare" : "varer")</small><span class="lg-hoyre">@Kr(g.Sum(f => ForslagAntall(f) * f.Kilde.Pris))</span></div>
                     <div class="lg-tabellwrap">
                         <table class="lg-tabell">
                             <thead><tr><th>Vare</th><th class="n">På lager</th><th class="n">Min</th><th>Hvorfor</th><th class="n">Antall</th><th class="n">Beløp</th></tr></thead>
@@ -2537,7 +2893,7 @@
                                             {
                                                 <span class="lg-chip @(f.PaLager <= 0 ? "lg-chip-rod" : "lg-chip-gul")">@(f.PaLager <= 0 ? "Tomt" : "Under minimum")</span>
                                             }</td>
-                                        <td class="n"><input type="number" min="0" class="lg-tallfelt" value="@ForslagAntall(f)" @onchange="@(e => _forslagAntall[forslag.Vare.Id] = int.TryParse(e.Value?.ToString(), out var a) ? Math.Max(0, a) : 0)" aria-label="Antall å bestille" /></td>
+                                        <td class="n"><input type="number" min="0" class="lg-tallfelt" value="@ForslagAntall(f)" @onchange="@(e => _forslagAntall[(forslag.Vare.Id, ForslagLager(forslag))] = int.TryParse(e.Value?.ToString(), out var a) ? Math.Max(0, a) : 0)" aria-label="Antall å bestille" /></td>
                                         <td class="n"><b>@Kr(ForslagAntall(f) * f.Kilde.Pris)</b></td>
                                     </tr>
                                 }
@@ -2545,48 +2901,12 @@
                         </table>
                     </div>
                     <div class="lg-bx-fot">
-                        <small class="lg-svak">Fylles opp til 2 × minimum, pluss det prosjektene venter på.</small>
-                        <button type="button" class="lg-knapp lg-knapp-p" @onclick="@(() => BestillForslag(g))"><Icon Name="receipt" />Lag bestilling til @g.Key</button>
+                        <button type="button" class="lg-knapp lg-knapp-p" disabled="@_jobber" @onclick="@(() => BestillForslag(g))"><Icon Name="receipt" />Lag bestilling</button>
                     </div>
                 </section>
             }
-            <section class="lg-bx">
-                @{
-                    var liste = _ordrer.Where(x => x.Status == InnkjopStatus.Utkast || InnkjopService.Apne.Contains(x.Status)).ToList();
-                }
-                <div class="lg-bx-hd">Alle åpne bestillinger @if (liste.Count > 0) { <em class="lg-ant">@liste.Count</em> }<a class="lg-hoyre" href="/lager/bevegelser?vis=bestillinger">Alle bestillinger ›</a></div>
-                @if (liste.Count == 0)
-                {
-                    <p class="lg-tom">Ingen åpne bestillinger. Trykk «Ny bestilling» eller lag en bestilling fra en kurv over.</p>
-                }
-                else
-                {
-                    <div class="lg-tabellwrap">
-                        <table class="lg-tabell">
-                            <thead><tr><th>Ordre</th><th>Leverandør</th><th>Til</th><th>Levering</th><th class="n">Verdi</th><th class="n">Mottatt</th><th>Status</th></tr></thead>
-                            <tbody>
-                                @foreach (var x in liste)
-                                {
-                                    var ordre = x;
-                                    var bestiltStk = ordre.Linjer.Sum(l => l.Antall);
-                                    var til = TilFor(ordre);
-                                    var lev = Levering(ordre);
-                                    var sen = lev is { } ld && ld.Date < DateTime.Today && ordre.Linjer.Any(l => l.Rest > 0) && ordre.Status != InnkjopStatus.Utkast;
-                                    <tr class="lg-klikkrad" @onclick="@(() => ApneOrdre(ordre.Id, "innkjop"))">
-                                        <td class="mono">@ordre.Visningsnummer</td>
-                                        <td><b>@ordre.LeverandorNavn</b><small>@ordre.Linjer.Count varelinjer · @((ordre.Sendt ?? ordre.Opprettet).ToString("dd.MM.yyyy"))</small></td>
-                                        <td><span class="lg-til @(til == "Lager" ? "" : "lg-til-jobb")">@til</span></td>
-                                        <td class="@(sen ? "lg-rod" : "")">@(lev?.ToString("dd.MM") ?? "–")@(sen ? " · forsinket" : "")</td>
-                                        <td class="n">@Kr(OrdreSum(ordre))</td>
-                                        <td class="n">@ordre.Linjer.Sum(l => l.Mottatt) / @bestiltStk</td>
-                                        <td>@StatusChip(ordre.Status)</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                }
-            </section>
+                    break;
+            }
         }
     </div>;
 
@@ -2961,15 +3281,18 @@
         {
             @ObDetalj(o)
         }
+        else if (_del == "pdf")
+        {
+            <div class="lg-fane-topp"><span><h2>Les inn PDF selv</h2></span></div>
+            @ObInnlesing()
+        }
         else
         {
             <div class="lg-fane-topp">
-                <span><h2>Bestilling</h2><p>Leverandørens bekreftelse sammenlignes med bestillingen. Avvik i antall, pris eller leveringsdato må godkjennes.</p></span>
+                <span><h2>Ordrebekreftelser</h2></span>
             </div>
 
-            @BestillingFlyt()
-
-            @ObInnlesing()
+            <InnkjopBilagListe OnEndret="BilagEndret" />
 
             @if (MedAvvik.Count > 0)
             {
@@ -3141,13 +3464,13 @@
                 </span>
             </label>
             <section class="lg-bx">
-                <div class="lg-bx-hd">Venter på å bli tatt imot @if (KlareForMottak.Count + MedAvvik.Count > 0) { <em class="lg-ant">@(KlareForMottak.Count + MedAvvik.Count)</em> }</div>
-                @if (KlareForMottak.Count == 0 && MedAvvik.Count == 0)
+                <div class="lg-bx-hd">Venter på å bli tatt imot @if (TilMottak.Count + MedAvvik.Count > 0) { <em class="lg-ant">@(TilMottak.Count + MedAvvik.Count)</em> }</div>
+                @if (TilMottak.Count == 0 && MedAvvik.Count == 0)
                 {
                     <p class="lg-tom">Ingen bestillinger venter på varer. Bestillinger dukker opp her når de er sendt.</p>
                 }
                 <div class="lg-oppgliste">
-                    @foreach (var x in KlareForMottak.OrderBy(x => x.Linjer.Max(l => l.BekreftetLevering) ?? x.OnsketLevering ?? DateTime.MaxValue))
+                    @foreach (var x in TilMottak.OrderBy(x => x.Linjer.Max(l => l.BekreftetLevering) ?? x.OnsketLevering ?? DateTime.MaxValue))
                     {
                         var ordre = x;
                         var levering = ordre.Linjer.Max(l => l.BekreftetLevering) ?? ordre.OnsketLevering;
@@ -3413,7 +3736,7 @@
         var linjer = new List<(int Vare, int Antall)>();
         foreach (var r in ReservasjonerFor(b.Kilde).Where(r => r.Venter > 0))
         {
-            var forslag = _forslag.FirstOrDefault(f => f.Vare.Id == r.ComponentId);
+            var forslag = _forslag.FirstOrDefault(f => f.Vare.Id == r.ComponentId && f.Venter > 0);
             var antall = b.BestillAlt ? _ikkeBestilt.GetValueOrDefault((b.Kilde, r.ComponentId)) : forslag is null ? 0 : Math.Min(r.Venter, forslag.Antall);
             if (antall > 0)
             {
@@ -3464,7 +3787,7 @@
         @{
             var ikkeOppdatert = _behov.Count(b => (b.Aktiv && b.Behov.Count > 0 && (!ReservasjonerFor(b.Kilde).Any() || BehovEndret(b))) || (!b.Aktiv && ReservasjonerFor(b.Kilde).Any()));
             <div class="lg-fane-topp">
-                <span><h2>Jobber</h2><p>Godkjente prosjekter og arbeidsordre som trenger varer. Den som starter først, står øverst. Trykk for å se varene.</p></span>
+                <span><h2>@(_del == "mangler" ? "Mangler varer" : "Alle jobber")</h2></span>
                 <button type="button" class="lg-knapp lg-knapp-p" disabled="@(_jobber || ikkeOppdatert == 0)" @onclick="ReserverAlle"><Icon Name="check" />@(ikkeOppdatert == 0 ? "Alt er sjekket mot lager" : $"Sjekk alle mot lager ({ikkeOppdatert})")</button>
             </div>
 
@@ -3472,6 +3795,10 @@
                 @if (_behov.Count == 0)
                 {
                     <p class="lg-tom lg-innrykk">Ingen aktive prosjekter eller arbeidsordre trenger varer. Behovet kommer fra varene på dørene (Levert av F), arbeidsordrene og godkjente tilbud.</p>
+                }
+                else if (!JobbListe.Any())
+                {
+                    <p class="lg-alt-ok lg-innrykk"><b>✓ Ingen jobber mangler varer</b></p>
                 }
                 else
                 {
@@ -3511,11 +3838,11 @@
         }
     </div>;
 
-    private IEnumerable<ReservasjonService.Behovskilde> JobbListe => _behov
+    private IEnumerable<ReservasjonService.Behovskilde> JobbListe => (_del == "mangler" ? JobberSomMangler : _behov)
         .OrderByDescending(b => b.Aktiv).ThenBy(b => b.Montasje ?? DateTime.MaxValue).ThenBy(b => b.Navn);
 
     private int KanBestilles(ReservasjonService.Behovskilde b) => ReservasjonerFor(b.Kilde).Where(r => r.Venter > 0)
-        .Sum(r => b.BestillAlt ? _ikkeBestilt.GetValueOrDefault((b.Kilde, r.ComponentId)) : Math.Min(r.Venter, _forslag.FirstOrDefault(f => f.Vare.Id == r.ComponentId)?.Antall ?? 0));
+        .Sum(r => b.BestillAlt ? _ikkeBestilt.GetValueOrDefault((b.Kilde, r.ComponentId)) : Math.Min(r.Venter, _forslag.FirstOrDefault(f => f.Vare.Id == r.ComponentId && f.Venter > 0)?.Antall ?? 0));
 
     // Reserver varer på lager, eller bestill alt til jobben.
     private async Task VelgBestillAlt(ReservasjonService.Behovskilde b, bool verdi)
@@ -3724,7 +4051,7 @@
         _pafyllLagerId = bilId;
         _overforTil = null;
         _pafyll = await PlukkSvc.PafyllAsync(bilId, _ledig);
-        _pafyllAntall = _pafyll.ToDictionary(p => p.Vare.Id, p => Math.Max(0, Math.Min(p.Antall, p.LedigHovedlager)));
+        _pafyllAntall = _pafyll.ToDictionary(p => p.Vare.Id, p => Math.Max(0, Math.Min(p.Antall, HarAvdelinger ? Math.Min(p.LedigHovedlager, Antall(p.Vare.Id, _avdFor.GetValueOrDefault(bilId))) : p.LedigHovedlager)));
     }
 
     private async Task FyllPa()
@@ -3734,7 +4061,7 @@
             return;
         }
 
-        var hoved = AktiveLagre.FirstOrDefault(l => l.Type == LagerType.Hovedlager)?.Id ?? 0;
+        var hoved = _avdFor.GetValueOrDefault(bil);
         var totalt = 0;
         foreach (var (vare, antall) in _pafyllAntall.Where(a => a.Value > 0))
         {
@@ -3744,7 +4071,7 @@
 
         _pafyllLagerId = null;
         await LastAsync();
-        _melding = totalt == 0 ? "Ingenting å fylle på." : $"{totalt} stk flyttet fra hovedlageret til {LagerNavn(bil)}.";
+        _melding = totalt == 0 ? "Ingenting å fylle på." : $"{totalt} stk flyttet fra {LagerNavn(hoved)} til {LagerNavn(bil)}.";
     }
 
     private async Task LagreStandard(int vare, int lager, string? verdi)
@@ -3844,9 +4171,11 @@
         }
         <div class="lg-boks-topp">
             <h3>Flytt varer</h3>
-            <button type="button" class="lg-lukk lg-hoyre" title="Lukk" @onclick="@(() => _overforTil = null)"><Icon Name="x" /></button>
+            @if (_del != "flytt")
+            {
+                <button type="button" class="lg-lukk lg-hoyre" title="Lukk" @onclick="@(() => _overforTil = null)"><Icon Name="x" /></button>
+            }
         </div>
-        <p class="lg-hint">Velg varer og antall. De trekkes fra @LagerNavn(_overforFra) og legges på @LagerNavn(_overforTil ?? 0). Flyttingen vises under Historikk.</p>
         <div class="lg-overfor-valg">
             <label class="lg-felt">Fra
                 <select value="@_overforFra" @onchange="@(e => _overforFra = int.TryParse(e.Value?.ToString(), out var id) ? id : _overforFra)">
@@ -4367,12 +4696,91 @@
     private string _bevSok = "";
 
     private IEnumerable<LagerBevegelse> FiltrerteBevegelser => _sisteBevegelser
+        .Where(b => IAvd(b.LagerId))
         .Where(b => _bevLager is null || b.LagerId == _bevLager)
         .Where(b => _bevType is null || b.Type == _bevType || (_bevType == LagerBevegelseType.FlyttUt && b.Type == LagerBevegelseType.FlyttInn))
         .Where(b => string.IsNullOrWhiteSpace(_bevSok)
             || (b.Component?.Navn.Contains(_bevSok, StringComparison.OrdinalIgnoreCase) ?? false)
             || (b.Notat?.Contains(_bevSok, StringComparison.OrdinalIgnoreCase) ?? false)
             || (b.BrukerNavn?.Contains(_bevSok, StringComparison.OrdinalIgnoreCase) ?? false));
+
+    // ======================================================================
+    // Rapporter
+    // ======================================================================
+    private Dictionary<(int Vare, int Lager), LagerService.Bruk> _bruk = [];
+
+    private (int Siste12, DateTime? Sist, DateTime? Forst) BrukFor(int vare)
+    {
+        var b = LagreIAvd.Select(l => _bruk.GetValueOrDefault((vare, l.Id))).Where(x => x is not null).Select(x => x!).ToList();
+        return (b.Sum(x => x.Siste12), b.Max(x => x.Sist), b.Count == 0 ? null : b.Min(x => x.Forst));
+    }
+
+    private static string Prosent(decimal del, decimal av) => $"width:{(av <= 0 ? 0 : Math.Clamp(del * 100 / av, 0, 100)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
+
+    private RenderFragment VareRader(List<(Component Vare, string Under, string Tall, decimal Andel)> rader, string tom) => @<section class="lg-bx">
+        @if (rader.Count == 0)
+        {
+            <p class="lg-tom">@tom</p>
+        }
+        @foreach (var x in rader)
+        {
+            var id = x.Vare.Id;
+            <button type="button" class="lg-stolperad" @key="id" @onclick="@(() => Nav.NavigateTo($"/lager/varer?vare={id}"))">
+                @VareBilde(id)
+                <span class="lg-stolpenavn"><b>@x.Vare.Navn</b><small>@x.Under</small></span>
+                <span class="lg-strek"><i style="@Prosent(x.Andel, rader.Max(y => y.Andel))"></i></span>
+                <b class="lg-stolpetall">@x.Tall</b>
+            </button>
+        }
+    </section>;
+
+    private RenderFragment Rapport() => @<div class="lg-fane">
+        @switch (_del)
+        {
+            case "stille":
+                var grense = DateTime.Today.AddDays(-180);
+                var stille = _varer.Where(c => FysiskIAvd(c.Id) > 0).Select(c => (Vare: c, Bruk: BrukFor(c.Id)))
+                    .Where(x => x.Bruk.Forst < grense && (x.Bruk.Sist is null || x.Bruk.Sist < grense))
+                    .OrderByDescending(x => FysiskIAvd(x.Vare.Id) * Kost(x.Vare)).ToList();
+                <div class="lg-fane-topp"><span><h2>Varer som står stille</h2><p>Ikke brukt på et halvt år. @stille.Count @(stille.Count == 1 ? "vare" : "varer") binder @Kr(stille.Sum(x => FysiskIAvd(x.Vare.Id) * Kost(x.Vare))).</p></span></div>
+                @VareRader(stille.Take(100).Select(x => (x.Vare, $"{FysiskIAvd(x.Vare.Id)} på lager · {(x.Bruk.Sist is { } d ? $"sist brukt {d:dd.MM.yyyy}" : "aldri brukt")}", Kr(FysiskIAvd(x.Vare.Id) * Kost(x.Vare)), FysiskIAvd(x.Vare.Id) * Kost(x.Vare))).ToList(), "Ingen varer har stått stille så lenge.")
+                break;
+            case "mest":
+                var mest = _varer.Select(c => (Vare: c, Antall: BrukFor(c.Id).Siste12)).Where(x => x.Antall > 0).OrderByDescending(x => x.Antall).Take(30).ToList();
+                <div class="lg-fane-topp"><span><h2>Mest brukt</h2><p>Siste 12 måneder.</p></span></div>
+                @VareRader(mest.Select(x => (x.Vare, $"{FysiskIAvd(x.Vare.Id)} på lager", $"{x.Antall} {x.Vare.Enhet ?? "stk"}", (decimal)x.Antall)).ToList(), "Ingen varer er brukt det siste året.")
+                break;
+            default:
+                var lagre = LagreIAvd.Select(l => (Lager: l, Verdi: _varer.Sum(c => Fysisk(c.Id, l.Id) * Kost(c)), Antall: _varer.Sum(c => Fysisk(c.Id, l.Id)))).OrderByDescending(x => x.Verdi).ToList();
+                var topp = _varer.Select(c => (Vare: c, Verdi: FysiskIAvd(c.Id) * Kost(c))).Where(x => x.Verdi > 0).OrderByDescending(x => x.Verdi).Take(10).ToList();
+                <div class="lg-fane-topp">
+                    <span><h2>Lagerverdi</h2><p>@Kr(Lagerverdi) til netto, der @Kr(VerdiReservert) er reservert.</p></span>
+                    <button type="button" class="lg-knapp" @onclick="@(() => _visLagerliste = true)" disabled="@(_varer.Count == 0)"><Icon Name="file-text" />Lagerliste</button>
+                </div>
+                <section class="lg-bx">
+                    <div class="lg-bx-hd">Per lager</div>
+                    @foreach (var x in lagre)
+                    {
+                        var id = x.Lager.Id;
+                        <button type="button" class="lg-stolperad" @key="id" @onclick="@(() => Nav.NavigateTo($"/lager/lagre?lager={id}"))">
+                            <span class="lg-stolpenavn"><b>@x.Lager.Navn</b><small>@x.Antall stk</small></span>
+                            <span class="lg-strek"><i style="@Prosent(x.Verdi, lagre.Max(y => y.Verdi))"></i></span>
+                            <b class="lg-stolpetall">@Kr(x.Verdi)</b>
+                        </button>
+                    }
+                </section>
+                @if (topp.Count > 0)
+                {
+                    <h3 class="lg-mellom">Varene med mest verdi</h3>
+                    @VareRader(topp.Select(x => (x.Vare, $"{FysiskIAvd(x.Vare.Id)} på lager", Kr(x.Verdi), x.Verdi)).ToList(), "")
+                }
+                @if (_visLagerliste)
+                {
+                    <LagerlisteDialog Lagre="@LagreIAvd.ToList()" OnLukk="@(() => _visLagerliste = false)" />
+                }
+                break;
+        }
+    </div>;
 
     private RenderFragment Bevegelser() => @<div class="lg-fane">
         @* HI3 (Prototype lager historikk.html): alt som er gjort samlet - bevegelser, bestillinger, mottak og tellinger. *@
@@ -4441,7 +4849,7 @@
                     }
                     break;
                 case "mottak":
-                    @BevegelseTabell(_sisteBevegelser.Where(b => b.Type == LagerBevegelseType.Mottak).Take(200))
+                    @BevegelseTabell(_sisteBevegelser.Where(b => IAvd(b.LagerId) && b.Type == LagerBevegelseType.Mottak).Take(200))
                     break;
                 case "tellinger":
                     @TellingTabell()

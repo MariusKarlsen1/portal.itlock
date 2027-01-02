@@ -5219,6 +5219,9 @@ namespace PortalItlock.Web.Migrations
                     b.Property<int?>("AnsvarligBrukerId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("AvdelingId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Navn")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -10162,6 +10165,9 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("LagerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Maksimum")
                         .HasColumnType("INTEGER");
 
                     b.Property<int?>("Minimum")

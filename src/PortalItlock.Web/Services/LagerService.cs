@@ -28,6 +28,63 @@ public class LagerService(ApplicationDbContext db)
         return hoved;
     }
 
+    // Hvert hovedlager er en avdeling. Biler og prosjektlager hører til avdelingen de er satt på, ellers den første.
+    public static Dictionary<int, int> Avdelinger(IEnumerable<Lager> lagre)
+    {
+        var aktive = lagre.Where(l => l.Aktiv).ToList();
+        var hoved = aktive.Where(l => l.Type == LagerType.Hovedlager).OrderBy(l => l.Id).Select(l => l.Id).ToList();
+        return hoved.Count == 0 ? [] : aktive.ToDictionary(l => l.Id,
+            l => l.Type == LagerType.Hovedlager ? l.Id : l.AvdelingId is { } a && hoved.Contains(a) ? a : hoved[0]);
+    }
+
+    // Minimum og «fyll opp til» på et hovedlager. Med flere avdelinger har hver sitt eget, og
+    // minimum på varen er summen, så varslene ellers i portalen fortsatt stemmer.
+    public async Task SettMinimumAsync(int componentId, int lagerId, int? minimum, int? maksimum)
+    {
+        minimum = minimum is > 0 ? minimum : null;
+        maksimum = maksimum is > 0 ? maksimum : null;
+        var vare = await db.Components.FirstAsync(c => c.Id == componentId);
+        var hoved = await db.Lagre.Where(l => l.Aktiv && l.Type == LagerType.Hovedlager).OrderBy(l => l.Id).Select(l => l.Id).ToListAsync();
+        var plasser = await db.VareLagerplasser.Where(p => p.ComponentId == componentId && hoved.Contains(p.LagerId)).ToListAsync();
+        VareLagerplass Plass(int lager)
+        {
+            if (plasser.FirstOrDefault(p => p.LagerId == lager) is { } finnes)
+            {
+                return finnes;
+            }
+
+            var ny = new VareLagerplass { ComponentId = componentId, LagerId = lager };
+            db.VareLagerplasser.Add(ny);
+            plasser.Add(ny);
+            return ny;
+        }
+
+        // Det gamle minimumet på varen hører til den første avdelingen.
+        if (hoved.Count > 1 && vare.Minimumsbeholdning is not null && plasser.All(p => p.Minimum is null))
+        {
+            Plass(hoved[0]).Minimum = vare.Minimumsbeholdning;
+        }
+
+        var plass = Plass(lagerId);
+        plass.Maksimum = maksimum;
+        plass.Minimum = hoved.Count > 1 ? minimum : null;
+        vare.Minimumsbeholdning = hoved.Count <= 1 ? minimum : plasser.Any(p => p.Minimum is not null) ? plasser.Sum(p => p.Minimum ?? 0) : null;
+        await db.SaveChangesAsync();
+    }
+
+    public sealed record Bruk(int Siste12, DateTime? Sist, DateTime Forst);
+
+    // Hvor mye av hver vare som er brukt eller tatt ut per lager de siste 12 månedene, når sist, og når varen først kom inn.
+    public async Task<Dictionary<(int Vare, int Lager), Bruk>> BrukAsync()
+    {
+        var fra = DateTime.Today.AddYears(-1);
+        return (await db.LagerBevegelser.AsNoTracking()
+            .Select(b => new { b.ComponentId, b.LagerId, b.Tidspunkt, b.Antall, Brukt = b.Type == LagerBevegelseType.Forbruk || b.Type == LagerBevegelseType.Uttak })
+            .GroupBy(b => new { b.ComponentId, b.LagerId })
+            .Select(g => new { g.Key, Antall = g.Sum(b => b.Brukt && b.Tidspunkt >= fra ? -b.Antall : 0), Sist = g.Max(b => b.Brukt && b.Antall < 0 ? (DateTime?)b.Tidspunkt : null), Forst = g.Min(b => b.Tidspunkt) }).ToListAsync())
+            .ToDictionary(x => (x.Key.ComponentId, x.Key.LagerId), x => new Bruk(x.Antall, x.Sist, x.Forst));
+    }
+
     // Beholdning per vare og lager, regnet ut fra bevegelsene.
     public async Task<List<Beholdning>> BeholdningAsync(int? componentId = null, int? lagerId = null)
     {

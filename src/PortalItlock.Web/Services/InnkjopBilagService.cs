@@ -295,7 +295,7 @@ public class InnkjopBilagService(ApplicationDbContext db, InnkjopService innkjop
     }
 
     /// Oppretter bestillingen. «varer» har én vare per linje i dokumentet.
-    public async Task<Innkjopsordre> OpprettAsync(InnkjopBilag b, IReadOnlyList<int> varer, int? leverandorId = null)
+    public async Task<Innkjopsordre> OpprettAsync(InnkjopBilag b, IReadOnlyList<int> varer, int? leverandorId = null, int? lagerId = null)
     {
         var d = Innhold(b) ?? throw new InvalidOperationException("Bekreftelsen er ikke lest.");
         var lev = await LeverandorAsync(b, d);
@@ -305,7 +305,7 @@ public class InnkjopBilagService(ApplicationDbContext db, InnkjopService innkjop
         var o = new Innkjopsordre
         {
             Nummer = (await db.Innkjopsordrer.MaxAsync(x => (int?)x.Nummer) ?? 1000) + 1,
-            LeverandorId = lev.Id, LeverandorNavn = lev.Navn, LeverandorEpost = levKort?.Epost, LagerId = await LagerIdAsync(d),
+            LeverandorId = lev.Id, LeverandorNavn = lev.Navn, LeverandorEpost = levKort?.Epost, LagerId = lagerId ?? await LagerIdAsync(d),
             Status = InnkjopStatus.Bekreftet, OpprettetAv = b.Avsender, Sendt = d.Dato ?? b.Mottatt, BekreftetDato = d.Dato ?? b.Mottatt, BekreftetAv = b.Avsender,
             LeverandorOrdrenr = d.LeverandorOrdrenr, VarReferanse = d.Referanse, ProsjektId = await ProsjektAsync(d.Referanse), Gebyr = d.Gebyr, GebyrTekst = d.GebyrTekst
         };
@@ -328,7 +328,7 @@ public class InnkjopBilagService(ApplicationDbContext db, InnkjopService innkjop
 
     // Flere avdelinger: lageret med stedsnavnet i leveringsadressen eller merkingen («Mandal»),
     // ellers det første. Kan byttes på bestillingen helt til varene er mottatt.
-    private async Task<int> LagerIdAsync(DokumentTolkService.TolketDokument d)
+    public async Task<int> LagerIdAsync(DokumentTolkService.TolketDokument d)
     {
         var lagre = await db.Lagre.AsNoTracking().Where(l => l.Aktiv && l.Type == LagerType.Hovedlager).Select(l => new { l.Id, l.Navn }).ToListAsync();
         foreach (var tekst in new[] { d.Leveringssted, d.Referanse }.Select(Norm).Where(t => t.Length > 0))

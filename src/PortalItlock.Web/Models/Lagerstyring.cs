@@ -26,6 +26,9 @@ public class Lager
     public int? ProsjektId { get; set; }
     public Prosjekt? Prosjekt { get; set; }
 
+    // Avdelingen (hovedlageret) en bil eller et prosjektlager hører til. Tom = det første hovedlageret.
+    public int? AvdelingId { get; set; }
+
     public bool Aktiv { get; set; } = true;
     public DateTime Opprettet { get; set; } = DateTime.Now;
 }
@@ -88,7 +91,11 @@ public class VareLagerplass
 
     // Standardbeholdning på dette lageret (brukes for montørbiler: påfyll
     // foreslås når bilen har mindre enn dette, utenom det som er plukket til jobber).
+    // Med flere avdelinger har hvert hovedlager sitt eget minimum her.
     public int? Minimum { get; set; }
+
+    // «Fyll opp til» på et hovedlager. Tom = to ganger minimum.
+    public int? Maksimum { get; set; }
 }
 
 public enum VaretellingStatus

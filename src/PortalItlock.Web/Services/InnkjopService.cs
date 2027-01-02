@@ -25,7 +25,7 @@ public class InnkjopService(ApplicationDbContext db, LagerService lager, Reserva
     public sealed record Kilde(int? LeverandorId, string LeverandorNavn, string? Varenummer, string Navn, decimal Pris);
 
     // Minimum er null når forslaget bare skyldes prosjekter som venter.
-    public sealed record Forslag(Component Vare, int PaLager, int Bestilt, int IUtkast, int? Minimum, int Venter, int Antall, Kilde Kilde);
+    public sealed record Forslag(Component Vare, int PaLager, int Bestilt, int IUtkast, int? Minimum, int Venter, int Antall, Kilde Kilde, int? LagerId = null);
 
     // Antall bestilt og ikke mottatt per vare (åpne ordre).
     public async Task<Dictionary<int, int>> BestiltAsync()
@@ -96,39 +96,102 @@ public class InnkjopService(ApplicationDbContext db, LagerService lager, Reserva
                 .Select(l => new { l.ComponentId, l.Antall }).ToListAsync())
             .GroupBy(l => l.ComponentId).ToDictionary(g => g.Key, g => g.Sum(l => l.Antall));
 
-        var aktuelle = new List<(Component Vare, int PaLager, int Bestilt, int Utkast, int? Min, int Venter, int Antall)>();
-        foreach (var c in varer)
+        var aktuelle = new List<Forslag>();
+        void Vurder(Component c, int paLager, int opptatt, int b, int u, int? min, int? maks, int v, int? lagerId)
         {
-            var paLager = beholdning.GetValueOrDefault(c.Id);
-            var b = bestilt.GetValueOrDefault(c.Id);
-            var u = utkast.GetValueOrDefault(c.Id);
-            var v = venter.GetValueOrDefault(c.Id);
-            var tilgjengelig = Math.Max(0, paLager) - reservert.GetValueOrDefault(c.Id) + b + u - v;
-            if (c.ILagerstyring && c.Minimumsbeholdning is { } min)
+            var tilgjengelig = Math.Max(0, paLager) - opptatt + b + u - v;
+            if (min is { } m)
             {
-                if (tilgjengelig <= min)
+                if (tilgjengelig <= m)
                 {
-                    aktuelle.Add((c, paLager, b, u, min, v, Math.Max(1, Math.Max(min * 2, min + 1) - tilgjengelig)));
+                    var til = maks is { } x && x > m ? x : Math.Max(m * 2, m + 1);
+                    aktuelle.Add(new Forslag(c, paLager, b, u, m, v, Math.Max(1, til - tilgjengelig), default!, lagerId));
                 }
             }
             else if (tilgjengelig < 0)
             {
-                aktuelle.Add((c, paLager, b, u, null, v, -tilgjengelig));
+                aktuelle.Add(new Forslag(c, paLager, b, u, null, v, -tilgjengelig, default!, lagerId));
             }
         }
 
-        var kilder = await KilderAsync(aktuelle.Select(a => a.Vare));
+        var avdelinger = LagerService.Avdelinger(await db.Lagre.AsNoTracking().ToListAsync());
+        var hoved = avdelinger.Values.Distinct().Order().ToList();
+        var plasser = (await db.VareLagerplasser.AsNoTracking().Where(p => hoved.Contains(p.LagerId) && (p.Minimum != null || p.Maksimum != null)).ToListAsync())
+            .ToLookup(p => p.ComponentId);
+        var perAvdeling = hoved.Count > 1 ? await PerAvdelingAsync(avdelinger) : [];
+        foreach (var c in varer)
+        {
+            var v = venter.GetValueOrDefault(c.Id);
+            var egne = plasser[c.Id].ToDictionary(p => p.LagerId);
+            if (c.ILagerstyring && hoved.Count > 1 && egne.Values.Any(p => p.Minimum is not null))
+            {
+                // Hver avdeling for seg. Det jobbene venter på, kjøpes inn til den første.
+                foreach (var a in hoved)
+                {
+                    var (ligger, opptatt, b, u) = perAvdeling.GetValueOrDefault((c.Id, a));
+                    var plass = egne.GetValueOrDefault(a);
+                    Vurder(c, ligger, opptatt, b, u, plass?.Minimum, plass?.Maksimum, a == hoved[0] ? v : 0, a);
+                }
+
+                continue;
+            }
+
+            Vurder(c, beholdning.GetValueOrDefault(c.Id), reservert.GetValueOrDefault(c.Id), bestilt.GetValueOrDefault(c.Id), utkast.GetValueOrDefault(c.Id),
+                c.ILagerstyring ? c.Minimumsbeholdning : null, hoved.Count > 0 ? egne.GetValueOrDefault(hoved[0])?.Maksimum : null, v, null);
+        }
+
+        var kilder = await KilderAsync(aktuelle.Select(a => a.Vare).DistinctBy(v => v.Id));
         return aktuelle
-            .Select(a => new Forslag(a.Vare, a.PaLager, a.Bestilt, a.Utkast, a.Min, a.Venter, a.Antall, kilder[a.Vare.Id]))
+            .Select(a => a with { Kilde = kilder[a.Vare.Id] })
             .OrderBy(f => f.Kilde.LeverandorNavn).ThenBy(f => f.Vare.Navn)
             .ToList();
+    }
+
+    // På lager, reservert, bestilt og i utkast for hver vare i hver avdeling (hovedlageret med bilene sine).
+    private async Task<Dictionary<(int Vare, int Avdeling), (int PaLager, int Reservert, int Bestilt, int Utkast)>> PerAvdelingAsync(Dictionary<int, int> avdelinger)
+    {
+        var ut = new Dictionary<(int, int), (int PaLager, int Reservert, int Bestilt, int Utkast)>();
+        void Legg(int vare, int lagerId, int paLager = 0, int reservert = 0, int bestilt = 0, int utkast = 0)
+        {
+            if (avdelinger.TryGetValue(lagerId, out var a))
+            {
+                var x = ut.GetValueOrDefault((vare, a));
+                ut[(vare, a)] = (x.PaLager + paLager, x.Reservert + reservert, x.Bestilt + bestilt, x.Utkast + utkast);
+            }
+        }
+
+        foreach (var b in await lager.BeholdningAsync())
+        {
+            Legg(b.ComponentId, b.LagerId, paLager: b.Antall);
+        }
+
+        foreach (var (n, antall) in await reservasjoner.ReservertPerLagerAsync())
+        {
+            Legg(n.ComponentId, n.LagerId, reservert: antall);
+        }
+
+        // Plukket til en jobb og ligger i bilen, men er fortsatt reservert.
+        foreach (var r in await db.LagerReservasjoner.AsNoTracking().Where(r => r.Plukket > 0 && r.PlukketLagerId != null).ToListAsync())
+        {
+            Legg(r.ComponentId, r.PlukketLagerId!.Value, reservert: r.Plukket);
+        }
+
+        foreach (var l in await db.InnkjopsordreLinjer.AsNoTracking()
+            .Where(l => l.Innkjopsordre!.Status == InnkjopStatus.Utkast || Apne.Contains(l.Innkjopsordre.Status))
+            .Select(l => new { l.ComponentId, l.Innkjopsordre!.LagerId, l.Innkjopsordre.Status, l.Antall, l.Mottatt }).ToListAsync())
+        {
+            var erUtkast = l.Status == InnkjopStatus.Utkast;
+            Legg(l.ComponentId, l.LagerId, bestilt: erUtkast ? 0 : Math.Max(0, l.Antall - l.Mottatt), utkast: erUtkast ? l.Antall : 0);
+        }
+
+        return ut;
     }
 
     private async Task<int> NesteNummerAsync() =>
         (await db.Innkjopsordrer.MaxAsync(o => (int?)o.Nummer) ?? 1000) + 1;
 
     public async Task<Innkjopsordre> OpprettAsync(int? leverandorId, string leverandorNavn, string? opprettetAv,
-        IEnumerable<(int ComponentId, int Antall)> linjer, int? prosjektId = null)
+        IEnumerable<(int ComponentId, int Antall)> linjer, int? prosjektId = null, int? lagerId = null)
     {
         var lev = leverandorId is { } id ? await db.Leverandorer.AsNoTracking().FirstOrDefaultAsync(l => l.Id == id) : null;
         var hoved = await lager.HovedlagerAsync();
@@ -138,7 +201,7 @@ public class InnkjopService(ApplicationDbContext db, LagerService lager, Reserva
             LeverandorId = lev?.Id,
             LeverandorNavn = lev?.Navn ?? leverandorNavn,
             LeverandorEpost = lev?.Epost,
-            LagerId = hoved.Id,
+            LagerId = lagerId ?? hoved.Id,
             Status = InnkjopStatus.Utkast,
             OpprettetAv = opprettetAv,
             VarReferanse = opprettetAv,
