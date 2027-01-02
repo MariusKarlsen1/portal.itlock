@@ -260,6 +260,7 @@ builder.Services.AddHttpClient<AiKall>(client =>
 builder.Services.AddScoped<AiTekstService>();
 builder.Services.AddScoped<AiAssistentService>();
 builder.Services.AddScoped<DokumentTolkService>();
+builder.Services.AddScoped<InnkjopBilagService>();
 builder.Services.AddScoped<DorImportService>();
 builder.Services.Configure<TripletexOptions>(builder.Configuration.GetSection("Tripletex"));
 // Navngitt (ikke typet) HttpClient. TripletexService er scoped, siden den må
@@ -2497,6 +2498,10 @@ app.MapGet("/innkjop/{id:int}/ordrebekreftelse", async (int id, HttpContext cont
     return Results.File(fil.Data, fil.ContentType ?? "application/octet-stream");
 }).RequireAuthorization(p => p.RequireRole("Admin", "Prosjektleder"));
 
+app.MapGet("/innkjop/bilag/{id:int}", async (int id, ApplicationDbContext db) =>
+    await db.InnkjopBilag.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id) is { Data.Length: > 0 } b ? Results.File(b.Data, "application/pdf") : Results.NotFound())
+    .RequireAuthorization(p => p.RequireRole("Admin", "Prosjektleder"));
+
 app.MapGet("/innkjop/fil/{id:int}", async (int id, HttpContext context, ApplicationDbContext db) =>
 {
     var fil = await db.InnkjopsordreFiler.AsNoTracking().FirstOrDefaultAsync(f => f.Id == id);
@@ -3231,6 +3236,24 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
         }
     }
 
+    // Ordrebekreftelse til innkjøpsadressen: blir en bestilling under Innkjøp. Uten PDF, eller uten
+    // lagermodulen, havner e-posten i Meldinger hos samme organisasjon.
+    if (InnkjopBilagService.FinnNavn(ResendInboundParser.HentMottakere(body)) is { } innkjopNavn && !PortalItlock.Web.Services.ForesporselInn.ErAutosvar(tolket.Emne, body))
+    {
+        var innkjopOrg = await platformDb.TenantInnstillinger.AsNoTracking().Where(i => i.EpostNavn != null && i.EpostNavn.ToLower() == innkjopNavn)
+            .Join(platformDb.Tenants.Where(t => t.Status == TenantStatus.Aktiv), i => i.TenantId, t => t.Id, (i, t) => t).FirstOrDefaultAsync();
+        if (innkjopOrg is not null && await platformDb.TenantModuler.AnyAsync(m => m.TenantId == innkjopOrg.Id && m.Modul == TilleggsModuler.Lager && m.Aktiv))
+        {
+            await using var ramme = http.RequestServices.CreateAsyncScope();
+            ramme.ServiceProvider.GetRequiredService<ITenantContext>().Bruk(innkjopOrg);
+            var fra = PortalItlock.Web.Services.ForesporselInn.TolkAvsender(tolket.FraEpost);
+            if (await ramme.ServiceProvider.GetRequiredService<InnkjopBilagService>().TaImotAsync(tolket.EmailId, fra?.Epost ?? tolket.FraEpost, tolket.FraNavn ?? fra?.Navn, vedlegg.Select(v => (v.Filnavn, v.Data))))
+            {
+                return Results.Ok();
+            }
+        }
+    }
+
     // Svar på et tilbud i Lås og beslag: adressen sier hvilket. Svaret legges i Forespørsler.
     var lasNokkel = PortalItlock.Web.Services.ElektroEpost.FinnLasNokkel(ResendInboundParser.HentMottakere(body));
 
@@ -3244,7 +3267,7 @@ app.MapPost("/api/webhooks/resend-inbound", async (HttpContext http, Application
     var domene = "@" + PortalItlock.Web.Services.OrganisasjonOppsett.EpostDomene;
     var navn = ResendInboundParser.HentMottakere(body)
         .Where(a => a.EndsWith(domene, StringComparison.OrdinalIgnoreCase))
-        .Select(a => a[..^domene.Length].Trim().ToLowerInvariant())
+        .Select(a => InnkjopBilagService.UtenPrefiks(a[..^domene.Length].Trim().ToLowerInvariant()))
         .Distinct()
         .ToList();
     if (navn.Count > 0)

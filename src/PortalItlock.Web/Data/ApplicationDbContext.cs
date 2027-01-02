@@ -228,6 +228,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Innkjopsordre> Innkjopsordrer => Set<Innkjopsordre>();
     public DbSet<InnkjopsordreLinje> InnkjopsordreLinjer => Set<InnkjopsordreLinje>();
     public DbSet<InnkjopsordreFil> InnkjopsordreFiler => Set<InnkjopsordreFil>();
+    public DbSet<InnkjopBilag> InnkjopBilag => Set<InnkjopBilag>();
     public DbSet<LagerReservasjon> LagerReservasjoner => Set<LagerReservasjon>();
     public DbSet<MontorKjop> MontorKjop => Set<MontorKjop>();
     public DbSet<LagerInnstillinger> LagerInnstillinger => Set<LagerInnstillinger>();
@@ -862,6 +863,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasOne(o => o.Prosjekt).WithMany().HasForeignKey(o => o.ProsjektId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(o => o.Lager).WithMany().HasForeignKey(o => o.LagerId).OnDelete(DeleteBehavior.Restrict);
         });
+        modelBuilder.Entity<InnkjopBilag>().HasIndex(b => b.Status);
+        modelBuilder.Entity<InnkjopBilag>().HasIndex(b => b.EmailId);
         modelBuilder.Entity<LagerBevegelse>().HasIndex(b => b.InnkjopsordreId);
         // Prosjektøkonomi og etterkalkyle
         modelBuilder.Entity<TilbudBudsjett>(e =>

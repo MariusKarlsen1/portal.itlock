@@ -23,7 +23,8 @@ public partial class DokumentTolkService(AiKall ai, IConfiguration config, IHost
     public sealed record TolketLinje(string? Varenummer, string? Beskrivelse, int? Antall, decimal? Enhetspris, DateTime? Leveringsdato, int? LinjeId);
 
     public sealed record TolketDokument(string Type, string? LeverandorNavn, string? LeverandorOrdrenr, string? VarOrdrenummer,
-        string? Dokumentnummer, DateTime? Leveringsdato, List<TolketLinje> Linjer, bool Simulert = false, string? Feil = null);
+        string? Dokumentnummer, DateTime? Leveringsdato, List<TolketLinje> Linjer, bool Simulert = false, string? Feil = null,
+        string? Referanse = null, decimal? Gebyr = null, string? GebyrTekst = null, DateTime? Dato = null, List<string>? Firmaer = null, string? Leveringssted = null);
 
     // Én dokumentlinje koblet til en ordrelinje (null = står ikke på ordren).
     public sealed record Kobling(TolketLinje Dokument, InnkjopsordreLinje? Linje);
@@ -34,12 +35,18 @@ public partial class DokumentTolkService(AiKall ai, IConfiguration config, IHost
     public bool KanTolke => !string.IsNullOrWhiteSpace(config["Anthropic:ApiKey"]) || miljo.IsDevelopment();
 
     public async Task<TolketDokument> TolkAsync(byte[] data, string contentType, string filnavn, string type,
-        IReadOnlyList<Innkjopsordre> kandidater, IReadOnlyDictionary<int, Component> varer, CancellationToken ct = default)
+        IReadOnlyList<Innkjopsordre> kandidater, IReadOnlyDictionary<int, Component> varer, CancellationToken ct = default, bool simuler = true)
     {
+        // Faste regler først: gratis og like hver gang. AI brukes bare når de ikke er sikre.
+        if (type == Ordrebekreftelse && contentType == "application/pdf" && OrdrebekreftelseLeser.Les(data) is { Sikker: true } lest)
+        {
+            return lest.Dokument;
+        }
+
         var apiKey = config["Anthropic:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return miljo.IsDevelopment()
+            return miljo.IsDevelopment() && simuler
                 ? Simuler(filnavn, type, kandidater)
                 : new TolketDokument(type, null, null, null, null, null, [], Feil: "Automatisk innlesing er ikke satt opp (mangler Anthropic:ApiKey). Fyll inn bekreftelsen for hånd.");
         }
@@ -121,6 +128,10 @@ public partial class DokumentTolkService(AiKall ai, IConfiguration config, IHost
             "leverandor": { "type": ["string", "null"] },
             "leverandor_ordrenr": { "type": ["string", "null"], "description": "Leverandørens eget ordrenummer" },
             "dokumentnummer": { "type": ["string", "null"], "description": "Pakkseddel-/følgeseddelnummer eller bekreftelsesnummer" },
+            "referanse": { "type": ["string", "null"], "description": "Vår merking på ordren, f.eks. prosjekt, innkjøpsnummer eller deres ref" },
+            "leveringsadresse": { "type": ["string", "null"], "description": "Adressen varene sendes til" },
+            "ordredato": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
+            "gebyr": { "type": ["number", "null"], "description": "Sum av frakt og gebyrer som står på ordren, eks. mva" },
             "leveringsdato": { "type": ["string", "null"], "description": "Felles leveringsdato for hele ordren, YYYY-MM-DD" },
             "linjer": {
               "type": "array",
@@ -155,7 +166,8 @@ public partial class DokumentTolkService(AiKall ai, IConfiguration config, IHost
             .Select(l => new TolketLinje(S(l!["varenummer"]), S(l["beskrivelse"]), I(l["antall"]), M(l["enhetspris"]), D(l["leveringsdato"]), I(l["linje_id"])))
             .ToList();
         return new TolketDokument(type, S(input["leverandor"]), S(input["leverandor_ordrenr"]), S(input["io_nummer"]),
-            S(input["dokumentnummer"]), D(input["leveringsdato"]), linjer);
+            S(input["dokumentnummer"]), D(input["leveringsdato"]), linjer,
+            Referanse: S(input["referanse"]), Gebyr: M(input["gebyr"]) is > 0 and var g ? g : null, GebyrTekst: M(input["gebyr"]) is > 0 ? "Frakt og gebyr" : null, Dato: D(input["ordredato"]), Leveringssted: S(input["leveringsadresse"]));
     }
 
     // ---------- Simulering (bare utviklingsmiljø uten nøkkel) ----------

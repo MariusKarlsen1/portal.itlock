@@ -1,0 +1,268 @@
+@using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using PortalItlock.Web.Data
+@using PortalItlock.Web.Models
+@using PortalItlock.Web.Services
+@inject ApplicationDbContext Db
+@inject PlatformDbContext PlatformDb
+@inject ITenantContext Tenant
+@inject InnkjopBilagService Svc
+@inject IJSRuntime JS
+
+@* Innkjøp: adressen ordrebekreftelser videresendes til, og de som må ses over før de blir en bestilling. *@
+@if (_adresse is not null)
+{
+    <div class="ib-adr">
+        <Icon Name="download" />
+        <span>Videresend ordrebekreftelser til <b>@_adresse</b></span>
+        <button type="button" class="ib-knapp" @onclick="Kopier">@(_kopiert ? "Kopiert" : "Kopier")</button>
+    </div>
+}
+@if (_rader.Count > 0)
+{
+    <section class="ib-kort">
+        <div class="ib-hd">Ordrebekreftelser å se over <em>@_rader.Count</em></div>
+        @foreach (var x in _rader)
+        {
+            var r = x;
+            <div class="ib-rad">
+                <div class="ib-topp">
+                    <span class="ib-navn"><b>@(r.Lest is null ? r.Bilag.Filnavn : r.Leverandor.Navn)</b><small>@Under(r)</small></span>
+                    <span class="ib-pille @(r.Lest is not null && r.Mangler == 0 ? "ib-klar" : "")">@(r.Bilag.UkjentAvsender ? "Ukjent avsender" : r.Lest is null ? "Ikke lest" : r.Mangler == 0 ? "Klar" : r.Mangler == 1 ? "1 vare må velges" : $"{r.Mangler} varer må velges")</span>
+                    <button type="button" class="ib-knapp" @onclick="@(() => _pdf = r.Bilag)">Se PDF</button>
+                    @if (r.Lest is null)
+                    {
+                        <button type="button" class="ib-knapp ib-p" disabled="@_jobber" @onclick="@(() => Les(r))">@(_jobber ? "Leser …" : "Les inn")</button>
+                    }
+                </div>
+                @if (r.Lest is { } d)
+                {
+                    <label class="ib-lev">Leverandør
+                        <select value="@(r.Leverandor.Id ?? 0)" @onchange="@(e => VelgLeverandor(r, e.Value?.ToString()))">
+                            @if (r.Gjettet.Id is null)
+                            {
+                                <option value="0">@r.Gjettet.Navn (ikke i registeret)</option>
+                            }
+                            @foreach (var l in _leverandorer)
+                            {
+                                <option value="@l.Id">@l.Navn</option>
+                            }
+                        </select>
+                    </label>
+                    <div class="ib-tab">
+                        @for (var i = 0; i < d.Linjer.Count; i++)
+                        {
+                            var n = i;
+                            var l = d.Linjer[n];
+                            <div class="ib-linje">
+                                <span class="ib-vare"><b>@(l.Beskrivelse ?? l.Varenummer)</b><small>@l.Varenummer</small></span>
+                                <span class="ib-tall">@l.Antall stk</span>
+                                <span class="ib-tall">@Kr(l.Enhetspris)</span>
+                                <span class="ib-valg">
+                                    @if (r.Varer[n] is { } id)
+                                    {
+                                        <span class="ib-ok"><Icon Name="check" />@_navn.GetValueOrDefault(id)</span>
+                                        <button type="button" class="ib-lenke" @onclick="@(() => r.Varer[n] = null)">Bytt</button>
+                                    }
+                                    else
+                                    {
+                                        <input placeholder="Finn varen i registeret" aria-label="Finn varen i registeret" value="@r.Sok[n]" @oninput="@(e => Sok(r, n, e.Value?.ToString()))" />
+                                        <button type="button" class="ib-knapp" disabled="@_jobber" @onclick="@(() => NyVare(r, n))">Ny vare</button>
+                                    }
+                                </span>
+                                @if (r.Varer[n] is null && r.Treff[n].Count > 0)
+                                {
+                                    <div class="ib-treff">
+                                        @foreach (var t in r.Treff[n])
+                                        {
+                                            var treff = t;
+                                            <button type="button" @onclick="@(() => Velg(r, n, treff.Id, treff.Navn))"><b>@treff.Navn</b><small>@treff.Kode</small></button>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+                else if (r.Bilag.Feil is { } feil)
+                {
+                    <p class="ib-feil">@feil</p>
+                }
+                <div class="ib-bunn">
+                    <button type="button" class="ib-lenke ib-fare" @onclick="@(() => Forkast(r))">@(_bekreft == r.Bilag.Id ? "Trykk igjen for å slette PDF-en" : "Ikke en bestilling")</button>
+                    @if (r.Lest is not null)
+                    {
+                        <button type="button" class="ib-knapp ib-p" disabled="@(_jobber || r.Mangler > 0)" @onclick="@(() => Opprett(r))">Opprett bestilling</button>
+                    }
+                </div>
+            </div>
+        }
+    </section>
+}
+<PdfPreviewModal Url="@(_pdf is null ? null : $"/innkjop/bilag/{_pdf.Id}")" Tittel="@(_pdf?.Filnavn ?? "")" LasteTekst="Henter PDF-en" OnClose="@(() => _pdf = null)" />
+
+@code {
+    private sealed record Treff(int Id, string Navn, string? Kode);
+    private sealed class Rad
+    {
+        public required InnkjopBilag Bilag { get; init; }
+        public DokumentTolkService.TolketDokument? Lest { get; set; }
+        public (int? Id, string Navn) Leverandor { get; set; }
+        public (int? Id, string Navn) Gjettet { get; set; }
+        public List<int?> Varer { get; set; } = [];
+        public List<string> Sok { get; set; } = [];
+        public List<List<Treff>> Treff { get; set; } = [];
+        public int Mangler => Varer.Count(v => v is null);
+    }
+
+    // Id-en til bestillingen som ble laget, eller null når listen bare er endret.
+    [Parameter] public EventCallback<int?> OnEndret { get; set; }
+
+    private List<Rad> _rader = [];
+    private readonly Dictionary<int, string> _navn = [];
+    private List<(int Id, string Navn)> _leverandorer = [];
+    private string? _adresse;
+    private bool _kopiert, _jobber;
+    private int? _bekreft;
+    private InnkjopBilag? _pdf;
+
+    private static string Kr(decimal? v) => v is { } p ? p.ToString("N2", CultureInfo.GetCultureInfo("nb-NO")) + " kr" : "";
+
+    private static string Under(Rad r) => string.Join(" · ", new[]
+    {
+        r.Lest?.LeverandorOrdrenr is { } nr ? $"Ordre {nr}" : null, r.Lest?.Referanse is { } m ? $"Merket {m}" : null, r.Bilag.Avsender, r.Bilag.Mottatt.ToString("dd.MM.yyyy")
+    }.Where(t => !string.IsNullOrWhiteSpace(t)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Tenant.Current is { } t && await PlatformDb.TenantInnstillinger.AsNoTracking().Where(i => i.TenantId == t.Id).Select(i => i.EpostNavn).FirstOrDefaultAsync() is { Length: > 0 } navn)
+        {
+            _adresse = InnkjopBilagService.Adresse(navn);
+        }
+        await Last();
+    }
+
+    private async Task Last()
+    {
+        _leverandorer = (await Db.Leverandorer.AsNoTracking().OrderBy(l => l.Navn).Select(l => new { l.Id, l.Navn }).ToListAsync()).Select(l => (l.Id, l.Navn)).ToList();
+        var rader = new List<Rad>();
+        foreach (var b in await Db.InnkjopBilag.Where(b => b.Status == InnkjopBilagStatus.Venter).OrderByDescending(b => b.Id).Take(30).ToListAsync())
+        {
+            var r = new Rad { Bilag = b };
+            await Fyll(r);
+            rader.Add(r);
+        }
+        _rader = rader;
+    }
+
+    private async Task Fyll(Rad r)
+    {
+        r.Lest = InnkjopBilagService.Innhold(r.Bilag);
+        if (r.Lest is not { } d)
+        {
+            return;
+        }
+        r.Leverandor = r.Gjettet = await Svc.LeverandorAsync(r.Bilag, d);
+        await FyllVarer(r, d);
+    }
+
+    private async Task VelgLeverandor(Rad r, string? verdi)
+    {
+        r.Leverandor = int.TryParse(verdi, out var id) && _leverandorer.FirstOrDefault(l => l.Id == id) is { Id: > 0 } l ? (l.Id, l.Navn) : r.Gjettet;
+        var valgt = r.Varer;
+        await FyllVarer(r, r.Lest!);
+        r.Varer = r.Varer.Zip(valgt, (ny, gammel) => gammel ?? ny).ToList();
+    }
+
+    private async Task FyllVarer(Rad r, DokumentTolkService.TolketDokument d)
+    {
+        r.Varer = await Svc.VarerAsync(d, r.Leverandor.Id);
+        r.Sok = d.Linjer.Select(_ => "").ToList();
+        r.Treff = d.Linjer.Select(_ => new List<Treff>()).ToList();
+        var ider = r.Varer.Where(v => v is not null).Select(v => v!.Value).ToList();
+        foreach (var c in await Db.Components.AsNoTracking().Where(c => ider.Contains(c.Id)).Select(c => new { c.Id, c.Navn }).ToListAsync())
+        {
+            _navn[c.Id] = c.Navn;
+        }
+    }
+
+    private async Task Sok(Rad r, int n, string? tekst)
+    {
+        r.Sok[n] = tekst ?? "";
+        var s = r.Sok[n].Trim().ToLower();
+        var treff = s.Length < 2 ? [] : await Db.Components.AsNoTracking()
+            .Where(c => c.Aktiv && (c.Navn.ToLower().Contains(s) || (c.Produktkode != null && c.Produktkode.ToLower().Contains(s))))
+            .OrderBy(c => c.Navn).Take(6).Select(c => new Treff(c.Id, c.Navn, c.Produktkode)).ToListAsync();
+        if (r.Sok[n].Trim().ToLower() == s)
+        {
+            r.Treff[n] = treff;
+        }
+    }
+
+    private void Velg(Rad r, int n, int id, string navn)
+    {
+        _navn[id] = navn;
+        r.Varer[n] = id;
+        r.Treff[n] = [];
+    }
+
+    private async Task NyVare(Rad r, int n)
+    {
+        _jobber = true;
+        var l = r.Lest!.Linjer[n];
+        var c = await Svc.NyVareAsync(l, r.Sok[n].Trim().Length > 0 ? r.Sok[n] : l.Beskrivelse ?? l.Varenummer ?? "Ny vare", r.Leverandor);
+        Velg(r, n, c.Id, c.Navn);
+        _jobber = false;
+    }
+
+    private async Task Les(Rad r)
+    {
+        _jobber = true;
+        StateHasChanged();
+        await Svc.LesAsync(r.Bilag);
+        _jobber = false;
+        await Ferdig(r.Bilag.InnkjopsordreId);
+    }
+
+    private async Task Opprett(Rad r)
+    {
+        if (_jobber || r.Mangler > 0)
+        {
+            return;
+        }
+        _jobber = true;
+        var o = await Svc.OpprettAsync(r.Bilag, r.Varer.Select(v => v!.Value).ToList(), r.Leverandor.Id);
+        _jobber = false;
+        await Ferdig(o.Id);
+    }
+
+    private async Task Forkast(Rad r)
+    {
+        if (_bekreft != r.Bilag.Id)
+        {
+            _bekreft = r.Bilag.Id;
+            return;
+        }
+        _bekreft = null;
+        await Svc.ForkastAsync(r.Bilag);
+        await Ferdig(null);
+    }
+
+    private async Task Ferdig(int? ordreId)
+    {
+        await Last();
+        await OnEndret.InvokeAsync(ordreId);
+    }
+
+    private async Task Kopier()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _adresse);
+            _kopiert = true;
+        }
+        catch (JSException)
+        {
+        }
+    }
+}

@@ -110,6 +110,8 @@ public static partial class ForesporselInn
         "getmail.no", "broadpark.no", "lyse.net", "altibox.no", "c2i.net", "netcom.no", "telenor.no", "proton.me", "protonmail.com"
     };
 
+    public static bool ErFellesDomene(string domene) => FellesDomener.Contains(domene);
+
     // Kunden til en e-postadresse: kundens egen e-post, så en kontaktperson, så
     // firmadomenet hvis nøyaktig én kunde har det.
     public static async Task<int?> FinnKundeAsync(ApplicationDbContext db, string? epost)

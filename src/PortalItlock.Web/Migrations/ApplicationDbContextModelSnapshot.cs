@@ -3823,6 +3823,53 @@ namespace PortalItlock.Web.Migrations
                     b.ToTable("Importhistorikk");
                 });
 
+            modelBuilder.Entity("PortalItlock.Web.Models.InnkjopBilag", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Avsender")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<string>("EmailId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Feil")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Filnavn")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("InnkjopsordreId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Lest")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("Mottatt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("UkjentAvsender")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailId");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("InnkjopBilag");
+                });
+
             modelBuilder.Entity("PortalItlock.Web.Models.Innkjopsordre", b =>
                 {
                     b.Property<int>("Id")
@@ -3842,6 +3889,12 @@ namespace PortalItlock.Web.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("BekreftetDato")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("Gebyr")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GebyrTekst")
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("HaddeAvvik")

@@ -59,6 +59,9 @@ public class Innkjopsordre
     public string? BekreftetAv { get; set; }
     // Navnet på opplastet bekreftelse (selve filen ligger i InnkjopsordreFil).
     public string? ObFilnavn { get; set; }
+    // Frakt og gebyr fra bekreftelsen. Holdes utenfor varelinjene, så innprisen på varene blir riktig.
+    public decimal? Gebyr { get; set; }
+    public string? GebyrTekst { get; set; }
     public string? AvvikKommentar { get; set; }
 
     // Fase 5: avvikshistorikk til leverandørrapporten (status blir

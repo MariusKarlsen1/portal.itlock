@@ -15,6 +15,7 @@
 @inject PlukkService PlukkSvc
 @inject MontorKjopService KjopSvc
 @inject DokumentTolkService TolkSvc
+@inject InnkjopBilagService BilagSvc
 @inject TilleggsmodulService Tilleggsmoduler
 @inject VisningPreferanseService VisningPref
 @inject NavigationManager Nav
@@ -187,7 +188,7 @@
     {
         "oversikt" => (Gjoremal.Count, ""),
         "behov" => (JobberSomMangler.Count, ""),
-        "innkjop" => (ForsinkedeOrdrer.Count + MedAvvik.Count + UbekreftedeOrdrer.Count + KjopTilGodkjenning.Count, ""),
+        "innkjop" => (ForsinkedeOrdrer.Count + MedAvvik.Count + UbekreftedeOrdrer.Count + KjopTilGodkjenning.Count + _bilagVenter, ""),
         "telling" => (_tellinger.Count(t => t.Status == VaretellingStatus.Pagar), "lg-meny-tall-n"),
         _ => (0, "")
     };
@@ -2080,6 +2081,40 @@
         _leverandorer = await Db.Leverandorer.AsNoTracking().OrderBy(l => l.Navn)
             .Select(l => new Leverandor { Id = l.Id, Navn = l.Navn, Epost = l.Epost }).ToListAsync();
         await LastOrdreVarerAsync();
+        _bilagVenter = await Db.InnkjopBilag.CountAsync(b => b.Status == InnkjopBilagStatus.Venter);
+        _ordreFiler = (await Db.InnkjopsordreFiler.AsNoTracking().OrderBy(f => f.Id).Select(f => new OrdreFil(f.Id, f.InnkjopsordreId, f.Filnavn, f.Type, f.Lastet)).ToListAsync()).ToLookup(f => f.OrdreId);
+    }
+
+    private sealed record OrdreFil(int Id, int OrdreId, string Filnavn, string Type, DateTime Lastet);
+    private ILookup<int, OrdreFil> _ordreFiler = Array.Empty<OrdreFil>().ToLookup(f => f.OrdreId);
+    private OrdreFil? _visFil;
+    private int _bilagVenter;
+
+    private async Task BilagEndret(int? ordreId)
+    {
+        await LastAsync();
+        if (ordreId is { } id && _ordrer.FirstOrDefault(o => o.Id == id) is { } o)
+        {
+            ApneOrdre(id, "innkjop");
+            _melding = o.Status == InnkjopStatus.Avvik ? $"{o.Visningsnummer} er bekreftet med avvik. Se over og godkjenn." : $"{o.Visningsnummer} ligger klar til varemottak.";
+        }
+    }
+
+    private async Task OpprettFraInnlest()
+    {
+        if (_obInnlest is not { } d || _obInnlestFil is not { } fil)
+        {
+            return;
+        }
+        var b = await BilagSvc.FraOpplastingAsync(fil.Navn, fil.Data, d, _brukerNavn);
+        _obInnlest = null;
+        _obInnlestFil = null;
+        await BilagEndret(b.InnkjopsordreId);
+        if (b.InnkjopsordreId is null)
+        {
+            Nav.NavigateTo("/lager/innkjop");
+            _melding = "Velg varene som ikke ble funnet, så opprettes bestillingen.";
+        }
     }
 
     private Innkjopsordre? ApenOrdre => _ordrer.FirstOrDefault(o => o.Id == _apenOrdreId);
@@ -2436,7 +2471,7 @@
                     <button type="button" class="lg-knapp" @onclick="@(() => _visNyOrdre = !_visNyOrdre)"><Icon Name="plus" />Ny bestilling</button>
                 </span>
             </div>
-            <p class="lg-regel"><Icon Name="info" />Alt som bestilles, går gjennom portalen eller registreres ved å lese inn ordrebekreftelsen. Da vet lageret alltid hva som kommer, og hvilken jobb det skal til.</p>
+            <InnkjopBilagListe OnEndret="BilagEndret" />
             @if (_visNyOrdre)
             {
                 <div class="lg-handling">
@@ -2758,7 +2793,7 @@
             <span>
                 <button type="button" class="lg-lenkeknapp lg-tilbake" @onclick="Lukk"><Icon Name="arrow-left" />Alle bestillinger</button>
                 <h2>@o.Visningsnummer · @o.LeverandorNavn</h2>
-                <p>Laget @o.Opprettet.ToString("dd.MM.yyyy") av @(o.OpprettetAv ?? "–")@(o.Sendt is { } s ? $" · sendt {s:dd.MM.yyyy HH:mm}" + (o.SendtTil is null ? "" : $" til {o.SendtTil}") : "")</p>
+                <p>Laget @o.Opprettet.ToString("dd.MM.yyyy") av @(o.OpprettetAv ?? "–")@(o.Sendt is { } s ? $" · sendt {s.ToString(s.TimeOfDay == TimeSpan.Zero ? "dd.MM.yyyy" : "dd.MM.yyyy HH:mm")}" + (o.SendtTil is null ? "" : $" til {o.SendtTil}") : "")</p>
             </span>
             <span class="lg-knapper">
                 <a class="lg-knapp" href="@($"/innkjop/{o.Id}/pdf")" target="_blank"><Icon Name="file-text" />PDF</a>
@@ -2813,7 +2848,7 @@
                 </select>
             </label>
             <label class="lg-felt">Prosjekt
-                <select @bind="o.ProsjektId" @bind:after="LagreOrdre" disabled="@(!utkast)">
+                <select @bind="o.ProsjektId" @bind:after="LagreOrdre" disabled="@(!utkast && !InnkjopService.KanMottas.Contains(o.Status))">
                     <option value="">Til lager (ikke prosjekt)</option>
                     @foreach (var p in _prosjekter)
                     {
@@ -2882,8 +2917,24 @@
             {
                 <p class="lg-tom lg-innrykk">Ingen varer ennå. Søk opp varer under.</p>
             }
-            <p class="lg-fot">@o.Linjer.Count varelinjer · <b>@Kr(OrdreSum(o))</b> eks. mva</p>
+            <p class="lg-fot">@o.Linjer.Count varelinjer · <b>@Kr(OrdreSum(o) + (o.Gebyr ?? 0))</b> eks. mva@(o.Gebyr is > 0 ? $", inkludert {(o.GebyrTekst ?? "gebyr").ToLower()} {Kr(o.Gebyr.Value)}" : "")</p>
         </div>
+
+        @if (_ordreFiler[o.Id].Any())
+        {
+            <section class="lg-boks">
+                <div class="lg-boks-topp"><h3>Dokumenter</h3></div>
+                @foreach (var f in _ordreFiler[o.Id])
+                {
+                    var fil = f;
+                    <div class="lg-lagerrad">
+                        <span class="lg-lagerrad-tekst"><b>@fil.Filnavn</b><small>@(fil.Type == DokumentTolkService.Pakkseddel ? "Pakkseddel" : "Ordrebekreftelse") · @fil.Lastet.ToString("dd.MM.yyyy")</small></span>
+                        <button type="button" class="lg-knapp lg-knapp-s" @onclick="@(() => _visFil = fil)"><Icon Name="file-text" />Åpne</button>
+                    </div>
+                }
+            </section>
+        }
+        <PdfPreviewModal Url="@(_visFil is null ? null : $"/innkjop/fil/{_visFil.Id}")" Tittel="@(_visFil?.Filnavn ?? "")" LasteTekst="Henter dokumentet" OnClose="@(() => _visFil = null)" />
 
         @if (utkast)
         {
@@ -3921,27 +3972,6 @@ var ikkeOppdatert = _behov.Count(b => (b.Aktiv && b.Behov.Count > 0 && (!Reserva
         Db.Entry(rad).State = EntityState.Detached;
     }
 
-    // Fyller bekreftet antall/pris/levering fra dokumentet inn på ordren.
-    private static int FyllInnBekreftelse(Innkjopsordre o, DokumentTolkService.TolketDokument d, List<DokumentTolkService.Kobling> koblinger)
-    {
-        if (d.LeverandorOrdrenr is { } nr)
-        {
-            o.LeverandorOrdrenr = nr;
-        }
-
-        var fylt = 0;
-        foreach (var k in koblinger.Where(k => k.Linje is not null))
-        {
-            var l = k.Linje!;
-            l.BekreftetAntall = k.Dokument.Antall ?? l.Antall;
-            l.BekreftetPris = k.Dokument.Enhetspris ?? l.Pris;
-            l.BekreftetLevering = k.Dokument.Leveringsdato ?? d.Leveringsdato ?? l.BekreftetLevering;
-            fylt++;
-        }
-
-        return fylt;
-    }
-
     // --- Fra listen: last inn en bekreftelse, finn bestillingen selv ---
     private async Task LesInnOb(InputFileChangeEventArgs e)
     {
@@ -3984,7 +4014,7 @@ var ikkeOppdatert = _behov.Count(b => (b.Aktiv && b.Behov.Count > 0 && (!Reserva
         }
 
         await LagreFilAsync(o, fil, DokumentTolkService.Ordrebekreftelse);
-        var fylt = FyllInnBekreftelse(o, d, _obKoblinger);
+        var fylt = InnkjopBilagService.FyllInn(o, d, _obKoblinger);
         var avvik = await InnkjopSvc.RegistrerBekreftelseAsync(o, _brukerNavn);
         _obInnlest = null;
         _obInnlestFil = null;
@@ -4014,7 +4044,7 @@ var ikkeOppdatert = _behov.Count(b => (b.Aktiv && b.Behov.Count > 0 && (!Reserva
         }
 
         var koblinger = DokumentTolkService.Koble(o, d, _ordreVarer);
-        var fylt = FyllInnBekreftelse(o, d, koblinger);
+        var fylt = InnkjopBilagService.FyllInn(o, d, koblinger);
         var ukjente = koblinger.Count(k => k.Linje is null);
         _melding = $"{fil.Navn} er lest inn: {fylt} av {o.Linjer.Count} linjer er fylt ut"
             + (ukjente > 0 ? $", {ukjente} linjer i bekreftelsen fant vi ikke på bestillingen" : "")
@@ -4181,6 +4211,10 @@ var ikkeOppdatert = _behov.Count(b => (b.Aktiv && b.Behov.Count > 0 && (!Reserva
             }
             <div class="lg-knapper">
                 <button type="button" class="lg-knapp" @onclick="@(() => { _obInnlest = null; _obInnlestFil = null; })">Avbryt</button>
+                @if (ordre is null && _obInnlestFil?.Type == "application/pdf" && !d.Simulert)
+                {
+                    <button type="button" class="lg-knapp lg-knapp-p" @onclick="OpprettFraInnlest"><Icon Name="plus" />Opprett ny bestilling</button>
+                }
                 <button type="button" class="lg-knapp lg-knapp-p" disabled="@(ordre is null)" @onclick="RegistrerInnlest"><Icon Name="check" />Registrer bekreftelsen på @(ordre?.Visningsnummer ?? "bestillingen")</button>
             </div>
         }

@@ -56,7 +56,7 @@ public static class OrganisasjonOppsett
             return "Bruk bare små bokstaver a-z, tall og bindestrek.";
         }
 
-        if (Reservert.Contains(epostNavn))
+        if (Reservert.Contains(epostNavn) || epostNavn.StartsWith(InnkjopBilagService.Prefiks))
         {
             return $"{Adresse(epostNavn)} er reservert. Velg en annen.";
         }
